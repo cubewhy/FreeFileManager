@@ -312,4 +312,9 @@
     <string name="apk_action_force_install">强制安装</string>
     <string name="apk_install_success">安装成功</string>
     <string name="apk_install_cancelled">已取消安装</string>
+    <string name="settings_about">关于</string>
+    <string name="settings_about_subtitle">版本号与源码地址</string>
+    <string name="about_version">版本号</string>
+    <string name="about_github">GitHub 仓库</string>
+    <string name="about_open_link_failed">无法打开链接</string>
 </resources>
