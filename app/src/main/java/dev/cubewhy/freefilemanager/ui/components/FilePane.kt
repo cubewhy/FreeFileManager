@@ -85,6 +85,7 @@ private class DragSelectSession {
     var lastIndex: Int = -1
     var targetSelected: Boolean = true
     var initialSelection: Set<VfsUri> = emptySet()
+    var currentSelection: Set<VfsUri> = emptySet()
 
     fun reset() {
         isActive = false
@@ -107,7 +108,7 @@ fun FilePane(
     onItemClick: (VfsNode) -> Unit,
     onItemContextMenu: (VfsNode) -> Unit,
     onSwipeSelect: (VfsNode) -> Unit,
-    onSelectionChange: (Set<VfsUri>) -> Unit,
+    onSelectionChange: (selected: Set<VfsUri>, commitExitIfEmpty: Boolean) -> Unit,
     onHighlightConsumed: () -> Unit,
     onScrollToTopConsumed: () -> Unit
 ) {
@@ -176,7 +177,8 @@ fun FilePane(
         } else {
             dragSession.initialSelection - rangeUris
         }
-        latestOnSelectionChange(nextSelection)
+        dragSession.currentSelection = nextSelection
+        latestOnSelectionChange(nextSelection, false)
     }
 
     fun computeAutoScrollSpeed(y: Float): Float {
@@ -377,7 +379,9 @@ fun FilePane(
                                 }
                             } finally {
                                 if (started) {
+                                    val finalSelection = dragSession.currentSelection
                                     dragSession.reset()
+                                    latestOnSelectionChange(finalSelection, true)
                                 }
                             }
                         }
@@ -423,6 +427,7 @@ private fun beginDragSelect(
     pointerY: Float
 ) {
     session.initialSelection = selected
+    session.currentSelection = selected
     session.pointerY = pointerY
     session.lastIndex = -1
     val anchorNode = startIndex?.let { entries.getOrNull(it) }
@@ -436,7 +441,6 @@ private fun beginDragSelect(
     session.isActive = true
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FileRowItem(
     node: VfsNode,

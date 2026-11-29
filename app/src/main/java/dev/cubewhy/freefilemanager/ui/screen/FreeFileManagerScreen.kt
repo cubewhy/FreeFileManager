@@ -967,7 +967,9 @@ fun FreeFileManagerScreen(
                         onItemClick = { viewModel.onItemClick(PaneSide.LEFT, it) },
                         onItemContextMenu = { viewModel.showContextSheet(PaneSide.LEFT, it) },
                         onSwipeSelect = { viewModel.toggleSelectBySwipe(PaneSide.LEFT, it) },
-                        onSelectionChange = { viewModel.setSelection(PaneSide.LEFT, it) },
+                        onSelectionChange = { selected, exitIfEmpty ->
+                            viewModel.setSelection(PaneSide.LEFT, selected, exitIfEmpty)
+                        },
                         onHighlightConsumed = { viewModel.clearHighlight(PaneSide.LEFT) },
                         onScrollToTopConsumed = { viewModel.clearScrollToTop(PaneSide.LEFT) }
                     )
@@ -988,7 +990,9 @@ fun FreeFileManagerScreen(
                         onItemClick = { viewModel.onItemClick(PaneSide.RIGHT, it) },
                         onItemContextMenu = { viewModel.showContextSheet(PaneSide.RIGHT, it) },
                         onSwipeSelect = { viewModel.toggleSelectBySwipe(PaneSide.RIGHT, it) },
-                        onSelectionChange = { viewModel.setSelection(PaneSide.RIGHT, it) },
+                        onSelectionChange = { selected, exitIfEmpty ->
+                            viewModel.setSelection(PaneSide.RIGHT, selected, exitIfEmpty)
+                        },
                         onHighlightConsumed = { viewModel.clearHighlight(PaneSide.RIGHT) },
                         onScrollToTopConsumed = { viewModel.clearScrollToTop(PaneSide.RIGHT) }
                     )

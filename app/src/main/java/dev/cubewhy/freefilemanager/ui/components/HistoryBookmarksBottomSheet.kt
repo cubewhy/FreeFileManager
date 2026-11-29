@@ -1,6 +1,5 @@
 package dev.cubewhy.freefilemanager.ui.components
 
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -80,6 +79,7 @@ private class BookmarkDragSession {
     var lastIndex: Int = -1
     var targetSelected: Boolean = true
     var initialSelection: Set<VfsUri> = emptySet()
+    var currentSelection: Set<VfsUri> = emptySet()
 
     fun reset() {
         isActive = false
@@ -168,7 +168,12 @@ fun HistoryBookmarksBottomSheet(
                         isBookmarkSelectMode = false
                         selectedBookmarks = emptySet()
                     },
-                    onSelectionChange = { selectedBookmarks = it },
+                    onSelectionChange = { next, commitExitIfEmpty ->
+                        selectedBookmarks = next
+                        if (commitExitIfEmpty && next.isEmpty()) {
+                            isBookmarkSelectMode = false
+                        }
+                    },
                     onOpenBookmark = {
                         onDismiss()
                         onOpenBookmark(it)
@@ -267,7 +272,6 @@ private fun HistoryTabContent(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BookmarksTabContent(
     bookmarks: List<Bookmark>,
@@ -275,7 +279,7 @@ private fun BookmarksTabContent(
     selectedUris: Set<VfsUri>,
     onEnterMultiSelect: (Set<VfsUri>) -> Unit,
     onExitMultiSelect: () -> Unit,
-    onSelectionChange: (Set<VfsUri>) -> Unit,
+    onSelectionChange: (Set<VfsUri>, Boolean) -> Unit,
     onOpenBookmark: (Bookmark) -> Unit,
     onDeleteSelected: (Set<VfsUri>) -> Unit
 ) {
@@ -326,7 +330,9 @@ private fun BookmarksTabContent(
         } else {
             dragSession.initialSelection - rangeUris
         }
-        latestOnSelectionChange(next)
+
+        dragSession.currentSelection = next
+        latestOnSelectionChange(next, false)
     }
 
     fun computeAutoScrollSpeed(y: Float): Float {
@@ -384,7 +390,7 @@ private fun BookmarksTabContent(
                 IconButton(
                     onClick = {
                         val all = bookmarks.map { it.uri }.toSet()
-                        onSelectionChange(if (selectedUris.size == all.size) emptySet() else all)
+                        onSelectionChange(if (selectedUris.size == all.size) emptySet() else all, true)
                     }
                 ) {
                     Icon(
@@ -523,7 +529,9 @@ private fun BookmarksTabContent(
                                 }
                             } finally {
                                 if (started) {
+                                    val finalSel = dragSession.currentSelection
                                     dragSession.reset()
+                                    latestOnSelectionChange(finalSel, true)
                                 }
                             }
                         }
@@ -542,7 +550,7 @@ private fun BookmarksTabContent(
                                 onClick = {
                                     if (isMultiSelectMode) {
                                         val next = if (isSelected) selectedUris - bookmark.uri else selectedUris + bookmark.uri
-                                        onSelectionChange(next)
+                                        onSelectionChange(next, true)
                                     } else {
                                         onOpenBookmark(bookmark)
                                     }
@@ -598,6 +606,7 @@ private fun startBookmarkDrag(
     pointerY: Float
 ) {
     session.initialSelection = selected
+    session.currentSelection = selected
     session.pointerY = pointerY
     session.lastIndex = -1
     val anchor = startIndex?.let { bookmarks.getOrNull(it) }

@@ -254,7 +254,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     private fun recordNavigationHistory(uri: VfsUri) {
-        val updated = (listOf(uri) + _uiState.value.navigationHistory.filterNot { it == uri }).take(50)
+        val updated =
+            (listOf(uri) + _uiState.value.navigationHistory.filterNot { it == uri }).take(50)
         saveNavigationHistory(updated)
         _uiState.update { it.copy(navigationHistory = updated) }
     }
@@ -288,9 +289,11 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 val normalized = java.io.File(trimmed).absolutePath
                 VfsUri.local(normalized)
             }
+
             currentUri.scheme == VfsUri.SCHEME_LOCAL -> {
                 VfsUri.local(java.io.File(currentUri.path, trimmed).absolutePath)
             }
+
             else -> {
                 val segments = vfsManager.parseRelativeSegments(trimmed)
                 if (segments != null) {
@@ -783,8 +786,23 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         refreshPane(PaneSide.RIGHT, showSpinner)
     }
 
-    fun setSelection(side: PaneSide, selectedUris: Set<VfsUri>) {
-        updatePane(side) { it.copy(selectedUris = selectedUris) }
+    fun setSelection(
+        side: PaneSide,
+        selectedUris: Set<VfsUri>,
+        exitIfEmpty: Boolean = true
+    ) {
+        _uiState.update { state ->
+            val updatedPane = state.paneState(side).copy(selectedUris = selectedUris)
+            val shouldExit = exitIfEmpty &&
+                    state.isMultiSelectMode &&
+                    state.activePane == side &&
+                    selectedUris.isEmpty()
+            state.copy(
+                leftPane = if (side == PaneSide.LEFT) updatedPane else state.leftPane,
+                rightPane = if (side == PaneSide.RIGHT) updatedPane else state.rightPane,
+                isMultiSelectMode = if (shouldExit) false else state.isMultiSelectMode
+            )
+        }
     }
 
     fun clearHighlight(side: PaneSide) {
@@ -836,19 +854,28 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 Triple(entries, folders to files, disk)
             }.onSuccess { (entries, counts, disk) ->
                 if (refreshTokens[side] != nextToken) return@onSuccess
-                updatePane(side) { pane ->
-                    if (pane.uri != targetUri) return@updatePane pane
+                _uiState.update { state ->
+                    val pane = state.paneState(side)
+                    if (pane.uri != targetUri) return@update state
                     val validUris = entries.map { it.uri }.toSet()
-                    pane.copy(
+                    val retained = pane.selectedUris.intersect(validUris)
+                    val updatedPane = pane.copy(
                         entries = entries,
                         folderCount = counts.first,
                         fileCount = counts.second,
                         diskUsage = disk,
                         isRefreshing = false,
-                        selectedUris = pane.selectedUris.intersect(validUris),
+                        selectedUris = retained,
                         highlightRequest = highlightUri?.let { HighlightRequest(it) }
                             ?: pane.highlightRequest,
                         error = null
+                    )
+                    val shouldExit =
+                        state.isMultiSelectMode && state.activePane == side && retained.isEmpty()
+                    state.copy(
+                        leftPane = if (side == PaneSide.LEFT) updatedPane else state.leftPane,
+                        rightPane = if (side == PaneSide.RIGHT) updatedPane else state.rightPane,
+                        isMultiSelectMode = if (shouldExit) false else state.isMultiSelectMode
                     )
                 }
             }.onFailure { err ->
@@ -1030,20 +1057,31 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun toggleSelection(side: PaneSide, uri: VfsUri) {
-        updatePane(side) { pane ->
+        _uiState.update { state ->
+            val pane = state.paneState(side)
             val next =
                 if (uri in pane.selectedUris) pane.selectedUris - uri else pane.selectedUris + uri
-            pane.copy(selectedUris = next)
+            val updatedPane = pane.copy(selectedUris = next)
+            val shouldExit = state.isMultiSelectMode && state.activePane == side && next.isEmpty()
+            state.copy(
+                leftPane = if (side == PaneSide.LEFT) updatedPane else state.leftPane,
+                rightPane = if (side == PaneSide.RIGHT) updatedPane else state.rightPane,
+                isMultiSelectMode = if (shouldExit) false else state.isMultiSelectMode
+            )
         }
     }
 
     fun selectAllInActivePane() {
         val side = _uiState.value.activePane
-        updatePane(side) { pane ->
-            val selectable = pane.entries.filterNot { it.isParentEntry }.map { it.uri }.toSet()
-            val next = if (pane.selectedUris.size == selectable.size) emptySet() else selectable
-            pane.copy(selectedUris = next)
+        val pane = _uiState.value.displayedPaneState(side)
+        val selectable = pane.entries.filterNot { it.isParentEntry }.map { it.uri }.toSet()
+        val currentSelected = _uiState.value.paneState(side).selectedUris
+        val next = if (selectable.isNotEmpty() && currentSelected.size >= selectable.size) {
+            emptySet()
+        } else {
+            selectable
         }
+        setSelection(side, next, exitIfEmpty = true)
     }
 
     fun selectedNodesInActivePane(): List<VfsNode> {
@@ -1302,6 +1340,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         val side = _uiState.value.activePane
         val pane = _uiState.value.displayedPaneState(side)
         val selectable = pane.entries.filterNot { it.isParentEntry }.map { it.uri }.toSet()
+        if (selectable.isEmpty()) return
         _uiState.update { state ->
             state.copy(
                 isMultiSelectMode = true,
