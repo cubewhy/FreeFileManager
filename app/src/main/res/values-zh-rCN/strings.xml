@@ -193,4 +193,10 @@
     <string name="sheet_empty_history">暂无浏览历史</string>
     <string name="sheet_empty_bookmarks">暂无书签</string>
     <string name="action_clear_history">清空历史</string>
+    <string name="action_rename">重命名</string>
+    <string name="action_remove_bookmark">从书签移除</string>
+    <string name="dialog_rename_title">重命名</string>
+    <string name="dialog_rename_label">新名称</string>
+    <string name="rename_invalid_name">文件名无效</string>
+    <string name="task_renaming">正在重命名</string>
 </resources>

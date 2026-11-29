@@ -18,9 +18,11 @@ import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.BookmarkRemove
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Share
@@ -55,15 +57,17 @@ fun FileContextBottomSheet(
     pane: PaneSide,
     node: VfsNode,
     canChangePermissions: Boolean,
+    isBookmarked: Boolean,
     onDismiss: () -> Unit,
     onCopy: () -> Unit,
     onMove: () -> Unit,
+    onRename: () -> Unit,
     onDelete: () -> Unit,
     onMultiSelect: () -> Unit,
     onOpenWith: () -> Unit,
     onCompress: () -> Unit,
     onPermissions: () -> Unit,
-    onAddBookmark: () -> Unit,
+    onToggleBookmark: () -> Unit,
     onShare: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -178,6 +182,11 @@ fun FileContextBottomSheet(
                 onClick = onMove
             )
             SheetActionItem(
+                icon = Icons.Default.DriveFileRenameOutline,
+                label = stringResource(R.string.action_rename),
+                onClick = onRename
+            )
+            SheetActionItem(
                 icon = Icons.Default.Checklist,
                 label = stringResource(R.string.action_multi_select),
                 onClick = onMultiSelect
@@ -207,9 +216,11 @@ fun FileContextBottomSheet(
                 )
             }
             SheetActionItem(
-                icon = Icons.Default.BookmarkAdd,
-                label = stringResource(R.string.action_add_bookmark),
-                onClick = onAddBookmark
+                icon = if (isBookmarked) Icons.Default.BookmarkRemove else Icons.Default.BookmarkAdd,
+                label = stringResource(
+                    if (isBookmarked) R.string.action_remove_bookmark else R.string.action_add_bookmark
+                ),
+                onClick = onToggleBookmark
             )
             SheetActionItem(
                 icon = Icons.Default.Delete,

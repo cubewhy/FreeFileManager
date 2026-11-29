@@ -193,4 +193,10 @@
     <string name="sheet_empty_history">No navigation history</string>
     <string name="sheet_empty_bookmarks">No bookmarks yet</string>
     <string name="action_clear_history">Clear history</string>
+    <string name="action_rename">Rename</string>
+    <string name="action_remove_bookmark">Remove from Bookmarks</string>
+    <string name="dialog_rename_title">Rename</string>
+    <string name="dialog_rename_label">New name</string>
+    <string name="rename_invalid_name">Invalid file name</string>
+    <string name="task_renaming">Renaming</string>
 </resources>

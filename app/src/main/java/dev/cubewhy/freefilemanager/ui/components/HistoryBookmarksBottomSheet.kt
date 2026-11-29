@@ -97,6 +97,7 @@ fun HistoryBookmarksBottomSheet(
     preselectedBookmarkUri: VfsUri?,
     history: List<VfsUri>,
     bookmarks: List<Bookmark>,
+    onTabChanged: (QuickSheetTab) -> Unit,
     onDismiss: () -> Unit,
     onNavigateHistory: (VfsUri) -> Unit,
     onRemoveHistoryItem: (VfsUri) -> Unit,
@@ -130,12 +131,16 @@ fun HistoryBookmarksBottomSheet(
                         selectedTab = QuickSheetTab.HISTORY.ordinal
                         isBookmarkSelectMode = false
                         selectedBookmarks = emptySet()
+                        onTabChanged(QuickSheetTab.HISTORY)
                     },
                     text = { Text(stringResource(R.string.sheet_tab_history)) }
                 )
                 Tab(
                     selected = selectedTab == QuickSheetTab.BOOKMARKS.ordinal,
-                    onClick = { selectedTab = QuickSheetTab.BOOKMARKS.ordinal },
+                    onClick = {
+                        selectedTab = QuickSheetTab.BOOKMARKS.ordinal
+                        onTabChanged(QuickSheetTab.BOOKMARKS)
+                    },
                     text = { Text(stringResource(R.string.sheet_tab_bookmarks)) }
                 )
             }
@@ -358,61 +363,48 @@ private fun BookmarksTabContent(
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        if (bookmarks.isNotEmpty()) {
+        if (bookmarks.isNotEmpty() && isMultiSelectMode) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (isMultiSelectMode) {
-                    IconButton(onClick = onExitMultiSelect) {
-                        Icon(
-                            Icons.Default.Close,
-                            contentDescription = stringResource(R.string.action_cancel)
-                        )
-                    }
-                    Text(
-                        text = stringResource(R.string.msg_selected_count, selectedUris.size),
-                        style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.weight(1f)
+                IconButton(onClick = onExitMultiSelect) {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = stringResource(R.string.action_cancel)
                     )
-                    IconButton(
-                        onClick = {
-                            val all = bookmarks.map { it.uri }.toSet()
-                            onSelectionChange(if (selectedUris.size == all.size) emptySet() else all)
+                }
+                Text(
+                    text = stringResource(R.string.msg_selected_count, selectedUris.size),
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = {
+                        val all = bookmarks.map { it.uri }.toSet()
+                        onSelectionChange(if (selectedUris.size == all.size) emptySet() else all)
+                    }
+                ) {
+                    Icon(
+                        Icons.Default.SelectAll,
+                        contentDescription = stringResource(R.string.action_select_all)
+                    )
+                }
+                IconButton(
+                    onClick = { onDeleteSelected(selectedUris) },
+                    enabled = selectedUris.isNotEmpty()
+                ) {
+                    Icon(
+                        Icons.Default.Delete,
+                        contentDescription = stringResource(R.string.action_delete),
+                        tint = if (selectedUris.isNotEmpty()) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
                         }
-                    ) {
-                        Icon(
-                            Icons.Default.SelectAll,
-                            contentDescription = stringResource(R.string.action_select_all)
-                        )
-                    }
-                    IconButton(
-                        onClick = { onDeleteSelected(selectedUris) },
-                        enabled = selectedUris.isNotEmpty()
-                    ) {
-                        Icon(
-                            Icons.Default.Delete,
-                            contentDescription = stringResource(R.string.action_delete),
-                            tint = if (selectedUris.isNotEmpty()) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                        )
-                    }
-                } else {
-                    Spacer(modifier = Modifier.weight(1f))
-                    TextButton(onClick = { onEnterMultiSelect(emptySet()) }) {
-                        Icon(
-                            Icons.Default.Checklist,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(stringResource(R.string.action_multi_select), fontSize = 12.sp)
-                    }
+                    )
                 }
             }
             HorizontalDivider()

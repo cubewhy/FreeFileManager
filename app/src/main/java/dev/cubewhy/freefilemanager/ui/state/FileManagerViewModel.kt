@@ -20,6 +20,7 @@ import dev.cubewhy.freefilemanager.search.SearchRequest
 import dev.cubewhy.freefilemanager.search.VfsSearchEngine
 import dev.cubewhy.freefilemanager.task.ActiveTaskState
 import dev.cubewhy.freefilemanager.task.FileTaskManager
+import dev.cubewhy.freefilemanager.ui.components.QuickSheetTab
 import dev.cubewhy.freefilemanager.util.SystemFileActions
 import dev.cubewhy.freefilemanager.vfs.ArchiveVfsProvider
 import dev.cubewhy.freefilemanager.vfs.Bookmark
@@ -59,6 +60,7 @@ data class HighlightRequest(
 )
 
 data class PaneState(
+    val instanceId: Int,
     val uri: VfsUri,
     val entries: List<VfsNode> = emptyList(),
     val backStack: List<VfsUri> = emptyList(),
@@ -69,6 +71,7 @@ data class PaneState(
     val isRefreshing: Boolean = false,
     val selectedUris: Set<VfsUri> = emptySet(),
     val highlightRequest: HighlightRequest? = null,
+    val pendingScrollToTop: Boolean = false,
     val error: String? = null
 ) {
     val canGoBack: Boolean get() = backStack.isNotEmpty()
@@ -94,6 +97,7 @@ sealed interface FileDialogState {
     data object Sort : FileDialogState
     data class Chmod(val node: VfsNode) : FileDialogState
     data class GoToPath(val pane: PaneSide, val initialPath: String) : FileDialogState
+    data class Rename(val pane: PaneSide, val node: VfsNode) : FileDialogState
 }
 
 data class FileManagerUiState(
@@ -123,6 +127,7 @@ data class FileManagerUiState(
     val quickSheetInitialTab: dev.cubewhy.freefilemanager.ui.components.QuickSheetTab =
         dev.cubewhy.freefilemanager.ui.components.QuickSheetTab.HISTORY,
     val quickSheetPreselectedBookmark: VfsUri? = null,
+    val lastQuickSheetTab: QuickSheetTab = QuickSheetTab.HISTORY,
 ) {
     fun paneState(side: PaneSide): PaneState = if (side == PaneSide.LEFT) leftPane else rightPane
     val activePaneState: PaneState get() = paneState(activePane)
@@ -188,8 +193,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
         _uiState = MutableStateFlow(
             FileManagerUiState(
-                leftPane = PaneState(uri = savedHome),
-                rightPane = PaneState(uri = VfsUri.local(downloadDir)),
+                leftPane = PaneState(uri = savedHome, instanceId = 0),
+                rightPane = PaneState(uri = VfsUri.local(downloadDir), instanceId = 1),
                 homeUri = savedHome,
                 backendMode = backendManager.currentMode,
                 bookmarks = loadBookmarks(),
@@ -218,20 +223,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 runCatching { vfsManager.diskUsage(uri) }.getOrNull()?.let { usages[uri] = it }
             }
             _uiState.update { it.copy(partitionUsages = usages) }
-        }
-    }
-
-    fun openQuickSheet(
-        tab: dev.cubewhy.freefilemanager.ui.components.QuickSheetTab =
-            dev.cubewhy.freefilemanager.ui.components.QuickSheetTab.HISTORY,
-        preselectedBookmark: VfsUri? = null
-    ) {
-        _uiState.update {
-            it.copy(
-                showQuickSheet = true,
-                quickSheetInitialTab = tab,
-                quickSheetPreselectedBookmark = preselectedBookmark
-            )
         }
     }
 
@@ -444,7 +435,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 forwardStack = if (recordHistory) emptyList() else pane.forwardStack,
                 selectedUris = emptySet(),
                 highlightRequest = null,
-                error = null
+                error = null,
+                pendingScrollToTop = (highlightUri == null)
             )
         }
         _uiState.update { it.copy(activePane = side, isMultiSelectMode = false) }
@@ -462,7 +454,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 forwardStack = (it.forwardStack + it.uri).takeLast(50),
                 selectedUris = emptySet(),
                 highlightRequest = null,
-                error = null
+                error = null,
+                pendingScrollToTop = true
             )
         }
         _uiState.update { it.copy(isMultiSelectMode = false) }
@@ -480,7 +473,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 forwardStack = it.forwardStack.dropLast(1),
                 selectedUris = emptySet(),
                 highlightRequest = null,
-                error = null
+                error = null,
+                pendingScrollToTop = true
             )
         }
         _uiState.update { it.copy(isMultiSelectMode = false) }
@@ -531,8 +525,14 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     fun swapPanes() {
         _uiState.update { state ->
             state.copy(
-                leftPane = state.rightPane.copy(selectedUris = emptySet()),
-                rightPane = state.leftPane.copy(selectedUris = emptySet()),
+                leftPane = state.rightPane.copy(
+                    selectedUris = emptySet(),
+                    pendingScrollToTop = false
+                ),
+                rightPane = state.leftPane.copy(
+                    selectedUris = emptySet(),
+                    pendingScrollToTop = false
+                ),
                 isMultiSelectMode = false
             )
         }
@@ -560,6 +560,116 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 refreshAll(showSpinner = false)
             }.onFailure {
                 emitMessage(it.message ?: "Error")
+            }
+        }
+    }
+
+    fun clearScrollToTop(side: PaneSide) {
+        updatePane(side) { it.copy(pendingScrollToTop = false) }
+    }
+
+    fun toggleSelectBySwipe(side: PaneSide, node: VfsNode) {
+        if (node.isParentEntry) return
+        val state = _uiState.value
+        if (!state.isMultiSelectMode || state.activePane != side) {
+            enterMultiSelect(side, node.uri)
+        } else {
+            toggleSelection(side, node.uri)
+        }
+    }
+
+    fun toggleBookmark(node: VfsNode) {
+        val existing = _uiState.value.bookmarks.firstOrNull { it.uri == node.uri }
+        if (existing != null) {
+            removeBookmark(existing)
+            emitString(R.string.msg_bookmark_removed)
+        } else {
+            addBookmark(node)
+        }
+    }
+
+    fun setQuickSheetTab(tab: QuickSheetTab) {
+        settingsPrefs.edit().putString(KEY_QUICK_SHEET_TAB, tab.name).apply()
+        _uiState.update {
+            it.copy(
+                lastQuickSheetTab = tab,
+                quickSheetInitialTab = tab
+            )
+        }
+    }
+
+    fun openQuickSheet(
+        tab: QuickSheetTab? = null,
+        preselectedBookmark: VfsUri? = null
+    ) {
+        val resolvedTab = tab ?: _uiState.value.lastQuickSheetTab
+        if (tab != null) {
+            settingsPrefs.edit().putString(KEY_QUICK_SHEET_TAB, tab.name).apply()
+        }
+        _uiState.update {
+            it.copy(
+                showQuickSheet = true,
+                lastQuickSheetTab = resolvedTab,
+                quickSheetInitialTab = resolvedTab,
+                quickSheetPreselectedBookmark = preselectedBookmark
+            )
+        }
+    }
+
+    private fun loadQuickSheetTab(): QuickSheetTab {
+        val raw = settingsPrefs.getString(KEY_QUICK_SHEET_TAB, QuickSheetTab.HISTORY.name)
+        return runCatching { QuickSheetTab.valueOf(raw ?: QuickSheetTab.HISTORY.name) }
+            .getOrDefault(QuickSheetTab.HISTORY)
+    }
+
+    fun renameEntry(side: PaneSide, node: VfsNode, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty() || trimmed == node.name) {
+            dismissDialog()
+            return
+        }
+        dismissDialog()
+        val app = getApplication<Application>()
+        var renamedUri: VfsUri? = null
+
+        FileTaskManager.launchTask(
+            context = app,
+            title = app.getString(R.string.task_renaming),
+            onComplete = {
+                refreshPane(side, showSpinner = false, highlightUri = renamedUri)
+                refreshPane(side.opposite(), showSpinner = false)
+            },
+            onError = { err ->
+                refreshAll(showSpinner = false)
+                emitMessage(err.message ?: "Error")
+            },
+            onCancelled = {
+                refreshAll(showSpinner = false)
+                emitString(R.string.task_cancelled)
+            }
+        ) { report ->
+            val conflictSession = dev.cubewhy.freefilemanager.task.ConflictSession()
+            val totalBytes = if (node.isDirectory) {
+                vfsManager.calculateTotalBytes(listOf(node))
+            } else {
+                node.size
+            }
+            var doneBytes = 0L
+            renamedUri = vfsManager.renameWithProgress(
+                source = node,
+                requestedName = trimmed,
+                conflictSession = conflictSession
+            ) { name, delta ->
+                doneBytes += delta
+                report(
+                    OperationProgress(
+                        currentItem = name,
+                        completedBytes = doneBytes,
+                        totalBytes = totalBytes,
+                        completedItems = 0,
+                        totalItems = 1
+                    )
+                )
             }
         }
     }
@@ -1148,27 +1258,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         return entries.sortedWith(comparator)
     }
 
-    fun navigate(side: PaneSide, uri: VfsUri, recordHistory: Boolean = true) {
-        val current = _uiState.value.paneState(side).uri
-        if (current == uri) {
-            refreshPane(side, showSpinner = false)
-            return
-        }
-        updatePane(side) { pane ->
-            val nextBack =
-                if (recordHistory) (pane.backStack + current).takeLast(50) else pane.backStack
-            pane.copy(
-                uri = uri,
-                backStack = nextBack,
-                forwardStack = if (recordHistory) emptyList() else pane.forwardStack,
-                selectedUris = emptySet(),
-                error = null
-            )
-        }
-        _uiState.update { it.copy(activePane = side, isMultiSelectMode = false) }
-        refreshPane(side, showSpinner = false)
-    }
-
     fun navigateUp(side: PaneSide = _uiState.value.activePane) {
         val parent = vfsManager.parentOf(_uiState.value.paneState(side).uri) ?: return
         navigate(side, parent, recordHistory = true)
@@ -1295,5 +1384,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         private const val KEY_BOOKMARKS = "custom_bookmarks"
         private const val KEY_HOME_URI = "home_uri"
         private const val KEY_NAV_HISTORY = "nav_history"
+        private const val KEY_QUICK_SHEET_TAB = "quick_sheet_tab"
     }
 }

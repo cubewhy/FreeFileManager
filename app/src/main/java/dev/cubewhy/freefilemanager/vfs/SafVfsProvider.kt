@@ -315,6 +315,23 @@ class SafVfsProvider(private val context: Context) : VfsProvider {
         return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
     }
 
+    override suspend fun moveDirect(source: VfsUri, targetParent: VfsUri, newName: String): Boolean =
+        withContext(Dispatchers.IO) {
+            if (parentOf(source) != targetParent) return@withContext false
+            val parsed = parse(source)
+            val docId = resolveDocumentId(parsed) ?: return@withContext false
+            val docUri = DocumentsContract.buildDocumentUriUsingTree(parsed.treeUri, docId)
+            val renamed = runCatching {
+                DocumentsContract.renameDocument(resolver, docUri, newName)
+            }.getOrNull() ?: return@withContext false
+
+            invalidateCache(parsed.treeUriString, parsed.relativePath)
+            val targetRel = parse(resolve(targetParent, newName)).relativePath
+            docIdCache[cacheKey(parsed.treeUriString, targetRel)] =
+                DocumentsContract.getDocumentId(renamed)
+            true
+        }
+
     companion object {
         fun formatDisplayPath(uri: VfsUri): String {
             val slash = uri.path.indexOf('/')

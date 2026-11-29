@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -122,6 +123,7 @@ import dev.cubewhy.freefilemanager.ui.components.HistoryBookmarksBottomSheet
 import dev.cubewhy.freefilemanager.ui.components.OpenWithDialog
 import dev.cubewhy.freefilemanager.ui.components.PredictiveBackContainer
 import dev.cubewhy.freefilemanager.ui.components.QuickSheetTab
+import dev.cubewhy.freefilemanager.ui.components.RenameDialog
 import dev.cubewhy.freefilemanager.ui.components.SortDialog
 import dev.cubewhy.freefilemanager.ui.components.TaskProgressDialog
 import dev.cubewhy.freefilemanager.ui.state.FileDialogState
@@ -157,6 +159,11 @@ fun FreeFileManagerScreen(
     var topMenuExpanded by remember { mutableStateOf(false) }
     var drawerMenuExpanded by remember { mutableStateOf(false) }
     val filterFocusRequester = remember { FocusRequester() }
+
+    val listStateA = rememberLazyListState()
+    val listStateB = rememberLazyListState()
+    val leftListState = if (uiState.leftPane.instanceId == 0) listStateA else listStateB
+    val rightListState = if (uiState.rightPane.instanceId == 0) listStateA else listStateB
 
     val mountExternalLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -383,7 +390,12 @@ fun FreeFileManagerScreen(
                             )
                             uiState.mountedStorages.forEach { storage ->
                                 NavigationDrawerItem(
-                                    icon = { Icon(Icons.Default.SdStorage, contentDescription = null) },
+                                    icon = {
+                                        Icon(
+                                            Icons.Default.SdStorage,
+                                            contentDescription = null
+                                        )
+                                    },
                                     label = {
                                         Column(modifier = Modifier.fillMaxWidth()) {
                                             Text(
@@ -545,7 +557,8 @@ fun FreeFileManagerScreen(
                                                 onClick = openGoToPathDialog,
                                                 onLongClick = {
                                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    val cm = context.getSystemService(ClipboardManager::class.java)
+                                                    val cm =
+                                                        context.getSystemService(ClipboardManager::class.java)
                                                     cm?.setPrimaryClip(
                                                         ClipData.newPlainText(
                                                             "path",
@@ -560,12 +573,16 @@ fun FreeFileManagerScreen(
                                                     while (true) {
                                                         val event = awaitPointerEvent()
                                                         if (event.type == PointerEventType.Scroll) {
-                                                            val delta = event.changes.firstOrNull()?.scrollDelta
+                                                            val delta =
+                                                                event.changes.firstOrNull()?.scrollDelta
                                                             if (delta != null) {
-                                                                val offset = if (delta.x != 0f) delta.x else delta.y
+                                                                val offset =
+                                                                    if (delta.x != 0f) delta.x else delta.y
                                                                 if (offset != 0f) {
                                                                     scope.launch {
-                                                                        pathScrollState.scrollBy(offset * 48f)
+                                                                        pathScrollState.scrollBy(
+                                                                            offset * 48f
+                                                                        )
                                                                     }
                                                                 }
                                                             }
@@ -625,7 +642,12 @@ fun FreeFileManagerScreen(
                                         onDismissRequest = { topMenuExpanded = false }
                                     ) {
                                         DropdownMenuItem(
-                                            leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Default.Refresh,
+                                                    contentDescription = null
+                                                )
+                                            },
                                             text = { Text(stringResource(R.string.action_refresh)) },
                                             onClick = {
                                                 topMenuExpanded = false
@@ -633,7 +655,12 @@ fun FreeFileManagerScreen(
                                             }
                                         )
                                         DropdownMenuItem(
-                                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Default.Search,
+                                                    contentDescription = null
+                                                )
+                                            },
                                             text = { Text(stringResource(R.string.action_search)) },
                                             onClick = {
                                                 topMenuExpanded = false
@@ -641,7 +668,12 @@ fun FreeFileManagerScreen(
                                             }
                                         )
                                         DropdownMenuItem(
-                                            leadingIcon = { Icon(Icons.Default.SelectAll, contentDescription = null) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Default.SelectAll,
+                                                    contentDescription = null
+                                                )
+                                            },
                                             text = { Text(stringResource(R.string.action_select_all)) },
                                             onClick = {
                                                 topMenuExpanded = false
@@ -649,10 +681,20 @@ fun FreeFileManagerScreen(
                                             }
                                         )
                                         DropdownMenuItem(
-                                            leadingIcon = { Icon(Icons.Default.FilterList, contentDescription = null) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Default.FilterList,
+                                                    contentDescription = null
+                                                )
+                                            },
                                             text = { Text(stringResource(R.string.action_filter)) },
                                             trailingIcon = if (uiState.isFilterVisible) {
-                                                { Icon(Icons.Default.Check, contentDescription = null) }
+                                                {
+                                                    Icon(
+                                                        Icons.Default.Check,
+                                                        contentDescription = null
+                                                    )
+                                                }
                                             } else null,
                                             onClick = {
                                                 topMenuExpanded = false
@@ -660,7 +702,12 @@ fun FreeFileManagerScreen(
                                             }
                                         )
                                         DropdownMenuItem(
-                                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.AutoMirrored.Filled.Sort,
+                                                    contentDescription = null
+                                                )
+                                            },
                                             text = { Text(stringResource(R.string.action_sort)) },
                                             onClick = {
                                                 topMenuExpanded = false
@@ -668,10 +715,20 @@ fun FreeFileManagerScreen(
                                             }
                                         )
                                         DropdownMenuItem(
-                                            leadingIcon = { Icon(Icons.Default.Visibility, contentDescription = null) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Default.Visibility,
+                                                    contentDescription = null
+                                                )
+                                            },
                                             text = { Text(stringResource(R.string.action_hidden_files)) },
                                             trailingIcon = if (uiState.showHidden) {
-                                                { Icon(Icons.Default.Check, contentDescription = null) }
+                                                {
+                                                    Icon(
+                                                        Icons.Default.Check,
+                                                        contentDescription = null
+                                                    )
+                                                }
                                             } else null,
                                             onClick = {
                                                 topMenuExpanded = false
@@ -679,7 +736,12 @@ fun FreeFileManagerScreen(
                                             }
                                         )
                                         DropdownMenuItem(
-                                            leadingIcon = { Icon(Icons.Default.BookmarkAdd, contentDescription = null) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Default.BookmarkAdd,
+                                                    contentDescription = null
+                                                )
+                                            },
                                             text = { Text(stringResource(R.string.action_add_bookmark)) },
                                             onClick = {
                                                 topMenuExpanded = false
@@ -687,7 +749,12 @@ fun FreeFileManagerScreen(
                                             }
                                         )
                                         DropdownMenuItem(
-                                            leadingIcon = { Icon(Icons.Default.Home, contentDescription = null) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Default.Home,
+                                                    contentDescription = null
+                                                )
+                                            },
                                             text = { Text(stringResource(R.string.action_set_home)) },
                                             onClick = {
                                                 topMenuExpanded = false
@@ -695,7 +762,12 @@ fun FreeFileManagerScreen(
                                             }
                                         )
                                         DropdownMenuItem(
-                                            leadingIcon = { Icon(Icons.Default.SwapHoriz, contentDescription = null) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Default.SwapHoriz,
+                                                    contentDescription = null
+                                                )
+                                            },
                                             text = { Text(stringResource(R.string.action_swap_windows)) },
                                             onClick = {
                                                 topMenuExpanded = false
@@ -760,7 +832,7 @@ fun FreeFileManagerScreen(
                                     val dy = change.position.y - startPos.y
                                     if (dy < -swipeUpThresholdPx && abs(dy) > abs(dx) * 1.5f) {
                                         change.consume()
-                                        viewModel.openQuickSheet(QuickSheetTab.HISTORY)
+                                        viewModel.openQuickSheet()
                                         break
                                     }
                                 }
@@ -817,7 +889,10 @@ fun FreeFileManagerScreen(
                                     ) {
                                         if (selected.isNotEmpty()) {
                                             viewModel.openDialog(
-                                                FileDialogState.Compress(uiState.activePane, selected)
+                                                FileDialogState.Compress(
+                                                    uiState.activePane,
+                                                    selected
+                                                )
                                             )
                                         }
                                     }
@@ -827,7 +902,10 @@ fun FreeFileManagerScreen(
                                     ) {
                                         if (selected.isNotEmpty()) {
                                             viewModel.openDialog(
-                                                FileDialogState.DeleteConfirm(uiState.activePane, selected)
+                                                FileDialogState.DeleteConfirm(
+                                                    uiState.activePane,
+                                                    selected
+                                                )
                                             )
                                         }
                                     }
@@ -881,14 +959,17 @@ fun FreeFileManagerScreen(
                     FilePane(
                         modifier = Modifier.weight(1f),
                         state = uiState.displayedPaneState(PaneSide.LEFT),
+                        listState = leftListState,
                         isActive = uiState.activePane == PaneSide.LEFT,
                         isMultiSelectMode = uiState.isMultiSelectMode,
                         onActivate = { viewModel.activatePane(PaneSide.LEFT) },
                         onRefresh = { viewModel.refreshPane(PaneSide.LEFT, showSpinner = true) },
                         onItemClick = { viewModel.onItemClick(PaneSide.LEFT, it) },
                         onItemContextMenu = { viewModel.showContextSheet(PaneSide.LEFT, it) },
+                        onSwipeSelect = { viewModel.toggleSelectBySwipe(PaneSide.LEFT, it) },
                         onSelectionChange = { viewModel.setSelection(PaneSide.LEFT, it) },
-                        onHighlightConsumed = { viewModel.clearHighlight(PaneSide.LEFT) }
+                        onHighlightConsumed = { viewModel.clearHighlight(PaneSide.LEFT) },
+                        onScrollToTopConsumed = { viewModel.clearScrollToTop(PaneSide.LEFT) }
                     )
 
                     VerticalDivider(
@@ -899,14 +980,17 @@ fun FreeFileManagerScreen(
                     FilePane(
                         modifier = Modifier.weight(1f),
                         state = uiState.displayedPaneState(PaneSide.RIGHT),
+                        listState = rightListState,
                         isActive = uiState.activePane == PaneSide.RIGHT,
                         isMultiSelectMode = uiState.isMultiSelectMode,
                         onActivate = { viewModel.activatePane(PaneSide.RIGHT) },
                         onRefresh = { viewModel.refreshPane(PaneSide.RIGHT, showSpinner = true) },
                         onItemClick = { viewModel.onItemClick(PaneSide.RIGHT, it) },
                         onItemContextMenu = { viewModel.showContextSheet(PaneSide.RIGHT, it) },
+                        onSwipeSelect = { viewModel.toggleSelectBySwipe(PaneSide.RIGHT, it) },
                         onSelectionChange = { viewModel.setSelection(PaneSide.RIGHT, it) },
-                        onHighlightConsumed = { viewModel.clearHighlight(PaneSide.RIGHT) }
+                        onHighlightConsumed = { viewModel.clearHighlight(PaneSide.RIGHT) },
+                        onScrollToTopConsumed = { viewModel.clearScrollToTop(PaneSide.RIGHT) }
                     )
                 }
             }
@@ -951,17 +1035,20 @@ fun FreeFileManagerScreen(
                         onClose = { viewModel.closeViewer() },
                         onMessage = { viewModel.emitMessage(it) }
                     )
+
                     ViewerType.HEX -> HexViewerScreen(
                         node = activeViewer.node,
                         vfsManager = viewModel.vfsManager,
                         onClose = { viewModel.closeViewer() },
                         onMessage = { viewModel.emitMessage(it) }
                     )
+
                     ViewerType.IMAGE -> ImageViewerScreen(
                         node = activeViewer.node,
                         vfsManager = viewModel.vfsManager,
                         onClose = { viewModel.closeViewer() }
                     )
+
                     else -> viewModel.closeViewer()
                 }
             }
@@ -992,6 +1079,7 @@ fun FreeFileManagerScreen(
             preselectedBookmarkUri = uiState.quickSheetPreselectedBookmark,
             history = uiState.navigationHistory,
             bookmarks = uiState.bookmarks,
+            onTabChanged = { viewModel.setQuickSheetTab(it) },
             onDismiss = { viewModel.dismissQuickSheet() },
             onNavigateHistory = { uri -> viewModel.navigate(uiState.activePane, uri) },
             onRemoveHistoryItem = { uri -> viewModel.removeNavigationHistoryItem(uri) },
@@ -1002,13 +1090,18 @@ fun FreeFileManagerScreen(
     }
 
     uiState.contextSheet?.let { sheet ->
+        val isBookmarked = uiState.bookmarks.any { it.uri == sheet.node.uri }
         FileContextBottomSheet(
             pane = sheet.pane,
             node = sheet.node,
             canChangePermissions = viewModel.vfsManager.supportsChmod(sheet.node.uri),
+            isBookmarked = isBookmarked,
             onDismiss = { viewModel.dismissContextSheet() },
             onCopy = { viewModel.copyToOppositePane(sheet.pane, listOf(sheet.node)) },
             onMove = { viewModel.moveToOppositePane(sheet.pane, listOf(sheet.node)) },
+            onRename = {
+                viewModel.openDialog(FileDialogState.Rename(sheet.pane, sheet.node))
+            },
             onDelete = {
                 viewModel.openDialog(FileDialogState.DeleteConfirm(sheet.pane, listOf(sheet.node)))
             },
@@ -1022,9 +1115,9 @@ fun FreeFileManagerScreen(
             onPermissions = {
                 viewModel.openDialog(FileDialogState.Chmod(sheet.node))
             },
-            onAddBookmark = {
+            onToggleBookmark = {
                 viewModel.dismissContextSheet()
-                viewModel.addBookmark(sheet.node)
+                viewModel.toggleBookmark(sheet.node)
             },
             onShare = { viewModel.shareNode(sheet.node) }
         )
@@ -1038,17 +1131,26 @@ fun FreeFileManagerScreen(
             onDismiss = { viewModel.dismissDialog() },
             onCreate = { name, isDir -> viewModel.createEntry(dialog.pane, name, isDir) }
         )
+
         is FileDialogState.DeleteConfirm -> ConfirmDeleteDialog(
             count = dialog.targets.size,
             onDismiss = { viewModel.dismissDialog() },
             onConfirm = { viewModel.deleteEntries(dialog.targets) }
         )
+
         is FileDialogState.OpenWith -> OpenWithDialog(
             node = dialog.node,
             onDismiss = { viewModel.dismissDialog() },
             onSelectViewer = { type -> viewModel.openWithViewer(dialog.pane, dialog.node, type) },
             onOpenWithSystem = { viewModel.openWithSystem(dialog.node) }
         )
+
+        is FileDialogState.Rename -> RenameDialog(
+            node = dialog.node,
+            onDismiss = { viewModel.dismissDialog() },
+            onConfirm = { newName -> viewModel.renameEntry(dialog.pane, dialog.node, newName) }
+        )
+
         is FileDialogState.Compress -> CompressDialog(
             defaultName = if (dialog.targets.size == 1) dialog.targets.first().name else "archive",
             backends = viewModel.compressionRegistry.allBackends(),
@@ -1065,16 +1167,19 @@ fun FreeFileManagerScreen(
                 )
             }
         )
+
         is FileDialogState.Chmod -> ChmodDialog(
             node = dialog.node,
             onDismiss = { viewModel.dismissDialog() },
             onConfirm = { mode, recursive -> viewModel.chmodEntry(dialog.node, mode, recursive) }
         )
+
         is FileDialogState.GoToPath -> GoToPathDialog(
             initialPath = dialog.initialPath,
             onDismiss = { viewModel.dismissDialog() },
             onConfirm = { input -> viewModel.goToPath(dialog.pane, input) }
         )
+
         FileDialogState.Sort -> SortDialog(
             current = uiState.sortMode,
             onDismiss = { viewModel.dismissDialog() },

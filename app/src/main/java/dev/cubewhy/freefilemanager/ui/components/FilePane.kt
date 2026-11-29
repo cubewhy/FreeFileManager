@@ -1,6 +1,7 @@
 package dev.cubewhy.freefilemanager.ui.components
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -59,6 +61,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.cubewhy.freefilemanager.R
@@ -72,6 +75,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private class DragSelectSession {
     var isActive by mutableStateOf(false)
@@ -91,21 +95,22 @@ private class DragSelectSession {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FilePane(
     modifier: Modifier = Modifier,
     state: PaneState,
+    listState: LazyListState,
     isActive: Boolean,
     isMultiSelectMode: Boolean,
     onActivate: () -> Unit,
     onRefresh: () -> Unit,
     onItemClick: (VfsNode) -> Unit,
     onItemContextMenu: (VfsNode) -> Unit,
+    onSwipeSelect: (VfsNode) -> Unit,
     onSelectionChange: (Set<VfsUri>) -> Unit,
-    onHighlightConsumed: () -> Unit
+    onHighlightConsumed: () -> Unit,
+    onScrollToTopConsumed: () -> Unit
 ) {
-    val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
@@ -122,9 +127,12 @@ fun FilePane(
     val latestIsActive by rememberUpdatedState(isActive)
     val latestOnActivate by rememberUpdatedState(onActivate)
 
-    LaunchedEffect(state.uri) {
-        if (state.highlightRequest == null) {
+    val latestOnScrollToTopConsumed by rememberUpdatedState(onScrollToTopConsumed)
+
+    LaunchedEffect(listState, state.pendingScrollToTop) {
+        if (state.pendingScrollToTop) {
             listState.scrollToItem(0)
+            latestOnScrollToTopConsumed()
         }
     }
 
@@ -398,7 +406,8 @@ fun FilePane(
                         allowContextMenu = !(isMultiSelectMode && isActive),
                         highlightAlpha = if (node.uri == flashingUri) flashAlpha.value else 0f,
                         onClick = { onItemClick(node) },
-                        onContextMenu = { onItemContextMenu(node) }
+                        onContextMenu = { onItemContextMenu(node) },
+                        onSwipeSelect = { onSwipeSelect(node) }
                     )
                 }
             }
@@ -436,8 +445,18 @@ private fun FileRowItem(
     allowContextMenu: Boolean,
     highlightAlpha: Float,
     onClick: () -> Unit,
-    onContextMenu: () -> Unit
+    onContextMenu: () -> Unit,
+    onSwipeSelect: () -> Unit
 ) {
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+
+    val maxSwipePx = with(density) { 56.dp.toPx() }
+    val triggerThresholdPx = with(density) { 40.dp.toPx() }
+    val swipeOffsetX = remember(node.uri) { Animatable(0f) }
+    val latestOnSwipeSelect by rememberUpdatedState(onSwipeSelect)
+
     val baseBackground = if (isSelected) {
         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
     } else {
@@ -462,69 +481,149 @@ private fun FileRowItem(
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(rowBackground)
-            .pointerInput(node.uri, node.isParentEntry, allowContextMenu) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        if (event.type == PointerEventType.Press &&
-                            event.buttons.isSecondaryPressed &&
-                            !node.isParentEntry &&
-                            allowContextMenu
-                        ) {
-                            event.changes.forEach { it.consume() }
-                            onContextMenu()
+    Box(modifier = Modifier.fillMaxWidth()) {
+        if (swipeOffsetX.value < -4f) {
+            val progress = (-swipeOffsetX.value / triggerThresholdPx).coerceIn(0f, 1f)
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f * progress))
+                    .padding(end = 14.dp),
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                Icon(
+                    imageVector = Icons.Default.CheckCircle,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary.copy(alpha = progress),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(swipeOffsetX.value.roundToInt(), 0) }
+                .background(rowBackground)
+                .pointerInput(node.uri, node.isParentEntry) {
+                    if (node.isParentEntry) return@pointerInput
+                    val touchSlop = viewConfiguration.touchSlop
+                    awaitEachGesture {
+                        val down = awaitFirstDown(
+                            requireUnconsumed = false,
+                            pass = PointerEventPass.Initial
+                        )
+                        val startPos = down.position
+                        var isSwipingLeft = false
+                        var thresholdCrossed = false
+
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    if (isSwipingLeft) change.consume()
+                                    break
+                                }
+
+                                val dx = change.position.x - startPos.x
+                                val dy = change.position.y - startPos.y
+
+                                if (!isSwipingLeft) {
+                                    if (abs(dy) > touchSlop || dx > touchSlop) {
+                                        break
+                                    }
+                                    if (dx < -touchSlop && abs(dx) > abs(dy) * 1.5f) {
+                                        isSwipingLeft = true
+                                    }
+                                }
+
+                                if (isSwipingLeft) {
+                                    change.consume()
+                                    val clamped = (dx + touchSlop).coerceIn(-maxSwipePx, 0f)
+                                    scope.launch { swipeOffsetX.snapTo(clamped) }
+                                    val nowCrossed = clamped <= -triggerThresholdPx
+                                    if (nowCrossed && !thresholdCrossed) {
+                                        thresholdCrossed = true
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    } else if (!nowCrossed) {
+                                        thresholdCrossed = false
+                                    }
+                                }
+                            }
+                        } finally {
+                            if (isSwipingLeft) {
+                                val shouldToggle = swipeOffsetX.value <= -triggerThresholdPx
+                                scope.launch {
+                                    swipeOffsetX.animateTo(0f, animationSpec = spring())
+                                }
+                                if (shouldToggle) {
+                                    latestOnSwipeSelect()
+                                }
+                            }
                         }
                     }
                 }
-            }
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = if (allowContextMenu && !node.isParentEntry) {
-                    { onContextMenu() }
-                } else {
-                    null
+                .pointerInput(node.uri, node.isParentEntry, allowContextMenu) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.type == PointerEventType.Press &&
+                                event.buttons.isSecondaryPressed &&
+                                !node.isParentEntry &&
+                                allowContextMenu
+                            ) {
+                                event.changes.forEach { it.consume() }
+                                onContextMenu()
+                            }
+                        }
+                    }
                 }
-            )
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (showSelectionControl) {
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = if (allowContextMenu && !node.isParentEntry) {
+                        { onContextMenu() }
+                    } else {
+                        null
+                    }
+                )
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (showSelectionControl) {
+                Icon(
+                    imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                    contentDescription = null,
+                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+            }
+
             Icon(
-                imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                imageVector = icon,
                 contentDescription = null,
-                tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                modifier = Modifier.size(18.dp)
+                tint = iconTint,
+                modifier = Modifier.size(22.dp)
             )
+
             Spacer(modifier = Modifier.width(6.dp))
-        }
 
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = iconTint,
-            modifier = Modifier.size(22.dp)
-        )
-
-        Spacer(modifier = Modifier.width(6.dp))
-
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = node.name,
-                fontSize = 13.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = formatMeta(node),
-                fontSize = 10.sp,
-                maxLines = 1,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = node.name,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = formatMeta(node),
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }
