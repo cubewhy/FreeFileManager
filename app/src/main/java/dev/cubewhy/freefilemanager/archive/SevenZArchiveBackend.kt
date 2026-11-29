@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import org.apache.commons.compress.PasswordRequiredException
 import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
 import org.apache.commons.compress.archivers.sevenz.SevenZMethod
@@ -13,6 +14,7 @@ import org.apache.commons.compress.archivers.sevenz.SevenZOutputFile
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.FilterInputStream
+import java.io.IOException
 import java.io.InputStream
 
 class SevenZArchiveBackend(private val cacheDir: File) : ArchiveBackend {
@@ -36,9 +38,40 @@ class SevenZArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         )
     )
 
-    override suspend fun readEntries(archiveFile: File, archiveName: String): List<ArchiveEntryInfo> {
+    private fun openSevenZFile(archiveFile: File, password: String?): SevenZFile {
+        return try {
+            val builder = SevenZFile.builder().setFile(archiveFile)
+            if (password != null) {
+                builder.setPassword(password.toCharArray())
+            }
+            builder.get()
+        } catch (e: PasswordRequiredException) {
+            throw ArchivePasswordRequiredException(wrongPassword = password != null, cause = e)
+        } catch (e: IOException) {
+            if (password != null && hasEncryptedHeaders(archiveFile)) {
+                throw ArchivePasswordRequiredException(wrongPassword = true, cause = e)
+            }
+            throw e
+        }
+    }
+
+    private fun hasEncryptedHeaders(archiveFile: File): Boolean {
+        return try {
+            SevenZFile.builder().setFile(archiveFile).get().use { false }
+        } catch (_: PasswordRequiredException) {
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    override suspend fun readEntries(
+        archiveFile: File,
+        archiveName: String,
+        password: String?
+    ): List<ArchiveEntryInfo> {
         val list = mutableListOf<ArchiveEntryInfo>()
-        SevenZFile.builder().setFile(archiveFile).get().use { sevenZ ->
+        openSevenZFile(archiveFile, password).use { sevenZ ->
             for (e in sevenZ.entries) {
                 currentCoroutineContext().ensureActive()
                 val time = if (e.hasLastModifiedDate) e.lastModifiedDate.time else 0L
@@ -55,22 +88,58 @@ class SevenZArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         return list
     }
 
-    override fun openEntryStream(archiveFile: File, innerPath: String): InputStream {
-        val sevenZ = SevenZFile.builder().setFile(archiveFile).get()
+    override fun openEntryStream(
+        archiveFile: File,
+        innerPath: String,
+        password: String?
+    ): InputStream {
+        val sevenZ = openSevenZFile(archiveFile, password)
         try {
             var e = sevenZ.nextEntry
             while (e != null) {
                 if (e.name.trim('/') == innerPath) {
-                    val stream = sevenZ.getInputStream(e)
-                    return object : FilterInputStream(stream) {
-                        override fun close() {
-                            try {
-                                super.close()
-                            } finally {
-                                sevenZ.close()
+                    val isEncrypted = e.contentMethods?.any {
+                        it.method == SevenZMethod.AES256SHA256
+                    } == true
+                    if (isEncrypted && password == null) {
+                        sevenZ.close()
+                        throw ArchivePasswordRequiredException(wrongPassword = false)
+                    }
+
+                    val raw = sevenZ.getInputStream(e)
+                    if (!isEncrypted) {
+                        return object : FilterInputStream(raw) {
+                            override fun close() {
+                                try {
+                                    super.close()
+                                } finally {
+                                    sevenZ.close()
+                                }
                             }
                         }
                     }
+
+                    val probe = ByteArray(4096)
+                    val probeRead = try {
+                        val n = raw.read(probe)
+                        if (n < 0) 0 else n
+                    } catch (ex: PasswordRequiredException) {
+                        runCatching { raw.close() }
+                        runCatching { sevenZ.close() }
+                        throw ArchivePasswordRequiredException(
+                            wrongPassword = password != null,
+                            cause = ex
+                        )
+                    } catch (ex: IOException) {
+                        runCatching { raw.close() }
+                        runCatching { sevenZ.close() }
+                        throw ArchivePasswordRequiredException(
+                            wrongPassword = true,
+                            cause = ex
+                        )
+                    }
+
+                    return ProbedEntryInputStream(probe, probeRead, raw) { sevenZ.close() }
                 }
                 e = sevenZ.nextEntry
             }

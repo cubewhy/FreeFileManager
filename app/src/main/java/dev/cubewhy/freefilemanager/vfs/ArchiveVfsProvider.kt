@@ -2,6 +2,9 @@ package dev.cubewhy.freefilemanager.vfs
 
 import dev.cubewhy.freefilemanager.archive.ArchiveBackend
 import dev.cubewhy.freefilemanager.archive.ArchiveEntryInfo
+import dev.cubewhy.freefilemanager.archive.ArchivePasswordCancelledException
+import dev.cubewhy.freefilemanager.archive.ArchivePasswordManager
+import dev.cubewhy.freefilemanager.archive.ArchivePasswordRequiredException
 import dev.cubewhy.freefilemanager.archive.ArchiveRegistry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -53,8 +56,7 @@ class ArchiveVfsProvider(
         val parsed = parse(uri)
         if (parsed.hostUri.scheme != VfsUri.SCHEME_LOCAL) return false
         val file = File(parsed.hostUri.path)
-        if (!file.canWrite()) return false
-        return archiveRegistry.findReadableFor(parsed.hostUri)?.capabilities?.canModifyInPlace == true
+        return file.canWrite() && archiveRegistry.findReadableFor(parsed.hostUri)?.canModify(file) == true
     }
 
     private suspend fun resolveHostFile(hostUri: VfsUri): Pair<File, Boolean> {
@@ -90,7 +92,9 @@ class ArchiveVfsProvider(
         val archiveName = hostUri.displayPath().substringAfterLast('/')
         val (file, isTemp) = resolveHostFile(hostUri)
         return try {
-            val entries = backend.readEntries(file, archiveName)
+            val entries = withArchivePassword(hostUri, archiveName) { password ->
+                backend.readEntries(file, archiveName, password)
+            }
             if (hostStat != null && hostStat.size > 0L) {
                 entryCache[hostUri] = CachedArchiveEntries(
                     size = hostStat.size,
@@ -191,9 +195,12 @@ class ArchiveVfsProvider(
     override suspend fun openInputStream(uri: VfsUri): InputStream = withContext(Dispatchers.IO) {
         val parsed = parse(uri)
         val backend = requireBackend(parsed.hostUri)
+        val archiveName = parsed.hostUri.displayPath().substringAfterLast('/')
         val (file, isTemp) = resolveHostFile(parsed.hostUri)
         try {
-            val raw = backend.openEntryStream(file, parsed.innerPath)
+            val raw = withArchivePassword(parsed.hostUri, archiveName) { password ->
+                backend.openEntryStream(file, parsed.innerPath, password)
+            }
             if (!isTemp) return@withContext raw
             object : FilterInputStream(raw) {
                 override fun close() {
@@ -276,5 +283,38 @@ class ArchiveVfsProvider(
         val childInner =
             if (parsed.innerPath.isEmpty()) childName else "${parsed.innerPath}/$childName"
         return VfsUri.archive(parsed.hostUri, childInner)
+    }
+
+    private suspend fun <T> withArchivePassword(
+        hostUri: VfsUri,
+        archiveName: String,
+        block: suspend (password: String?) -> T
+    ): T {
+        var currentPassword = ArchivePasswordManager.getPassword(hostUri)
+        var fromCache = currentPassword != null
+
+        while (true) {
+            try {
+                val result = block(currentPassword)
+                if (currentPassword != null && !fromCache) {
+                    ArchivePasswordManager.rememberPassword(hostUri, currentPassword)
+                }
+                return result
+            } catch (e: ArchivePasswordRequiredException) {
+                val rejected = currentPassword
+                if (fromCache) {
+                    ArchivePasswordManager.forgetPassword(hostUri)
+                    fromCache = false
+                }
+                val entered = ArchivePasswordManager.requestPassword(
+                    hostUri = hostUri,
+                    archiveName = archiveName,
+                    wrongPassword = e.wrongPassword,
+                    rejectedPassword = rejected
+                ) ?: throw ArchivePasswordCancelledException()
+                currentPassword = entered
+                fromCache = false
+            }
+        }
     }
 }

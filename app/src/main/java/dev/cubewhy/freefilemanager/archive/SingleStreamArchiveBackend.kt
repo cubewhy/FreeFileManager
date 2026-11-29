@@ -55,7 +55,8 @@ class SingleStreamArchiveBackend(
 
     override suspend fun readEntries(
         archiveFile: File,
-        archiveName: String
+        archiveName: String,
+        password: String?
     ): List<ArchiveEntryInfo> {
         val innerName = stripExtension(archiveName)
         val size = runCatching { probeUncompressedSize(archiveFile) }.getOrDefault(0L)
@@ -70,7 +71,11 @@ class SingleStreamArchiveBackend(
         )
     }
 
-    override fun openEntryStream(archiveFile: File, innerPath: String): InputStream {
+    override fun openEntryStream(
+        archiveFile: File,
+        innerPath: String,
+        password: String?
+    ): InputStream {
         val buffered = BufferedInputStream(FileInputStream(archiveFile), 64 * 1024)
         return try {
             wrapInput(buffered)
@@ -98,11 +103,12 @@ class SingleStreamArchiveBackend(
             throw IllegalArgumentException("'$displayName' cannot compress a directory; use TAR instead")
         }
 
-        val archiveName = if (request.baseName.lowercase(Locale.US).endsWith(".$primaryExtension")) {
-            request.baseName
-        } else {
-            "${request.baseName}.$primaryExtension"
-        }
+        val archiveName =
+            if (request.baseName.lowercase(Locale.US).endsWith(".$primaryExtension")) {
+                request.baseName
+            } else {
+                "${request.baseName}.$primaryExtension"
+            }
 
         val tempFile = File.createTempFile("compress_", ".$primaryExtension", workCacheDir)
         try {

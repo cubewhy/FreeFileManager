@@ -7,6 +7,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.cubewhy.freefilemanager.R
 import dev.cubewhy.freefilemanager.archive.ArchiveBackend
+import dev.cubewhy.freefilemanager.archive.ArchivePasswordCancelledException
+import dev.cubewhy.freefilemanager.archive.ArchivePasswordManager
 import dev.cubewhy.freefilemanager.archive.ArchiveRegistry
 import dev.cubewhy.freefilemanager.archive.CompressionAlgorithm
 import dev.cubewhy.freefilemanager.archive.CompressionRequest
@@ -133,8 +135,8 @@ data class FileManagerUiState(
     val partitionUsages: Map<VfsUri, DiskUsage> = emptyMap(),
     val navigationHistory: List<VfsUri> = emptyList(),
     val showQuickSheet: Boolean = false,
-    val quickSheetInitialTab: dev.cubewhy.freefilemanager.ui.components.QuickSheetTab =
-        dev.cubewhy.freefilemanager.ui.components.QuickSheetTab.HISTORY,
+    val quickSheetInitialTab: QuickSheetTab =
+        QuickSheetTab.HISTORY,
     val quickSheetPreselectedBookmark: VfsUri? = null,
     val lastQuickSheetTab: QuickSheetTab = QuickSheetTab.HISTORY,
 ) {
@@ -606,6 +608,30 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     )
                 }
             }.onFailure { err ->
+                if (err is ArchivePasswordCancelledException) {
+                    if (refreshTokens[side] != nextToken) return@onFailure
+                    val pane = _uiState.value.paneState(side)
+                    if (isNavigation && pane.uri == targetUri && pane.backStack.isNotEmpty()) {
+                        val previousUri = pane.backStack.last()
+                        updatePane(side) {
+                            it.copy(
+                                uri = previousUri,
+                                backStack = it.backStack.dropLast(1),
+                                isRefreshing = false,
+                                isLoading = false,
+                                isNavigating = false,
+                                error = null
+                            )
+                        }
+                        refreshPane(side, showSpinner = false)
+                    } else {
+                        updatePane(side) { current ->
+                            if (current.uri != targetUri) return@updatePane current
+                            current.copy(isRefreshing = false, isLoading = false, isNavigating = false)
+                        }
+                    }
+                    return@onFailure
+                }
                 if (err is kotlinx.coroutines.CancellationException) throw err
                 if (refreshTokens[side] != nextToken) return@onFailure
                 val parentUri = vfsManager.parentOf(targetUri)
@@ -1461,9 +1487,21 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         onItemClick(side, hit.node)
     }
 
+    val pendingArchivePassword = ArchivePasswordManager.pendingPrompt
+
+    fun submitArchivePassword(password: String) {
+        ArchivePasswordManager.submitPassword(password)
+    }
+
+    fun cancelArchivePassword() {
+        ArchivePasswordManager.cancelPrompt()
+    }
+
     override fun onCleared() {
         stopSearch()
+        ArchivePasswordManager.clearSession()
         backendManager.close()
+        super.onCleared()
     }
 
     companion object {

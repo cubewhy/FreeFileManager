@@ -12,6 +12,8 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import dev.cubewhy.freefilemanager.MainActivity
 import dev.cubewhy.freefilemanager.R
+import dev.cubewhy.freefilemanager.archive.ArchivePasswordManager
+import dev.cubewhy.freefilemanager.archive.ArchivePasswordPrompt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -59,36 +61,54 @@ class FileOperationService : Service() {
                 combine(
                     FileTaskManager.taskState,
                     FileTaskManager.isAppInForeground,
-                    FileTaskManager.pendingConflict
-                ) { state, foreground, conflict -> Triple(state, foreground, conflict) }
-                    .collect { (state, foreground, conflict) ->
-                        if (state == null) {
-                            stopServiceSafely()
-                            return@collect
-                        }
-                        if (conflict != null) {
-                            notificationManager.notify(
-                                NOTIFICATION_ID,
-                                buildConflictNotification(conflict.source.name)
-                            )
-                            return@collect
-                        }
-                        val now = System.currentTimeMillis()
-                        if (now - lastNotifyTime < 250L) return@collect
-                        lastNotifyTime = now
-                        val detailed = !foreground || state.isHidden
+                    FileTaskManager.pendingConflict,
+                    ArchivePasswordManager.pendingPrompt
+                ) { state, foreground, conflict, pwdPrompt ->
+                    listOf(state, foreground, conflict, pwdPrompt)
+                }.collect { values ->
+                    val state = values[0] as ActiveTaskState?
+                    val foreground = values[1] as Boolean
+                    val conflict = values[2] as ConflictPrompt?
+                    val pwdPrompt = values[3] as ArchivePasswordPrompt?
+
+                    if (state == null) {
+                        stopServiceSafely()
+                        return@collect
+                    }
+                    if (pwdPrompt != null) {
                         notificationManager.notify(
                             NOTIFICATION_ID,
-                            buildNotification(state, showProgressBar = detailed)
+                            buildActionRequiredNotification(
+                                getString(R.string.password_notification_text, pwdPrompt.archiveName)
+                            )
                         )
+                        return@collect
                     }
+                    if (conflict != null) {
+                        notificationManager.notify(
+                            NOTIFICATION_ID,
+                            buildActionRequiredNotification(
+                                getString(R.string.conflict_notification_text, conflict.source.name)
+                            )
+                        )
+                        return@collect
+                    }
+                    val now = System.currentTimeMillis()
+                    if (now - lastNotifyTime < 250L) return@collect
+                    lastNotifyTime = now
+                    val detailed = !foreground || state.isHidden
+                    notificationManager.notify(
+                        NOTIFICATION_ID,
+                        buildNotification(state, showProgressBar = detailed)
+                    )
+                }
             }
         }
 
         return START_NOT_STICKY
     }
 
-    private fun buildConflictNotification(fileName: String): Notification {
+    private fun buildActionRequiredNotification(fileName: String): Notification {
         val openIntent = PendingIntent.getActivity(
             this,
             0,

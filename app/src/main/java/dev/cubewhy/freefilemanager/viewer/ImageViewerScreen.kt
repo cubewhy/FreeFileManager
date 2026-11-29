@@ -103,6 +103,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalLocale
+import dev.cubewhy.freefilemanager.archive.ArchivePasswordCancelledException
 
 private data class ImageMetadata(
     val width: Int,
@@ -167,9 +168,17 @@ fun ImageViewerScreen(
 
     LaunchedEffect(node.uri) {
         isLoading = true
-        prepared = withContext(Dispatchers.IO) {
-            runCatching { prepareImageSource(context.cacheDir, node, vfsManager) }.getOrNull()
+        val result = withContext(Dispatchers.IO) {
+            runCatching { prepareImageSource(context.cacheDir, node, vfsManager) }
         }
+        result.onSuccess { prepared = it }
+            .onFailure { err ->
+                if (err is ArchivePasswordCancelledException) {
+                    onClose()
+                    return@LaunchedEffect
+                }
+                prepared = null
+            }
         isLoading = false
     }
 

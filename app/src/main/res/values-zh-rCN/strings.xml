@@ -220,4 +220,10 @@
     <string name="audio_speed">播放倍速</string>
     <string name="loading_directory">正在加载…</string>
     <string name="loading_archive">正在打开压缩包…</string>
+    <string name="dialog_archive_password_title">需要密码</string>
+    <string name="dialog_archive_password_label">密码</string>
+    <string name="dialog_archive_password_wrong">密码错误，请重试</string>
+    <string name="dialog_archive_password_session_hint">本次会话内将记住此密码</string>
+    <string name="cd_toggle_password_visibility">显示或隐藏密码</string>
+    <string name="password_notification_text">需要输入密码：%1$s</string>
 </resources>

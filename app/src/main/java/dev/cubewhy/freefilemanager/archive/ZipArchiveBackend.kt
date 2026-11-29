@@ -38,19 +38,26 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         )
     )
 
-    override suspend fun readEntries(archiveFile: File, archiveName: String): List<ArchiveEntryInfo> {
+    override fun canModify(archiveFile: File): Boolean {
+        if (!capabilities.canModifyInPlace) return false
+        return !runCatching { Zip4jFile(archiveFile).use { it.isEncrypted } }.getOrDefault(false)
+    }
+
+    override suspend fun readEntries(
+        archiveFile: File,
+        archiveName: String,
+        password: String?
+    ): List<ArchiveEntryInfo> {
         val list = mutableListOf<ArchiveEntryInfo>()
-        CommonsZipFile.builder().setFile(archiveFile).get().use { zip ->
-            val enumeration = zip.entries
-            while (enumeration.hasMoreElements()) {
+        Zip4jFile(archiveFile).use { zip ->
+            for (header in zip.fileHeaders) {
                 currentCoroutineContext().ensureActive()
-                val e = enumeration.nextElement()
                 list.add(
                     ArchiveEntryInfo(
-                        path = e.name,
-                        isDirectory = e.isDirectory,
-                        size = e.size.coerceAtLeast(0L),
-                        lastModified = e.time
+                        path = header.fileName,
+                        isDirectory = header.isDirectory,
+                        size = if (header.isDirectory) 0L else header.uncompressedSize.coerceAtLeast(0L),
+                        lastModified = header.lastModifiedTimeEpoch.coerceAtLeast(0L)
                     )
                 )
             }
@@ -58,23 +65,73 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         return list
     }
 
-    override fun openEntryStream(archiveFile: File, innerPath: String): InputStream {
-        val zip = CommonsZipFile.builder().setFile(archiveFile).get()
-        val entry = zip.getEntry(innerPath)
-            ?: zip.entries.toList().firstOrNull { it.name.trim('/') == innerPath }
-            ?: run {
+    override fun openEntryStream(
+        archiveFile: File,
+        innerPath: String,
+        password: String?
+    ): InputStream {
+        val zip = Zip4jFile(archiveFile)
+        try {
+            val header = zip.fileHeaders.firstOrNull {
+                it.fileName.replace('\\', '/').trim('/') == innerPath
+            } ?: run {
                 zip.close()
                 throw FileNotFoundException(innerPath)
             }
-        val stream = zip.getInputStream(entry)
-        return object : FilterInputStream(stream) {
-            override fun close() {
-                try {
-                    super.close()
-                } finally {
+
+            if (header.isEncrypted) {
+                if (password == null) {
                     zip.close()
+                    throw ArchivePasswordRequiredException(wrongPassword = false)
+                }
+                zip.setPassword(password.toCharArray())
+            }
+
+            val raw = zip.getInputStream(header)
+            if (!header.isEncrypted) {
+                return object : FilterInputStream(raw) {
+                    override fun close() {
+                        try {
+                            super.close()
+                        } finally {
+                            runCatching { zip.close() }
+                        }
+                    }
                 }
             }
+
+            val probe = ByteArray(4096)
+            val probeRead = try {
+                val n = raw.read(probe)
+                if (n < 0) 0 else n
+            } catch (e: net.lingala.zip4j.exception.ZipException) {
+                runCatching { raw.close() }
+                runCatching { zip.close() }
+                if (e.type == net.lingala.zip4j.exception.ZipException.Type.WRONG_PASSWORD ||
+                    e.type == net.lingala.zip4j.exception.ZipException.Type.CHECKSUM_MISMATCH
+                ) {
+                    throw ArchivePasswordRequiredException(wrongPassword = true, cause = e)
+                }
+                throw e
+            } catch (e: IOException) {
+                runCatching { raw.close() }
+                runCatching { zip.close() }
+                throw ArchivePasswordRequiredException(wrongPassword = true, cause = e)
+            }
+
+            return ProbedEntryInputStream(probe, probeRead, raw) { zip.close() }
+        } catch (e: net.lingala.zip4j.exception.ZipException) {
+            runCatching { zip.close() }
+            if (e.type == net.lingala.zip4j.exception.ZipException.Type.WRONG_PASSWORD) {
+                throw ArchivePasswordRequiredException(
+                    wrongPassword = password != null,
+                    cause = e
+                )
+            }
+            throw e
+        } catch (t: Throwable) {
+            runCatching { zip.close() }
+            throw t
         }
     }
 

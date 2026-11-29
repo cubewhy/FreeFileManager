@@ -220,4 +220,10 @@
     <string name="audio_speed">Playback speed</string>
     <string name="loading_directory">Loading…</string>
     <string name="loading_archive">Opening archive…</string>
+    <string name="dialog_archive_password_title">Password Required</string>
+    <string name="dialog_archive_password_label">Password</string>
+    <string name="dialog_archive_password_wrong">Incorrect password, please try again</string>
+    <string name="dialog_archive_password_session_hint">Remembered for this session</string>
+    <string name="cd_toggle_password_visibility">Toggle password visibility</string>
+    <string name="password_notification_text">Password required: %1$s</string>
 </resources>

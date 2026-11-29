@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.cubewhy.freefilemanager.R
+import dev.cubewhy.freefilemanager.archive.ArchivePasswordCancelledException
 import dev.cubewhy.freefilemanager.vfs.VfsManager
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import kotlinx.coroutines.Dispatchers
@@ -68,7 +69,13 @@ fun TextEditorScreen(
         isLoading = true
         runCatching { vfsManager.readText(node.uri) }
             .onSuccess { content = it }
-            .onFailure { onMessage(it.message ?: "Error") }
+            .onFailure { err ->
+                if (err is ArchivePasswordCancelledException) {
+                    onClose()
+                    return@onFailure
+                }
+                onMessage(err.message ?: "Error")
+            }
         isLoading = false
     }
 
@@ -97,7 +104,13 @@ fun TextEditorScreen(
                                 scope.launch {
                                     runCatching { vfsManager.writeText(node.uri, content) }
                                         .onSuccess { onMessage(savedMsg) }
-                                        .onFailure { onMessage(it.message ?: "Error") }
+                                        .onFailure { err ->
+                                            if (err is ArchivePasswordCancelledException) {
+                                                onClose()
+                                                return@onFailure
+                                            }
+                                            onMessage(err.message ?: "Error")
+                                        }
                                 }
                             }
                         ) {
@@ -163,8 +176,12 @@ fun HexViewerScreen(
             }
         }.onSuccess {
             lines = it
-        }.onFailure {
-            onMessage(it.message ?: "Error")
+        }.onFailure { err ->
+            if (err is ArchivePasswordCancelledException) {
+                onClose()
+                return@onFailure
+            }
+            onMessage(err.message ?: "Error")
         }
         isLoading = false
     }

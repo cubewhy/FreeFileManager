@@ -112,6 +112,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.cubewhy.freefilemanager.R
 import dev.cubewhy.freefilemanager.task.ActiveTaskState
 import dev.cubewhy.freefilemanager.task.FileTaskManager
+import dev.cubewhy.freefilemanager.ui.components.ArchivePasswordDialog
 import dev.cubewhy.freefilemanager.ui.components.ChmodDialog
 import dev.cubewhy.freefilemanager.ui.components.CompressDialog
 import dev.cubewhy.freefilemanager.ui.components.ConfirmDeleteDialog
@@ -160,6 +161,8 @@ fun FreeFileManagerScreen(
     val listStateB = rememberLazyListState()
     val leftListState = if (uiState.leftPane.instanceId == 0) listStateA else listStateB
     val rightListState = if (uiState.rightPane.instanceId == 0) listStateA else listStateB
+
+    val pendingArchivePassword by viewModel.pendingArchivePassword.collectAsState()
 
     val mountExternalLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -1047,8 +1050,15 @@ fun FreeFileManagerScreen(
         }
     }
 
+    val archivePasswordPrompt = pendingArchivePassword
     val conflict = pendingConflict
-    if (conflict != null) {
+    if (archivePasswordPrompt != null) {
+        ArchivePasswordDialog(
+            prompt = archivePasswordPrompt,
+            onSubmit = { viewModel.submitArchivePassword(it) },
+            onCancel = { viewModel.cancelArchivePassword() }
+        )
+    } else if (conflict != null) {
         FileConflictDialog(
             prompt = conflict,
             onDecision = { viewModel.submitConflictDecision(it) },

@@ -60,7 +60,8 @@ class TarArchiveBackend(private val cacheDir: File) : ArchiveBackend {
 
     override suspend fun readEntries(
         archiveFile: File,
-        archiveName: String
+        archiveName: String,
+        password: String?
     ): List<ArchiveEntryInfo> {
         val list = mutableListOf<ArchiveEntryInfo>()
         openTarStream(archiveFile).use { tar ->
@@ -81,7 +82,11 @@ class TarArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         return list
     }
 
-    override fun openEntryStream(archiveFile: File, innerPath: String): InputStream {
+    override fun openEntryStream(
+        archiveFile: File,
+        innerPath: String,
+        password: String?
+    ): InputStream {
         val tar = openTarStream(archiveFile)
         try {
             var e = tar.nextEntry

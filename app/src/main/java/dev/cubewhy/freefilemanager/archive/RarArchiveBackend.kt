@@ -26,7 +26,8 @@ class RarArchiveBackend : ArchiveBackend {
 
     override suspend fun readEntries(
         archiveFile: File,
-        archiveName: String
+        archiveName: String,
+        password: String?
     ): List<ArchiveEntryInfo> {
         val (pfd, archive) = openRarArchive(archiveFile)
         try {
@@ -55,13 +56,17 @@ class RarArchiveBackend : ArchiveBackend {
             }
             return entries
         } catch (e: ArchiveException) {
-            throw IOException(e.message ?: "Failed to read RAR archive", e)
+            val msg = e.message.orEmpty()
+            if (msg.contains("encrypt", ignoreCase = true) || msg.contains("password", ignoreCase = true)) {
+                throw UnsupportedOperationException("Encrypted RAR archives are not supported by libarchive", e)
+            }
+            throw IOException(msg.ifEmpty { "Failed to read RAR archive" }, e)
         } finally {
             closeNativeArchive(archive, pfd)
         }
     }
 
-    override fun openEntryStream(archiveFile: File, innerPath: String): InputStream {
+    override fun openEntryStream(archiveFile: File, innerPath: String, password: String?): InputStream {
         val (pfd, archive) = openRarArchive(archiveFile)
         try {
             while (true) {

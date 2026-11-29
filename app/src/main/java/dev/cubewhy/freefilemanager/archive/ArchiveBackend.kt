@@ -71,12 +71,17 @@ interface ArchiveBackend {
 
     suspend fun readEntries(
         archiveFile: File,
-        archiveName: String = archiveFile.name
+        archiveName: String = archiveFile.name,
+        password: String? = null
     ): List<ArchiveEntryInfo> {
         throw UnsupportedOperationException("Archive backend '$id' does not support reading")
     }
 
-    fun openEntryStream(archiveFile: File, innerPath: String): InputStream {
+    fun openEntryStream(
+        archiveFile: File,
+        innerPath: String,
+        password: String? = null
+    ): InputStream {
         throw UnsupportedOperationException("Archive backend '$id' does not support reading")
     }
 
@@ -102,6 +107,49 @@ interface ArchiveBackend {
         onProgress: (OperationProgress) -> Unit
     ): VfsUri {
         throw UnsupportedOperationException("Archive backend '$id' does not support compression")
+    }
+
+    fun canModify(archiveFile: File): Boolean = capabilities.canModifyInPlace
+}
+
+internal class ProbedEntryInputStream(
+    private val prefix: ByteArray,
+    private val prefixLength: Int,
+    private val delegate: InputStream,
+    private val onClose: () -> Unit
+) : InputStream() {
+    private var prefixOffset = 0
+    private var closed = false
+
+    override fun read(): Int {
+        if (prefixOffset < prefixLength) {
+            return prefix[prefixOffset++].toInt() and 0xFF
+        }
+        return delegate.read()
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        if (len == 0) return 0
+        if (prefixOffset < prefixLength) {
+            val count = minOf(len, prefixLength - prefixOffset)
+            System.arraycopy(prefix, prefixOffset, b, off, count)
+            prefixOffset += count
+            return count
+        }
+        return delegate.read(b, off, len)
+    }
+
+    override fun available(): Int =
+        (prefixLength - prefixOffset).coerceAtLeast(0) + delegate.available()
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        try {
+            delegate.close()
+        } finally {
+            runCatching { onClose() }
+        }
     }
 }
 

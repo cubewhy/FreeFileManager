@@ -3,6 +3,7 @@ package dev.cubewhy.freefilemanager.task
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
+import dev.cubewhy.freefilemanager.archive.ArchivePasswordManager
 import dev.cubewhy.freefilemanager.archive.OperationProgress
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import kotlinx.coroutines.CancellationException
@@ -66,6 +67,7 @@ object FileTaskManager {
     fun cancelCurrentTask() {
         _pendingConflict.value?.deferred?.cancel()
         _pendingConflict.value = null
+        ArchivePasswordManager.cancelPrompt()
         currentJob?.cancel()
     }
 
