@@ -38,13 +38,47 @@ class RootShellSession {
 
     fun isAlive(): Boolean = process?.isAlive == true
 
-    suspend fun ensureConnected(): Boolean = withContext(Dispatchers.IO) {
-        mutex.withLock {
-            runCatching {
-                ensureAliveLocked()
-                true
-            }.getOrDefault(false)
+    @Synchronized
+    fun ensureConnected(): Boolean {
+        if (isAlive()) return true
+        close()
+
+        val candidates = listOf(
+            listOf("su", "--mount-master"),
+            listOf("su")
+        )
+
+        for (cmd in candidates) {
+            val proc = try {
+                ProcessBuilder(cmd)
+                    .redirectErrorStream(true)
+                    .start()
+            } catch (_: Throwable) {
+                continue
+            }
+
+            try {
+                val out = BufferedWriter(OutputStreamWriter(proc.outputStream, Charsets.UTF_8))
+                val inp = BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8))
+
+                out.write("id\n")
+                out.flush()
+
+                val line = inp.readLine()
+                if (line != null && line.contains("uid=0")) {
+                    this.process = proc
+                    this.writer = out
+                    this.reader = inp
+                    return true
+                }
+            } catch (_: Throwable) {
+            }
+
+            runCatching { proc.destroy() }
         }
+
+        close()
+        return false
     }
 
     suspend fun exec(command: String): ShellResult = withContext(Dispatchers.IO) {
