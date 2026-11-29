@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -22,6 +23,7 @@ import kotlinx.coroutines.CancellationException
 @Composable
 fun PredictiveBackContainer(
     enabled: Boolean = true,
+    containerColor: Color = MaterialTheme.colorScheme.background,
     onBack: () -> Unit,
     content: @Composable () -> Unit
 ) {
@@ -53,9 +55,9 @@ fun PredictiveBackContainer(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Surface(
-            color = MaterialTheme.colorScheme.background,
+            color = containerColor,
             shape = RoundedCornerShape(cornerRadius),
-            shadowElevation = if (progress > 0f) 12.dp else 0.dp,
+            shadowElevation = if (progress > 0f && containerColor != Color.Transparent) 12.dp else 0.dp,
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {

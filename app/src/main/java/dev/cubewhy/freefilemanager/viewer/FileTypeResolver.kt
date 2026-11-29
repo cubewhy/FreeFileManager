@@ -18,7 +18,7 @@ object FileTypeResolver {
     )
 
     private val imageExtensions = setOf(
-        "png", "jpg", "jpeg", "webp", "bmp", "gif", "heic", "heif"
+        "png", "jpg", "jpeg", "webp", "bmp", "gif", "heic", "heif", "svg"
     )
 
     private val audioExtensions = setOf(

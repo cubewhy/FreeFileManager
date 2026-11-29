@@ -1,15 +1,20 @@
 package dev.cubewhy.freefilemanager.viewer
 
-import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Matrix
+import android.os.Build
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -36,9 +41,12 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,12 +56,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -62,22 +73,42 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.exifinterface.media.ExifInterface
+import coil3.ImageLoader
+import coil3.compose.AsyncImagePainter
+import coil3.compose.rememberAsyncImagePainter
+import coil3.gif.AnimatedImageDecoder
+import coil3.gif.GifDecoder
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import coil3.size.Scale
+import coil3.size.Size
+import coil3.svg.SvgDecoder
+import com.caverock.androidsvg.SVG
 import dev.cubewhy.freefilemanager.R
 import dev.cubewhy.freefilemanager.util.ByteSizeFormatter
 import dev.cubewhy.freefilemanager.vfs.VfsManager
 import dev.cubewhy.freefilemanager.vfs.VfsNode
+import dev.cubewhy.freefilemanager.vfs.VfsUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.roundToInt
+import androidx.compose.ui.platform.LocalLocale
 
 private data class ImageMetadata(
     val width: Int,
     val height: Int,
     val mimeType: String?,
+    val isSvg: Boolean,
+    val isAnimated: Boolean,
     val fileSize: Long,
     val lastModified: Long,
     val dateTaken: String?,
@@ -88,8 +119,9 @@ private data class ImageMetadata(
     val gps: String?
 )
 
-private data class LoadedImage(
-    val bitmap: Bitmap,
+private data class PreparedImageSource(
+    val file: File,
+    val tempFile: File?,
     val metadata: ImageMetadata
 )
 
@@ -100,200 +132,504 @@ fun ImageViewerScreen(
     vfsManager: VfsManager,
     onClose: () -> Unit
 ) {
-    var loaded by remember(node.uri) { mutableStateOf<LoadedImage?>(null) }
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val decaySpec = rememberSplineBasedDecay<Float>()
+
+    val imageLoader = remember(context) {
+        ImageLoader.Builder(context)
+            .components {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    add(AnimatedImageDecoder.Factory())
+                } else {
+                    add(GifDecoder.Factory())
+                }
+                add(SvgDecoder.Factory())
+            }
+            .build()
+    }
+
+    var prepared by remember(node.uri) { mutableStateOf<PreparedImageSource?>(null) }
     var isLoading by remember(node.uri) { mutableStateOf(true) }
     var showMetadataSheet by remember(node.uri) { mutableStateOf(false) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    var isClosing by remember(node.uri) { mutableStateOf(false) }
 
     val scaleAnim = remember(node.uri) { Animatable(1f) }
-    val offsetAnim = remember(node.uri) { Animatable(Offset.Zero, Offset.VectorConverter) }
-    val scope = rememberCoroutineScope()
+    val offsetXAnim = remember(node.uri) { Animatable(0f) }
+    val offsetYAnim = remember(node.uri) { Animatable(0f) }
+    val dismissYAnim = remember(node.uri) { Animatable(0f) }
 
-    fun clampOffset(raw: Offset, targetScale: Float): Offset {
-        if (targetScale <= 1f || containerSize.width == 0 || containerSize.height == 0) {
-            return Offset.Zero
-        }
-        val maxX = containerSize.width * (targetScale - 1f) / 2f
-        val maxY = containerSize.height * (targetScale - 1f) / 2f
-        return Offset(
-            x = raw.x.coerceIn(-maxX, maxX),
-            y = raw.y.coerceIn(-maxY, maxY)
-        )
-    }
+    val dismissThresholdPx = with(density) { 120.dp.toPx() }
+    val dismissFlingVelocityPx = with(density) { 750.dp.toPx() }
 
     LaunchedEffect(node.uri) {
         isLoading = true
-        loaded = withContext(Dispatchers.IO) {
-            runCatching { loadImageAndMetadata(node, vfsManager) }.getOrNull()
+        prepared = withContext(Dispatchers.IO) {
+            runCatching { prepareImageSource(context.cacheDir, node, vfsManager) }.getOrNull()
         }
         isLoading = false
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = node.name,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val meta = loaded?.metadata
-                        if (meta != null && meta.width > 0 && meta.height > 0) {
-                            val zoomText = if (scaleAnim.value > 1.01f) {
-                                " · ${(scaleAnim.value * 100).roundToInt()}%"
-                            } else {
-                                ""
-                            }
-                            Text(
-                                text = "${meta.width} × ${meta.height}$zoomText",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onClose) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.cd_back)
-                        )
-                    }
-                },
-                actions = {
-                    if (scaleAnim.value > 1.01f) {
-                        IconButton(
-                            onClick = {
-                                scope.launch {
-                                    launch { scaleAnim.animateTo(1f, tween(200)) }
-                                    launch { offsetAnim.animateTo(Offset.Zero, tween(200)) }
-                                }
-                            }
-                        ) {
-                            Icon(
-                                Icons.Default.CenterFocusStrong,
-                                contentDescription = stringResource(R.string.cd_reset_zoom)
-                            )
-                        }
-                    }
-                    if (loaded != null) {
-                        IconButton(onClick = { showMetadataSheet = true }) {
-                            Icon(
-                                Icons.Default.Info,
-                                contentDescription = stringResource(R.string.cd_image_info)
-                            )
-                        }
-                    }
-                }
-            )
+    DisposableEffect(node.uri) {
+        onDispose {
+            prepared?.tempFile?.delete()
         }
-    ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-                .clipToBounds()
-                .onSizeChanged { containerSize = it },
-            contentAlignment = Alignment.Center
-        ) {
-            when {
-                isLoading -> CircularProgressIndicator()
-                loaded != null -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .pointerInput(node.uri, containerSize) {
-                                detectTapGestures(
-                                    onDoubleTap = { tapOffset ->
-                                        scope.launch {
-                                            if (scaleAnim.value > 1.05f) {
-                                                launch { scaleAnim.animateTo(1f, tween(220)) }
-                                                launch { offsetAnim.animateTo(Offset.Zero, tween(220)) }
-                                            } else {
-                                                val targetScale = 2.5f
-                                                val center = Offset(
-                                                    containerSize.width / 2f,
-                                                    containerSize.height / 2f
-                                                )
-                                                val desiredOffset = (center - tapOffset) * (targetScale - 1f)
-                                                val clamped = clampOffset(desiredOffset, targetScale)
-                                                launch { scaleAnim.animateTo(targetScale, tween(220)) }
-                                                launch { offsetAnim.animateTo(clamped, tween(220)) }
-                                            }
-                                        }
-                                    }
+    }
+
+    val imageRequest = remember(prepared) {
+        val src = prepared ?: return@remember null
+        val meta = src.metadata
+        val targetSize = when {
+            meta.isSvg -> Size(2048, 2048)
+            meta.isAnimated -> Size.ORIGINAL
+            max(meta.width, meta.height) > 4096 -> Size(4096, 4096)
+            else -> Size.ORIGINAL
+        }
+        ImageRequest.Builder(context)
+            .data(src.file)
+            .size(targetSize)
+            .scale(Scale.FIT)
+            .crossfade(false)
+            .build()
+    }
+
+    val painter = imageRequest?.let { req ->
+        rememberAsyncImagePainter(model = req, imageLoader = imageLoader)
+    }
+
+    fun maxBoundsForScale(targetScale: Float): Pair<Float, Float> {
+        val cw = containerSize.width.toFloat()
+        val ch = containerSize.height.toFloat()
+        if (targetScale <= 1f || cw <= 0f || ch <= 0f) return 0f to 0f
+
+        val meta = prepared?.metadata
+        val intrinsic = painter?.intrinsicSize
+        val imgW = when {
+            meta != null && meta.width > 0 -> meta.width.toFloat()
+            intrinsic != null && intrinsic.width.isFinite() && intrinsic.width > 0f -> intrinsic.width
+            else -> cw
+        }
+        val imgH = when {
+            meta != null && meta.height > 0 -> meta.height.toFloat()
+            intrinsic != null && intrinsic.height.isFinite() && intrinsic.height > 0f -> intrinsic.height
+            else -> ch
+        }
+
+        val imgAspect = imgW / imgH
+        val containerAspect = cw / ch
+        val fitW: Float
+        val fitH: Float
+        if (imgAspect > containerAspect) {
+            fitW = cw
+            fitH = cw / imgAspect
+        } else {
+            fitH = ch
+            fitW = ch * imgAspect
+        }
+        val maxX = ((fitW * targetScale - cw) / 2f).coerceAtLeast(0f)
+        val maxY = ((fitH * targetScale - ch) / 2f).coerceAtLeast(0f)
+        return maxX to maxY
+    }
+
+    fun applyRubberBand(value: Float, maxBound: Float): Float {
+        if (value in -maxBound..maxBound) return value
+        val overshoot = if (value > maxBound) value - maxBound else value + maxBound
+        val limit = if (value > maxBound) maxBound else -maxBound
+        return limit + overshoot * 0.32f
+    }
+
+    val dismissProgress = (-dismissYAnim.value / (dismissThresholdPx * 2.2f)).coerceIn(0f, 1f)
+    val backdropAlpha = (1f - dismissProgress * 0.9f).coerceIn(0f, 1f)
+    val dismissScale = 1f - 0.14f * dismissProgress
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = backdropAlpha))
+    ) {
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(
+                            alpha = (1f - dismissProgress * 1.4f).coerceIn(0f, 1f)
+                        )
+                    ),
+                    modifier = Modifier.graphicsLayer {
+                        alpha = (1f - dismissProgress * 1.4f).coerceIn(0f, 1f)
+                    },
+                    title = {
+                        Column {
+                            Text(
+                                text = node.name,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val meta = prepared?.metadata
+                            if (meta != null && meta.width > 0 && meta.height > 0) {
+                                val zoomText = if (scaleAnim.value > 1.01f) {
+                                    " · ${(scaleAnim.value * 100).roundToInt()}%"
+                                } else {
+                                    ""
+                                }
+                                Text(
+                                    text = "${meta.width} × ${meta.height}$zoomText",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
                                 )
                             }
-                            .pointerInput(node.uri, containerSize) {
-                                detectTransformGestures { centroid, pan, zoom, _ ->
-                                    val oldScale = scaleAnim.value
-                                    val newScale = (oldScale * zoom).coerceIn(1f, 8f)
-                                    val center = Offset(
-                                        containerSize.width / 2f,
-                                        containerSize.height / 2f
-                                    )
-                                    val scaleChange = if (oldScale > 0f) newScale / oldScale else 1f
-                                    val nextOffset = if (newScale <= 1f) {
-                                        Offset.Zero
-                                    } else {
-                                        val centroidShift = (centroid - center - offsetAnim.value) * (1f - scaleChange)
-                                        clampOffset(offsetAnim.value + pan + centroidShift, newScale)
-                                    }
+                        }
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onClose) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(R.string.cd_back)
+                            )
+                        }
+                    },
+                    actions = {
+                        if (scaleAnim.value > 1.01f) {
+                            IconButton(
+                                onClick = {
                                     scope.launch {
-                                        scaleAnim.snapTo(newScale)
-                                        offsetAnim.snapTo(nextOffset)
+                                        offsetXAnim.updateBounds(null, null)
+                                        offsetYAnim.updateBounds(null, null)
+                                        val spec = spring<Float>(
+                                            dampingRatio = 0.85f,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                        launch { scaleAnim.animateTo(1f, spec) }
+                                        launch { offsetXAnim.animateTo(0f, spec) }
+                                        launch { offsetYAnim.animateTo(0f, spec) }
                                     }
                                 }
+                            ) {
+                                Icon(
+                                    Icons.Default.CenterFocusStrong,
+                                    contentDescription = stringResource(R.string.cd_reset_zoom)
+                                )
                             }
-                            .pointerInput(node.uri, containerSize) {
-                                awaitPointerEventScope {
-                                    while (true) {
-                                        val event = awaitPointerEvent()
-                                        if (event.type == PointerEventType.Scroll) {
-                                            val deltaY = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
-                                            if (deltaY != 0f) {
-                                                val factor = if (deltaY < 0f) 1.15f else (1f / 1.15f)
-                                                val newScale = (scaleAnim.value * factor).coerceIn(1f, 8f)
-                                                val nextOffset = clampOffset(offsetAnim.value, newScale)
+                        }
+                        if (prepared != null) {
+                            IconButton(onClick = { showMetadataSheet = true }) {
+                                Icon(
+                                    Icons.Default.Info,
+                                    contentDescription = stringResource(R.string.cd_image_info)
+                                )
+                            }
+                        }
+                    }
+                )
+            }
+        ) { padding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .clipToBounds()
+                    .onSizeChanged { containerSize = it },
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    isLoading -> CircularProgressIndicator()
+                    prepared != null && painter != null -> {
+                        val painterState by painter.state.collectAsState()
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(node.uri, containerSize) {
+                                    detectTapGestures(
+                                        onDoubleTap = { tapOffset ->
+                                            if (isClosing) return@detectTapGestures
+                                            scope.launch {
+                                                offsetXAnim.stop()
+                                                offsetYAnim.stop()
+                                                offsetXAnim.updateBounds(null, null)
+                                                offsetYAnim.updateBounds(null, null)
+                                                val spec = spring<Float>(
+                                                    dampingRatio = 0.85f,
+                                                    stiffness = Spring.StiffnessMediumLow
+                                                )
+                                                if (scaleAnim.value > 1.05f) {
+                                                    launch { scaleAnim.animateTo(1f, spec) }
+                                                    launch { offsetXAnim.animateTo(0f, spec) }
+                                                    launch { offsetYAnim.animateTo(0f, spec) }
+                                                } else {
+                                                    val targetScale = 2.5f
+                                                    val center = Offset(
+                                                        containerSize.width / 2f,
+                                                        containerSize.height / 2f
+                                                    )
+                                                    val desired = (center - tapOffset) * (targetScale - 1f)
+                                                    val (maxX, maxY) = maxBoundsForScale(targetScale)
+                                                    launch { scaleAnim.animateTo(targetScale, spec) }
+                                                    launch {
+                                                        offsetXAnim.animateTo(
+                                                            desired.x.coerceIn(-maxX, maxX),
+                                                            spec
+                                                        )
+                                                    }
+                                                    launch {
+                                                        offsetYAnim.animateTo(
+                                                            desired.y.coerceIn(-maxY, maxY),
+                                                            spec
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    )
+                                }
+                                .pointerInput(node.uri, containerSize) {
+                                    val touchSlop = viewConfiguration.touchSlop
+                                    awaitEachGesture {
+                                        val firstDown = awaitFirstDown(requireUnconsumed = false)
+                                        if (isClosing) return@awaitEachGesture
+
+                                        scope.launch {
+                                            scaleAnim.stop()
+                                            offsetXAnim.stop()
+                                            offsetYAnim.stop()
+                                            dismissYAnim.stop()
+                                        }
+                                        offsetXAnim.updateBounds(null, null)
+                                        offsetYAnim.updateBounds(null, null)
+
+                                        val velocityTracker = VelocityTracker()
+                                        velocityTracker.addPosition(firstDown.uptimeMillis, firstDown.position)
+
+                                        var gestureStarted = false
+                                        var isDismissSwipe = false
+                                        var hadMultiTouch = false
+                                        var totalDrag = Offset.Zero
+                                        var accumulatedZoom = 1f
+
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val pressedChanges = event.changes.filter { it.pressed }
+                                            if (pressedChanges.isEmpty()) break
+
+                                            val zoomChange = event.calculateZoom()
+                                            val panChange = event.calculatePan()
+                                            val centroid = event.calculateCentroid(useCurrent = true)
+                                            val pointerCount = pressedChanges.size
+
+                                            if (pointerCount > 1) {
+                                                hadMultiTouch = true
+                                                if (isDismissSwipe) {
+                                                    isDismissSwipe = false
+                                                    scope.launch { dismissYAnim.snapTo(0f) }
+                                                }
+                                            } else {
+                                                val single = pressedChanges.first()
+                                                velocityTracker.addPosition(single.uptimeMillis, single.position)
+                                            }
+
+                                            if (!gestureStarted) {
+                                                totalDrag += panChange
+                                                accumulatedZoom *= zoomChange
+                                                val zoomDelta = abs(1f - accumulatedZoom)
+                                                if (pointerCount > 1 || zoomDelta > 0.03f) {
+                                                    gestureStarted = true
+                                                } else if (totalDrag.getDistance() > touchSlop) {
+                                                    if (scaleAnim.value <= 1.02f) {
+                                                        if (totalDrag.y < -touchSlop && abs(totalDrag.y) > abs(totalDrag.x) * 1.15f) {
+                                                            gestureStarted = true
+                                                            isDismissSwipe = true
+                                                        }
+                                                    } else {
+                                                        gestureStarted = true
+                                                    }
+                                                }
+                                            }
+
+                                            if (gestureStarted) {
+                                                pressedChanges.forEach { it.consume() }
+
+                                                if (isDismissSwipe) {
+                                                    val nextY = (dismissYAnim.value + panChange.y).coerceAtMost(0f)
+                                                    scope.launch { dismissYAnim.snapTo(nextY) }
+                                                } else {
+                                                    val oldScale = scaleAnim.value
+                                                    val newScale = (oldScale * zoomChange).coerceIn(0.75f, 10f)
+                                                    val center = Offset(
+                                                        containerSize.width / 2f,
+                                                        containerSize.height / 2f
+                                                    )
+                                                    val scaleRatio = if (oldScale > 0f) newScale / oldScale else 1f
+                                                    val currentOffset = Offset(offsetXAnim.value, offsetYAnim.value)
+                                                    val centroidShift = if (pointerCount > 1 && centroid != Offset.Unspecified) {
+                                                        (centroid - center - currentOffset) * (1f - scaleRatio)
+                                                    } else {
+                                                        Offset.Zero
+                                                    }
+                                                    val rawNext = currentOffset + panChange + centroidShift
+                                                    val (maxX, maxY) = maxBoundsForScale(newScale.coerceAtLeast(1f))
+                                                    val dampedX = applyRubberBand(rawNext.x, maxX)
+                                                    val dampedY = applyRubberBand(rawNext.y, maxY)
+
+                                                    scope.launch {
+                                                        scaleAnim.snapTo(newScale)
+                                                        offsetXAnim.snapTo(dampedX)
+                                                        offsetYAnim.snapTo(dampedY)
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        if (!gestureStarted) return@awaitEachGesture
+
+                                        if (isDismissSwipe) {
+                                            val vel = velocityTracker.calculateVelocity()
+                                            val shouldDismiss = dismissYAnim.value < -dismissThresholdPx ||
+                                                    vel.y < -dismissFlingVelocityPx
+                                            if (shouldDismiss) {
+                                                isClosing = true
                                                 scope.launch {
-                                                    scaleAnim.snapTo(newScale)
-                                                    offsetAnim.snapTo(nextOffset)
+                                                    val target = -(containerSize.height.toFloat().coerceAtLeast(800f))
+                                                    dismissYAnim.animateTo(
+                                                        targetValue = target,
+                                                        initialVelocity = vel.y.coerceAtMost(-400f),
+                                                        animationSpec = tween(200)
+                                                    )
+                                                    onClose()
+                                                }
+                                            } else {
+                                                scope.launch {
+                                                    dismissYAnim.animateTo(
+                                                        0f,
+                                                        spring(
+                                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                                            stiffness = Spring.StiffnessMedium
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            val clampedScale = scaleAnim.value.coerceIn(1f, 8f)
+                                            val (maxX, maxY) = maxBoundsForScale(clampedScale)
+                                            val bounceSpring = spring<Float>(
+                                                dampingRatio = 0.82f,
+                                                stiffness = Spring.StiffnessMediumLow
+                                            )
+
+                                            if (clampedScale != scaleAnim.value) {
+                                                scope.launch { scaleAnim.animateTo(clampedScale, bounceSpring) }
+                                            }
+
+                                            if (clampedScale <= 1.01f) {
+                                                scope.launch {
+                                                    launch { offsetXAnim.animateTo(0f, bounceSpring) }
+                                                    launch { offsetYAnim.animateTo(0f, bounceSpring) }
+                                                }
+                                            } else if (hadMultiTouch) {
+                                                scope.launch {
+                                                    launch {
+                                                        offsetXAnim.animateTo(
+                                                            offsetXAnim.value.coerceIn(-maxX, maxX),
+                                                            bounceSpring
+                                                        )
+                                                    }
+                                                    launch {
+                                                        offsetYAnim.animateTo(
+                                                            offsetYAnim.value.coerceIn(-maxY, maxY),
+                                                            bounceSpring
+                                                        )
+                                                    }
+                                                }
+                                            } else {
+                                                val vel = velocityTracker.calculateVelocity()
+                                                scope.launch {
+                                                    launch {
+                                                        if (offsetXAnim.value < -maxX || offsetXAnim.value > maxX) {
+                                                            offsetXAnim.animateTo(
+                                                                offsetXAnim.value.coerceIn(-maxX, maxX),
+                                                                bounceSpring
+                                                            )
+                                                        } else if (maxX > 0f && abs(vel.x) > 50f) {
+                                                            offsetXAnim.updateBounds(-maxX, maxX)
+                                                            offsetXAnim.animateDecay(vel.x, decaySpec)
+                                                            offsetXAnim.updateBounds(null, null)
+                                                        }
+                                                    }
+                                                    launch {
+                                                        if (offsetYAnim.value < -maxY || offsetYAnim.value > maxY) {
+                                                            offsetYAnim.animateTo(
+                                                                offsetYAnim.value.coerceIn(-maxY, maxY),
+                                                                bounceSpring
+                                                            )
+                                                        } else if (maxY > 0f && abs(vel.y) > 50f) {
+                                                            offsetYAnim.updateBounds(-maxY, maxY)
+                                                            offsetYAnim.animateDecay(vel.y, decaySpec)
+                                                            offsetYAnim.updateBounds(null, null)
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                                 }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Image(
-                            bitmap = loaded!!.bitmap.asImageBitmap(),
-                            contentDescription = node.name,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    scaleX = scaleAnim.value
-                                    scaleY = scaleAnim.value
-                                    translationX = offsetAnim.value.x
-                                    translationY = offsetAnim.value.y
-                                }
-                        )
+                                .pointerInput(node.uri, containerSize) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            if (event.type == PointerEventType.Scroll) {
+                                                val deltaY = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
+                                                if (deltaY != 0f) {
+                                                    val factor = if (deltaY < 0f) 1.15f else (1f / 1.15f)
+                                                    val newScale = (scaleAnim.value * factor).coerceIn(1f, 8f)
+                                                    val (maxX, maxY) = maxBoundsForScale(newScale)
+                                                    scope.launch {
+                                                        offsetXAnim.updateBounds(null, null)
+                                                        offsetYAnim.updateBounds(null, null)
+                                                        scaleAnim.snapTo(newScale)
+                                                        offsetXAnim.snapTo(offsetXAnim.value.coerceIn(-maxX, maxX))
+                                                        offsetYAnim.snapTo(offsetYAnim.value.coerceIn(-maxY, maxY))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Image(
+                                painter = painter,
+                                contentDescription = node.name,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        val effectiveScale = scaleAnim.value * dismissScale
+                                        scaleX = effectiveScale
+                                        scaleY = effectiveScale
+                                        translationX = offsetXAnim.value
+                                        translationY = offsetYAnim.value + dismissYAnim.value
+                                    }
+                            )
+
+                            if (painterState is AsyncImagePainter.State.Loading) {
+                                CircularProgressIndicator()
+                            } else if (painterState is AsyncImagePainter.State.Error) {
+                                Text(text = stringResource(R.string.msg_image_decode_failed))
+                            }
+                        }
                     }
+                    else -> Text(text = stringResource(R.string.msg_image_decode_failed))
                 }
-                else -> Text(text = stringResource(R.string.msg_image_decode_failed))
             }
         }
     }
 
-    if (showMetadataSheet && loaded != null) {
+    if (showMetadataSheet && prepared != null) {
         ImageMetadataBottomSheet(
             node = node,
-            metadata = loaded!!.metadata,
+            metadata = prepared!!.metadata,
             onDismiss = { showMetadataSheet = false }
         )
     }
@@ -332,15 +668,18 @@ private fun ImageMetadataBottomSheet(
             )
             HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
 
-            val mp = (metadata.width.toLong() * metadata.height.toLong()) / 1_000_000.0
-            val dimText = if (mp >= 0.1) {
-                "${metadata.width} × ${metadata.height} (%.2f MP)".format(Locale.US, mp)
-            } else {
-                "${metadata.width} × ${metadata.height}"
+            if (metadata.width > 0 && metadata.height > 0) {
+                val mp = (metadata.width.toLong() * metadata.height.toLong()) / 1_000_000.0
+                val dimText = if (!metadata.isSvg && mp >= 0.1) {
+                    "${metadata.width} × ${metadata.height} (%.2f MP)".format(Locale.US, mp)
+                } else {
+                    "${metadata.width} × ${metadata.height}"
+                }
+                ImageMetaRow(stringResource(R.string.image_meta_dimensions), dimText)
             }
-            ImageMetaRow(stringResource(R.string.image_meta_dimensions), dimText)
-            metadata.mimeType?.let {
-                ImageMetaRow(stringResource(R.string.image_meta_format), it)
+            metadata.mimeType?.let { mime ->
+                val label = if (metadata.isAnimated) "$mime (Animated)" else mime
+                ImageMetaRow(stringResource(R.string.image_meta_format), label)
             }
             if (metadata.fileSize > 0L) {
                 ImageMetaRow(
@@ -349,7 +688,7 @@ private fun ImageMetadataBottomSheet(
                 )
             }
             if (metadata.lastModified > 0L) {
-                val dateText = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+                val dateText = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", LocalLocale.current.platformLocale)
                     .format(Date(metadata.lastModified))
                 ImageMetaRow(stringResource(R.string.meta_modified), dateText)
             }
@@ -403,86 +742,146 @@ private fun ImageMetaRow(
     }
 }
 
-private suspend fun loadImageAndMetadata(node: VfsNode, vfsManager: VfsManager): LoadedImage? {
+private suspend fun prepareImageSource(
+    cacheDir: File,
+    node: VfsNode,
+    vfsManager: VfsManager
+): PreparedImageSource {
     val statNode = runCatching { vfsManager.stat(node.uri) }.getOrNull() ?: node
-
-    val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    vfsManager.openInputStream(node.uri).use { BitmapFactory.decodeStream(it, null, boundsOpts) }
-    val origWidth = boundsOpts.outWidth
-    val origHeight = boundsOpts.outHeight
-    val mimeType = boundsOpts.outMimeType
-
-    val exif = runCatching {
-        vfsManager.openInputStream(node.uri).use { ExifInterface(it) }
-    }.getOrNull()
-
-    val maxSide = 4096
-    var sampleSize = 1
-    while ((origWidth / sampleSize) > maxSide || (origHeight / sampleSize) > maxSide) {
-        sampleSize *= 2
+    var tempFile: File? = null
+    val sourceFile = if (node.uri.scheme == VfsUri.SCHEME_LOCAL && File(node.uri.path).canRead()) {
+        File(node.uri.path)
+    } else {
+        val dir = File(cacheDir, "image_preview").apply { mkdirs() }
+        val ext = node.name.substringAfterLast('.', "").takeIf { it.isNotBlank() }?.let { ".$it" }.orEmpty()
+        val cached = File.createTempFile("img_", ext, dir)
+        vfsManager.openInputStream(node.uri).use { input ->
+            FileOutputStream(cached).use { output -> input.copyTo(output) }
+        }
+        tempFile = cached
+        cached
     }
 
-    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-    val rawBitmap = vfsManager.openInputStream(node.uri).use {
-        BitmapFactory.decodeStream(it, null, decodeOpts)
-    } ?: return null
+    val isSvg = node.name.lowercase(Locale.US).endsWith(".svg")
+    val metadata = if (isSvg) {
+        val (w, h) = parseSvgDimensions(sourceFile)
+        ImageMetadata(
+            width = w,
+            height = h,
+            mimeType = "image/svg+xml",
+            isSvg = true,
+            isAnimated = false,
+            fileSize = statNode.size.takeIf { it > 0L } ?: sourceFile.length(),
+            lastModified = statNode.lastModified.takeIf { it > 0L } ?: sourceFile.lastModified(),
+            dateTaken = null,
+            camera = null,
+            lens = null,
+            exposure = null,
+            orientationLabel = null,
+            gps = null
+        )
+    } else {
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(sourceFile.absolutePath, boundsOpts)
+        val exif = runCatching { ExifInterface(sourceFile) }.getOrNull()
+        val orientation = exif?.getAttributeInt(
+            ExifInterface.TAG_ORIENTATION,
+            ExifInterface.ORIENTATION_NORMAL
+        ) ?: ExifInterface.ORIENTATION_NORMAL
+        val rotatedDims = orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
+                orientation == ExifInterface.ORIENTATION_ROTATE_270 ||
+                orientation == ExifInterface.ORIENTATION_TRANSPOSE ||
+                orientation == ExifInterface.ORIENTATION_TRANSVERSE
+        val w = if (rotatedDims) boundsOpts.outHeight else boundsOpts.outWidth
+        val h = if (rotatedDims) boundsOpts.outWidth else boundsOpts.outHeight
+        val mime = boundsOpts.outMimeType
+        val animated = detectAnimatedImage(sourceFile, mime)
 
-    val orientation = exif?.getAttributeInt(
-        ExifInterface.TAG_ORIENTATION,
-        ExifInterface.ORIENTATION_NORMAL
-    ) ?: ExifInterface.ORIENTATION_NORMAL
-    val bitmap = applyExifOrientation(rawBitmap, orientation)
+        ImageMetadata(
+            width = w.coerceAtLeast(0),
+            height = h.coerceAtLeast(0),
+            mimeType = mime,
+            isSvg = false,
+            isAnimated = animated,
+            fileSize = statNode.size.takeIf { it > 0L } ?: sourceFile.length(),
+            lastModified = statNode.lastModified.takeIf { it > 0L } ?: sourceFile.lastModified(),
+            dateTaken = exif?.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
+                ?: exif?.getAttribute(ExifInterface.TAG_DATETIME),
+            camera = formatCamera(exif),
+            lens = exif?.getAttribute(ExifInterface.TAG_LENS_MODEL)?.takeIf { it.isNotBlank() },
+            exposure = formatExposure(exif),
+            orientationLabel = formatOrientation(orientation),
+            gps = exif?.latLong?.let { "%.6f, %.6f".format(Locale.US, it[0], it[1]) }
+        )
+    }
 
-    val rotatedDims = orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
-            orientation == ExifInterface.ORIENTATION_ROTATE_270 ||
-            orientation == ExifInterface.ORIENTATION_TRANSPOSE ||
-            orientation == ExifInterface.ORIENTATION_TRANSVERSE
-    val displayW = if (origWidth > 0) (if (rotatedDims) origHeight else origWidth) else bitmap.width
-    val displayH = if (origHeight > 0) (if (rotatedDims) origWidth else origHeight) else bitmap.height
-
-    val metadata = ImageMetadata(
-        width = displayW,
-        height = displayH,
-        mimeType = mimeType,
-        fileSize = statNode.size,
-        lastModified = statNode.lastModified,
-        dateTaken = exif?.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
-            ?: exif?.getAttribute(ExifInterface.TAG_DATETIME),
-        camera = formatCamera(exif),
-        lens = exif?.getAttribute(ExifInterface.TAG_LENS_MODEL)?.takeIf { it.isNotBlank() },
-        exposure = formatExposure(exif),
-        orientationLabel = formatOrientation(orientation),
-        gps = exif?.latLong?.let { "%.6f, %.6f".format(Locale.US, it[0], it[1]) }
-    )
-    return LoadedImage(bitmap = bitmap, metadata = metadata)
+    return PreparedImageSource(file = sourceFile, tempFile = tempFile, metadata = metadata)
 }
 
-private fun applyExifOrientation(src: Bitmap, orientation: Int): Bitmap {
-    val matrix = Matrix()
-    when (orientation) {
-        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f)
-        ExifInterface.ORIENTATION_ROTATE_180 -> matrix.setRotate(180f)
-        ExifInterface.ORIENTATION_FLIP_VERTICAL -> {
-            matrix.setRotate(180f)
-            matrix.postScale(-1f, 1f)
-        }
-        ExifInterface.ORIENTATION_TRANSPOSE -> {
-            matrix.setRotate(90f)
-            matrix.postScale(-1f, 1f)
-        }
-        ExifInterface.ORIENTATION_ROTATE_90 -> matrix.setRotate(90f)
-        ExifInterface.ORIENTATION_TRANSVERSE -> {
-            matrix.setRotate(-90f)
-            matrix.postScale(-1f, 1f)
-        }
-        ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(-90f)
-        else -> return src
-    }
+private fun parseSvgDimensions(file: File): Pair<Int, Int> {
     return runCatching {
-        val transformed = Bitmap.createBitmap(src, 0, 0, src.width, src.height, matrix, true)
-        if (transformed !== src) src.recycle()
-        transformed
-    }.getOrDefault(src)
+        FileInputStream(file).use { input ->
+            val svg = SVG.getFromInputStream(input)
+            val w = svg.documentWidth
+            val h = svg.documentHeight
+            if (w > 0f && h > 0f) {
+                w.roundToInt() to h.roundToInt()
+            } else {
+                val vb = svg.documentViewBox
+                if (vb != null && vb.width() > 0f && vb.height() > 0f) {
+                    vb.width().roundToInt() to vb.height().roundToInt()
+                } else {
+                    0 to 0
+                }
+            }
+        }
+    }.getOrDefault(0 to 0)
+}
+
+private fun detectAnimatedImage(file: File, mimeType: String?): Boolean {
+    val mime = mimeType?.lowercase(Locale.US).orEmpty()
+    val name = file.name.lowercase(Locale.US)
+    if (mime == "image/gif" || name.endsWith(".gif")) {
+        return runCatching {
+            val buf = ByteArray(64 * 1024)
+            val read = FileInputStream(file).use { it.read(buf) }
+            var gceCount = 0
+            for (i in 0 until read - 1) {
+                if (buf[i] == 0x21.toByte() && buf[i + 1] == 0xF9.toByte()) {
+                    gceCount++
+                    if (gceCount >= 2) return@runCatching true
+                }
+            }
+            false
+        }.getOrDefault(false)
+    }
+    if (mime == "image/webp" || name.endsWith(".webp")) {
+        return runCatching {
+            val buf = ByteArray(4096)
+            val read = FileInputStream(file).use { it.read(buf) }
+            if (read >= 21 &&
+                buf[0] == 'R'.code.toByte() && buf[1] == 'I'.code.toByte() &&
+                buf[8] == 'W'.code.toByte() && buf[9] == 'E'.code.toByte()
+            ) {
+                if (buf[12] == 'V'.code.toByte() && buf[13] == 'P'.code.toByte() &&
+                    buf[14] == '8'.code.toByte() && buf[15] == 'X'.code.toByte()
+                ) {
+                    if ((buf[20].toInt() and 0x02) != 0) return@runCatching true
+                }
+                for (i in 12 until read - 4) {
+                    if (buf[i] == 'A'.code.toByte() &&
+                        buf[i + 1] == 'N'.code.toByte() &&
+                        buf[i + 2] == 'I'.code.toByte() &&
+                        buf[i + 3] == 'M'.code.toByte()
+                    ) {
+                        return@runCatching true
+                    }
+                }
+            }
+            false
+        }.getOrDefault(false)
+    }
+    return false
 }
 
 private fun formatCamera(exif: ExifInterface?): String? {
