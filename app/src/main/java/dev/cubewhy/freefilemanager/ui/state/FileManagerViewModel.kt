@@ -6,9 +6,9 @@ import android.os.Environment
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.cubewhy.freefilemanager.R
+import dev.cubewhy.freefilemanager.archive.ArchiveBackend
+import dev.cubewhy.freefilemanager.archive.ArchiveRegistry
 import dev.cubewhy.freefilemanager.archive.CompressionAlgorithm
-import dev.cubewhy.freefilemanager.archive.CompressionBackend
-import dev.cubewhy.freefilemanager.archive.CompressionRegistry
 import dev.cubewhy.freefilemanager.archive.CompressionRequest
 import dev.cubewhy.freefilemanager.archive.OperationProgress
 import dev.cubewhy.freefilemanager.backend.BackendManager
@@ -160,7 +160,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     val backendManager = BackendManager(application)
     val vfsManager = VfsManager()
     val fileOpenerRegistry = FileOpenerRegistry()
-    val compressionRegistry = CompressionRegistry(application.cacheDir)
+    val archiveRegistry = ArchiveRegistry.createDefault(application.cacheDir)
     private val bookmarkPrefs =
         application.getSharedPreferences("ffm_bookmarks", Context.MODE_PRIVATE)
 
@@ -192,7 +192,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     init {
         vfsManager.register(LocalVfsProvider(backendManager))
-        vfsManager.register(ArchiveVfsProvider(vfsManager, application.cacheDir))
+        vfsManager.register(ArchiveVfsProvider(vfsManager, archiveRegistry, application.cacheDir))
         vfsManager.register(SafVfsProvider(application))
 
         // register supported file types
@@ -200,7 +200,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         fileOpenerRegistry.register(HexViewerOpener)
         fileOpenerRegistry.register(ImageViewerOpener)
         fileOpenerRegistry.register(AudioPlayerOpener)
-        fileOpenerRegistry.register(ArchiveOpener)
+        fileOpenerRegistry.register(ArchiveOpener(archiveRegistry))
 
         val storageRoot = Environment.getExternalStorageDirectory().absolutePath
         val downloadDir = Environment.getExternalStoragePublicDirectory(
@@ -447,7 +447,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             return
         }
         updatePane(side) { pane ->
-            val nextBack = if (recordHistory) (pane.backStack + current).takeLast(50) else pane.backStack
+            val nextBack =
+                if (recordHistory) (pane.backStack + current).takeLast(50) else pane.backStack
             pane.copy(
                 uri = uri,
                 backStack = nextBack,
@@ -556,14 +557,22 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         refreshJobs[side] = viewModelScope.launch {
             runCatching {
                 val raw = vfsManager.list(targetUri)
-                val filtered = if (_uiState.value.showHidden) raw else raw.filterNot { it.name.startsWith(".") }
+                val filtered =
+                    if (_uiState.value.showHidden) raw else raw.filterNot { it.name.startsWith(".") }
                 val folders = filtered.count { it.isDirectory }
                 val files = filtered.size - folders
                 val disk = runCatching { vfsManager.diskUsage(targetUri) }.getOrNull()
                 val sorted = sortEntries(filtered, _uiState.value.sortMode)
                 val parentUri = vfsManager.parentOf(targetUri)
                 val entries = if (parentUri != null) {
-                    listOf(VfsNode(uri = parentUri, name = "..", isDirectory = true, isParentEntry = true)) + sorted
+                    listOf(
+                        VfsNode(
+                            uri = parentUri,
+                            name = "..",
+                            isDirectory = true,
+                            isParentEntry = true
+                        )
+                    ) + sorted
                 } else {
                     sorted
                 }
@@ -584,10 +593,12 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                         isLoading = false,
                         isNavigating = false,
                         selectedUris = retained,
-                        highlightRequest = highlightUri?.let { HighlightRequest(it) } ?: pane.highlightRequest,
+                        highlightRequest = highlightUri?.let { HighlightRequest(it) }
+                            ?: pane.highlightRequest,
                         error = null
                     )
-                    val shouldExit = state.isMultiSelectMode && state.activePane == side && retained.isEmpty()
+                    val shouldExit =
+                        state.isMultiSelectMode && state.activePane == side && retained.isEmpty()
                     state.copy(
                         leftPane = if (side == PaneSide.LEFT) updatedPane else state.leftPane,
                         rightPane = if (side == PaneSide.RIGHT) updatedPane else state.rightPane,
@@ -599,7 +610,14 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 if (refreshTokens[side] != nextToken) return@onFailure
                 val parentUri = vfsManager.parentOf(targetUri)
                 val fallbackEntries = if (parentUri != null) {
-                    listOf(VfsNode(uri = parentUri, name = "..", isDirectory = true, isParentEntry = true))
+                    listOf(
+                        VfsNode(
+                            uri = parentUri,
+                            name = "..",
+                            isDirectory = true,
+                            isParentEntry = true
+                        )
+                    )
                 } else {
                     emptyList()
                 }
@@ -1040,7 +1058,14 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         dismissContextSheet()
         when (opener) {
             is NavigationOpener -> navigate(side, opener.targetUri(node))
-            is ViewerOpener -> _uiState.update { it.copy(activeViewer = ActiveViewer(node, opener)) }
+            is ViewerOpener -> _uiState.update {
+                it.copy(
+                    activeViewer = ActiveViewer(
+                        node,
+                        opener
+                    )
+                )
+            }
         }
     }
 
@@ -1245,13 +1270,13 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     fun compressEntries(
         side: PaneSide,
         targets: List<VfsNode>,
-        backend: CompressionBackend,
+        backend: ArchiveBackend,
         name: String,
         algorithm: CompressionAlgorithm,
         password: String?,
         splitSizeBytes: Long?
     ) {
-        if (targets.isEmpty() || name.isBlank()) return
+        if (targets.isEmpty() || name.isBlank() || !backend.capabilities.canCompress) return
         val targetDir = _uiState.value.paneState(side).uri
         dismissDialog()
         exitMultiSelect()
@@ -1288,6 +1313,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             createdArchiveUri = backend.compress(request, vfsManager, report)
         }
     }
+
     fun hideTaskDialog() = FileTaskManager.hideDialog()
     fun showTaskDialog() = FileTaskManager.showDialog()
     fun cancelCurrentTask() = FileTaskManager.cancelCurrentTask()

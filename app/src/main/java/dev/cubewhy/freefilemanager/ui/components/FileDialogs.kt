@@ -50,8 +50,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.cubewhy.freefilemanager.R
+import dev.cubewhy.freefilemanager.archive.ArchiveBackend
 import dev.cubewhy.freefilemanager.archive.CompressionAlgorithm
-import dev.cubewhy.freefilemanager.archive.CompressionBackend
 import dev.cubewhy.freefilemanager.task.ActiveTaskState
 import dev.cubewhy.freefilemanager.ui.state.SortMode
 import dev.cubewhy.freefilemanager.vfs.CreatePathCheck
@@ -117,6 +117,7 @@ fun OpenWithDialog(
         }
     )
 }
+
 @Composable
 private fun OpenWithRow(
     icon: ImageVector,
@@ -145,20 +146,25 @@ private fun OpenWithRow(
 @Composable
 fun CompressDialog(
     defaultName: String,
-    backends: List<CompressionBackend>,
+    backends: List<ArchiveBackend>,
     onDismiss: () -> Unit,
     onConfirm: (
-        backend: CompressionBackend,
+        backend: ArchiveBackend,
         name: String,
         algorithm: CompressionAlgorithm,
         password: String?,
         splitSizeBytes: Long?
     ) -> Unit
 ) {
+    if (backends.isEmpty()) return
+
     var name by remember { mutableStateOf(defaultName) }
     var selectedBackend by remember { mutableStateOf(backends.first()) }
     var selectedAlgorithm by remember(selectedBackend) {
-        mutableStateOf(selectedBackend.capabilities.defaultAlgorithm)
+        mutableStateOf(
+            selectedBackend.capabilities.compression?.defaultAlgorithm
+                ?: CompressionAlgorithm.STORE
+        )
     }
     var formatExpanded by remember { mutableStateOf(false) }
     var algorithmExpanded by remember { mutableStateOf(false) }
@@ -166,7 +172,7 @@ fun CompressDialog(
     var password by remember { mutableStateOf("") }
     var splitSizeMb by remember { mutableStateOf("") }
 
-    val caps = selectedBackend.capabilities
+    val caps = selectedBackend.capabilities.compression ?: return
     val hasAdvancedOptions =
         caps.supportsPassword || caps.supportsSplit || caps.supportedAlgorithms.size > 1
 
@@ -208,7 +214,9 @@ fun CompressDialog(
                                 text = { Text(backend.displayName) },
                                 onClick = {
                                     selectedBackend = backend
-                                    selectedAlgorithm = backend.capabilities.defaultAlgorithm
+                                    selectedAlgorithm =
+                                        backend.capabilities.compression?.defaultAlgorithm
+                                            ?: CompressionAlgorithm.STORE
                                     formatExpanded = false
                                 }
                             )
@@ -440,7 +448,8 @@ fun CreateEntryDialog(
             CreatePathCheck.InvalidPath
         } else {
             val withoutTrailing = trimmed.trimEnd('/')
-            val segments = if (withoutTrailing.isEmpty()) emptyList() else withoutTrailing.split('/')
+            val segments =
+                if (withoutTrailing.isEmpty()) emptyList() else withoutTrailing.split('/')
             if (segments.isEmpty() || segments.any { it.isEmpty() || it == "." || it == ".." }) {
                 CreatePathCheck.InvalidPath
             } else {
@@ -452,9 +461,11 @@ fun CreateEntryDialog(
                         if (firstExisting.isDirectory) CreatePathCheck.TargetDirectoryExists
                         else CreatePathCheck.TargetFileExists
                     }
+
                     segments.size > 1 && firstExisting != null && !firstExisting.isDirectory -> {
                         CreatePathCheck.IntermediateIsFile(segments.first())
                     }
+
                     else -> null
                 }
             }

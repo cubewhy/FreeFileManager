@@ -1,0 +1,198 @@
+package dev.cubewhy.freefilemanager.archive
+
+import dev.cubewhy.freefilemanager.vfs.VfsManager
+import dev.cubewhy.freefilemanager.vfs.VfsUri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorOutputStream
+import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
+import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream
+import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
+import org.apache.commons.compress.compressors.xz.XZCompressorOutputStream
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileNotFoundException
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.util.Date
+
+class TarArchiveBackend(private val cacheDir: File) : ArchiveBackend {
+    override val id: String = "tar"
+    override val displayName: String = "TAR Archive (.tar.*)"
+    override val supportedExtensions: Set<String> = setOf(
+        "tar", "tar.gz", "tgz", "tar.bz2", "tbz2", "tar.xz", "txz"
+    )
+    override val capabilities = ArchiveCapabilities(
+        canRead = true,
+        canModifyInPlace = false,
+        compression = CompressionCapabilities(
+            supportsPassword = false,
+            supportsSplit = true,
+            supportedAlgorithms = listOf(
+                CompressionAlgorithm.GZIP,
+                CompressionAlgorithm.XZ,
+                CompressionAlgorithm.BZIP2,
+                CompressionAlgorithm.STORE
+            ),
+            defaultAlgorithm = CompressionAlgorithm.GZIP
+        )
+    )
+
+    override suspend fun readEntries(archiveFile: File): List<ArchiveEntryInfo> {
+        val list = mutableListOf<ArchiveEntryInfo>()
+        openTarStream(archiveFile).use { tar ->
+            var e = tar.nextEntry
+            while (e != null) {
+                currentCoroutineContext().ensureActive()
+                list.add(
+                    ArchiveEntryInfo(
+                        path = e.name,
+                        isDirectory = e.isDirectory,
+                        size = e.size.coerceAtLeast(0L),
+                        lastModified = e.modTime.time
+                    )
+                )
+                e = tar.nextEntry
+            }
+        }
+        return list
+    }
+
+    override fun openEntryStream(archiveFile: File, innerPath: String): InputStream {
+        val tar = openTarStream(archiveFile)
+        try {
+            var e = tar.nextEntry
+            while (e != null) {
+                if (e.name.trim('/') == innerPath) {
+                    return tar
+                }
+                e = tar.nextEntry
+            }
+            tar.close()
+            throw FileNotFoundException(innerPath)
+        } catch (t: Throwable) {
+            runCatching { tar.close() }
+            throw t
+        }
+    }
+
+    override fun resolveOutputExtension(algorithm: CompressionAlgorithm): String = when (algorithm) {
+        CompressionAlgorithm.GZIP -> "tar.gz"
+        CompressionAlgorithm.XZ -> "tar.xz"
+        CompressionAlgorithm.BZIP2 -> "tar.bz2"
+        else -> "tar"
+    }
+
+    override suspend fun compress(
+        request: CompressionRequest,
+        vfsManager: VfsManager,
+        onProgress: (OperationProgress) -> Unit
+    ): VfsUri = withContext(Dispatchers.IO) {
+        val ext = resolveOutputExtension(request.algorithm)
+        val archiveName = if (request.baseName.lowercase().endsWith(".$ext")) {
+            request.baseName
+        } else {
+            "${request.baseName}.$ext"
+        }
+
+        val tempFile = File.createTempFile("compress_", ".$ext", cacheDir)
+        try {
+            val (items, totalBytes) = ArchiveUtils.collectFiles(vfsManager, request.sources)
+            var processedBytes = 0L
+            var processedItems = 0
+
+            FileOutputStream(tempFile).use { fos ->
+                val buffered = BufferedOutputStream(fos)
+                val compressed = when (request.algorithm) {
+                    CompressionAlgorithm.GZIP -> GzipCompressorOutputStream(buffered)
+                    CompressionAlgorithm.BZIP2 -> BZip2CompressorOutputStream(buffered)
+                    CompressionAlgorithm.XZ -> XZCompressorOutputStream(buffered)
+                    else -> buffered
+                }
+                TarArchiveOutputStream(compressed).use { tar ->
+                    tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
+                    tar.setBigNumberMode(TarArchiveOutputStream.BIGNUMBER_POSIX)
+                    for ((node, relPath) in items) {
+                        currentCoroutineContext().ensureActive()
+                        if (node.isDirectory) {
+                            tar.putArchiveEntry(TarArchiveEntry(relPath))
+                            tar.closeArchiveEntry()
+                        } else {
+                            val entry = TarArchiveEntry(relPath).apply {
+                                size = node.size.coerceAtLeast(0L)
+                                modTime = Date(node.lastModified.takeIf { it > 0 } ?: System.currentTimeMillis())
+                            }
+                            tar.putArchiveEntry(entry)
+                            vfsManager.openInputStream(node.uri).use { input ->
+                                ArchiveUtils.copyStreamCancellable(input, tar) { delta ->
+                                    processedBytes += delta
+                                    onProgress(
+                                        OperationProgress(
+                                            currentItem = node.name,
+                                            completedBytes = processedBytes,
+                                            totalBytes = totalBytes.coerceAtLeast(1L),
+                                            completedItems = processedItems,
+                                            totalItems = items.size
+                                        )
+                                    )
+                                }
+                            }
+                            tar.closeArchiveEntry()
+                        }
+                        processedItems++
+                    }
+                }
+            }
+
+            ArchiveUtils.writeFileToVfsWithOptionalSplit(
+                sourceFile = tempFile,
+                targetDir = request.targetDir,
+                archiveFileName = archiveName,
+                splitSizeBytes = request.splitSizeBytes,
+                vfsManager = vfsManager
+            )
+        } finally {
+            tempFile.delete()
+        }
+    }
+
+    private fun openTarStream(archiveFile: File): TarArchiveInputStream {
+        val buffered = BufferedInputStream(FileInputStream(archiveFile), 64 * 1024)
+        return try {
+            buffered.mark(6)
+            val magic = ByteArray(6)
+            var readTotal = 0
+            while (readTotal < magic.size) {
+                val n = buffered.read(magic, readTotal, magic.size - readTotal)
+                if (n == -1) break
+                readTotal += n
+            }
+            buffered.reset()
+
+            val unwrapped: InputStream = when {
+                readTotal >= 2 && magic[0] == 0x1F.toByte() && magic[1] == 0x8B.toByte() ->
+                    GzipCompressorInputStream(buffered)
+                readTotal >= 3 && magic[0] == 0x42.toByte() && magic[1] == 0x5A.toByte() && magic[2] == 0x68.toByte() ->
+                    BZip2CompressorInputStream(buffered)
+                readTotal >= 6 &&
+                        magic[0] == 0xFD.toByte() && magic[1] == 0x37.toByte() &&
+                        magic[2] == 0x7A.toByte() && magic[3] == 0x58.toByte() &&
+                        magic[4] == 0x5A.toByte() && magic[5] == 0x00.toByte() ->
+                    XZCompressorInputStream(buffered)
+                else -> buffered
+            }
+            TarArchiveInputStream(unwrapped)
+        } catch (t: Throwable) {
+            runCatching { buffered.close() }
+            throw t
+        }
+    }
+}

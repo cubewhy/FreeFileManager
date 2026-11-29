@@ -78,23 +78,10 @@ data class Bookmark(
     val isDirectory: Boolean
 )
 
-enum class ArchiveFormat(
-    val extension: String,
-    val label: String,
-    val supportsPassword: Boolean
-) {
-    ZIP("zip", "ZIP (.zip)", true),
-    TAR("tar", "TAR (.tar)", false),
-    TAR_GZ("tar.gz", "TAR.GZ (.tar.gz)", false),
-    SEVEN_Z("7z", "7-Zip (.7z)", false)
-}
-
 data class DiskUsage(
     val usedBytes: Long,
     val totalBytes: Long
 ) {
-    val usedGiB: Double get() = usedBytes / 1073741824.0
-    val totalGiB: Double get() = totalBytes / 1073741824.0
     val usedPercent: Double get() = if (totalBytes > 0L) (usedBytes * 100.0 / totalBytes) else 0.0
 }
 

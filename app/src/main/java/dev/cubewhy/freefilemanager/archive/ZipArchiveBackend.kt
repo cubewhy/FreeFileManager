@@ -6,34 +6,98 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import net.lingala.zip4j.ZipFile
+import net.lingala.zip4j.ZipFile as Zip4jFile
 import net.lingala.zip4j.model.ZipParameters
 import net.lingala.zip4j.model.enums.AesKeyStrength
 import net.lingala.zip4j.model.enums.CompressionMethod
 import net.lingala.zip4j.model.enums.EncryptionMethod
+import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
+import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream
+import org.apache.commons.compress.archivers.zip.ZipFile as CommonsZipFile
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileNotFoundException
 import java.io.FileOutputStream
+import java.io.FilterInputStream
+import java.io.IOException
+import java.io.InputStream
 
-class ZipCompressionBackend(private val cacheDir: File) : CompressionBackend {
+class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
     override val id: String = "zip"
     override val displayName: String = "ZIP (.zip)"
-    override val capabilities = CompressionCapabilities(
-        supportsPassword = true,
-        supportsSplit = true,
-        supportedAlgorithms = listOf(CompressionAlgorithm.DEFLATE, CompressionAlgorithm.STORE),
-        defaultAlgorithm = CompressionAlgorithm.DEFLATE
+    override val supportedExtensions: Set<String> = setOf("zip", "apk", "jar", "aar")
+    override val capabilities = ArchiveCapabilities(
+        canRead = true,
+        canModifyInPlace = true,
+        compression = CompressionCapabilities(
+            supportsPassword = true,
+            supportsSplit = true,
+            supportedAlgorithms = listOf(CompressionAlgorithm.DEFLATE, CompressionAlgorithm.STORE),
+            defaultAlgorithm = CompressionAlgorithm.DEFLATE
+        )
     )
 
-    override fun resolveExtension(algorithm: CompressionAlgorithm): String = "zip"
+    override suspend fun readEntries(archiveFile: File): List<ArchiveEntryInfo> {
+        val list = mutableListOf<ArchiveEntryInfo>()
+        CommonsZipFile.builder().setFile(archiveFile).get().use { zip ->
+            val enumeration = zip.entries
+            while (enumeration.hasMoreElements()) {
+                currentCoroutineContext().ensureActive()
+                val e = enumeration.nextElement()
+                list.add(
+                    ArchiveEntryInfo(
+                        path = e.name,
+                        isDirectory = e.isDirectory,
+                        size = e.size.coerceAtLeast(0L),
+                        lastModified = e.time
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    override fun openEntryStream(archiveFile: File, innerPath: String): InputStream {
+        val zip = CommonsZipFile.builder().setFile(archiveFile).get()
+        val entry = zip.getEntry(innerPath)
+            ?: zip.entries.toList().firstOrNull { it.name.trim('/') == innerPath }
+            ?: run {
+                zip.close()
+                throw FileNotFoundException(innerPath)
+            }
+        val stream = zip.getInputStream(entry)
+        return object : FilterInputStream(stream) {
+            override fun close() {
+                try {
+                    super.close()
+                } finally {
+                    zip.close()
+                }
+            }
+        }
+    }
+
+    override fun writeEntry(archiveFile: File, innerPath: String, content: ByteArray) {
+        modifyZip(archiveFile, putEntry = innerPath to content)
+    }
+
+    override fun createDirectory(archiveFile: File, innerPath: String) {
+        modifyZip(archiveFile, putEntry = "${innerPath.trimEnd('/')}/" to ByteArray(0))
+    }
+
+    override fun deleteEntry(archiveFile: File, innerPath: String) {
+        modifyZip(archiveFile, deletePrefix = innerPath)
+    }
+
+    override fun resolveOutputExtension(algorithm: CompressionAlgorithm): String = "zip"
 
     override suspend fun compress(
         request: CompressionRequest,
         vfsManager: VfsManager,
         onProgress: (OperationProgress) -> Unit
     ): VfsUri = withContext(Dispatchers.IO) {
-        val ext = resolveExtension(request.algorithm)
+        val ext = resolveOutputExtension(request.algorithm)
         val archiveName = if (request.baseName.lowercase().endsWith(".$ext")) {
             request.baseName
         } else {
@@ -45,7 +109,7 @@ class ZipCompressionBackend(private val cacheDir: File) : CompressionBackend {
         val outZipFile = File(workDir, archiveName)
 
         try {
-            val (items, totalBytes) = CompressionUtils.collectFiles(vfsManager, request.sources)
+            val (items, totalBytes) = ArchiveUtils.collectFiles(vfsManager, request.sources)
             var processedBytes = 0L
             var processedItems = 0
 
@@ -67,7 +131,7 @@ class ZipCompressionBackend(private val cacheDir: File) : CompressionBackend {
                         staged.parentFile?.mkdirs()
                         vfsManager.openInputStream(node.uri).use { input ->
                             FileOutputStream(staged).use { output ->
-                                CompressionUtils.copyStreamCancellable(input, output) { delta ->
+                                ArchiveUtils.copyStreamCancellable(input, output) { delta ->
                                     processedBytes += delta
                                     onProgress(
                                         OperationProgress(
@@ -85,7 +149,11 @@ class ZipCompressionBackend(private val cacheDir: File) : CompressionBackend {
                     processedItems++
                 }
 
-                val zipFile = if (password != null) ZipFile(outZipFile, password.toCharArray()) else ZipFile(outZipFile)
+                val zipFile = if (password != null) {
+                    Zip4jFile(outZipFile, password.toCharArray())
+                } else {
+                    Zip4jFile(outZipFile)
+                }
                 val params = ZipParameters().apply {
                     compressionMethod = method
                     isIncludeRootFolder = false
@@ -106,16 +174,21 @@ class ZipCompressionBackend(private val cacheDir: File) : CompressionBackend {
                     val destUri = vfsManager.resolve(request.targetDir, part.name)
                     FileInputStream(part).use { input ->
                         vfsManager.openOutputStream(destUri).use { output ->
-                            CompressionUtils.copyStreamCancellable(input, output)
+                            ArchiveUtils.copyStreamCancellable(input, output)
                         }
                     }
                 }
 
                 val primaryName = generatedParts.firstOrNull { it.name == archiveName }?.name
-                     ?: generatedParts.first().name
-                 vfsManager.resolve(request.targetDir, primaryName)
+                    ?: generatedParts.firstOrNull()?.name
+                    ?: archiveName
+                vfsManager.resolve(request.targetDir, primaryName)
             } else {
-                val zipFile = if (password != null) ZipFile(outZipFile, password.toCharArray()) else ZipFile(outZipFile)
+                val zipFile = if (password != null) {
+                    Zip4jFile(outZipFile, password.toCharArray())
+                } else {
+                    Zip4jFile(outZipFile)
+                }
                 for ((node, relPath) in items) {
                     currentCoroutineContext().ensureActive()
                     val params = ZipParameters().apply {
@@ -152,22 +225,72 @@ class ZipCompressionBackend(private val cacheDir: File) : CompressionBackend {
                 val destUri = vfsManager.resolve(request.targetDir, archiveName)
                 FileInputStream(outZipFile).use { input ->
                     vfsManager.openOutputStream(destUri).use { output ->
-                        CompressionUtils.copyStreamCancellable(input, output)
+                        ArchiveUtils.copyStreamCancellable(input, output)
                     }
                 }
-
-                return@withContext destUri
+                destUri
             }
         } finally {
             workDir.deleteRecursively()
         }
     }
+
+    private fun modifyZip(
+        hostFile: File,
+        putEntry: Pair<String, ByteArray>? = null,
+        deletePrefix: String? = null
+    ) {
+        val tempFile = File(hostFile.parentFile, "${hostFile.name}.tmp_${System.currentTimeMillis()}")
+        try {
+            CommonsZipFile.builder().setFile(hostFile).get().use { sourceZip ->
+                ZipArchiveOutputStream(tempFile).use { out ->
+                    val entries = sourceZip.entries
+                    while (entries.hasMoreElements()) {
+                        val entry = entries.nextElement()
+                        val clean = entry.name.trim('/')
+                        if (deletePrefix != null && (clean == deletePrefix || clean.startsWith("$deletePrefix/"))) {
+                            continue
+                        }
+                        if (putEntry != null && clean == putEntry.first.trim('/')) {
+                            continue
+                        }
+                        val copyEntry = ZipArchiveEntry(entry.name).apply {
+                            time = entry.time
+                        }
+                        out.putArchiveEntry(copyEntry)
+                        if (!entry.isDirectory) {
+                            sourceZip.getInputStream(entry).use { it.copyTo(out) }
+                        }
+                        out.closeArchiveEntry()
+                    }
+
+                    if (putEntry != null) {
+                        val (name, bytes) = putEntry
+                        val newEntry = ZipArchiveEntry(name).apply {
+                            time = System.currentTimeMillis()
+                        }
+                        out.putArchiveEntry(newEntry)
+                        if (!name.endsWith("/")) {
+                            out.write(bytes)
+                        }
+                        out.closeArchiveEntry()
+                    }
+                }
+            }
+            if (!hostFile.delete() || !tempFile.renameTo(hostFile)) {
+                throw IOException("Failed to replace archive file")
+            }
+        } catch (t: Throwable) {
+            tempFile.delete()
+            throw t
+        }
+    }
 }
 
 private class CountingInputStream(
-    private val delegate: java.io.InputStream,
+    private val delegate: InputStream,
     private val onBytes: (Long) -> Unit
-) : java.io.InputStream() {
+) : InputStream() {
     override fun read(): Int {
         val v = delegate.read()
         if (v != -1) onBytes(1L)

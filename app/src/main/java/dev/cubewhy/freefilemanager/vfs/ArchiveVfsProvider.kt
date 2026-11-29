@@ -1,28 +1,21 @@
 package dev.cubewhy.freefilemanager.vfs
 
+import dev.cubewhy.freefilemanager.archive.ArchiveBackend
+import dev.cubewhy.freefilemanager.archive.ArchiveEntryInfo
+import dev.cubewhy.freefilemanager.archive.ArchiveRegistry
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import org.apache.commons.compress.archivers.sevenz.SevenZFile
-import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
-import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
-import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream
-import org.apache.commons.compress.archivers.zip.ZipFile
-import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
-import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.FilterInputStream
-import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.concurrent.ConcurrentHashMap
 
 class ArchiveVfsProvider(
     private val vfsManager: VfsManager,
+    private val archiveRegistry: ArchiveRegistry,
     private val cacheDir: File
 ) : VfsProvider {
 
@@ -33,14 +26,13 @@ class ArchiveVfsProvider(
         val innerPath: String
     )
 
-    private data class RawArchiveEntry(
-        val path: String,
-        val isDirectory: Boolean,
+    data class CachedArchiveEntries(
         val size: Long,
-        val lastModified: Long
+        val lastModified: Long,
+        val entries: List<ArchiveEntryInfo>
     )
 
-    private enum class ArchiveType { ZIP, TAR, TAR_GZ, SEVEN_Z }
+    private val entryCache = ConcurrentHashMap<VfsUri, CachedArchiveEntries>()
 
     private fun parse(uri: VfsUri): ParsedArchiveUri {
         val idx = uri.path.lastIndexOf(VfsUri.ARCHIVE_SEPARATOR)
@@ -52,30 +44,63 @@ class ArchiveVfsProvider(
         return ParsedArchiveUri(host, inner)
     }
 
-    private fun detectType(hostUri: VfsUri): ArchiveType {
-        val lower = hostUri.path.lowercase()
-        return when {
-            lower.endsWith(".tar.gz") || lower.endsWith(".tgz") -> ArchiveType.TAR_GZ
-            lower.endsWith(".tar") -> ArchiveType.TAR
-            lower.endsWith(".7z") -> ArchiveType.SEVEN_Z
-            else -> ArchiveType.ZIP
-        }
-    }
-
-    private suspend fun resolveHostFile(hostUri: VfsUri): Pair<File, Boolean> {
-        if (hostUri.scheme == VfsUri.SCHEME_LOCAL) {
-            return File(hostUri.path) to false
-        }
-        val temp = File.createTempFile("vfs_archive_", ".tmp", cacheDir)
-        vfsManager.openInputStream(hostUri).use { input ->
-            FileOutputStream(temp).use { output -> input.copyTo(output) }
-        }
-        return temp to true
+    private fun requireBackend(hostUri: VfsUri): ArchiveBackend {
+        return archiveRegistry.findReadableFor(hostUri)
+            ?: throw UnsupportedOperationException("Unsupported archive format: ${hostUri.displayPath()}")
     }
 
     override fun isWritable(uri: VfsUri): Boolean {
         val parsed = parse(uri)
-        return parsed.hostUri.scheme == VfsUri.SCHEME_LOCAL && detectType(parsed.hostUri) == ArchiveType.ZIP
+        if (parsed.hostUri.scheme != VfsUri.SCHEME_LOCAL) return false
+        val file = File(parsed.hostUri.path)
+        if (!file.canWrite()) return false
+        return archiveRegistry.findReadableFor(parsed.hostUri)?.capabilities?.canModifyInPlace == true
+    }
+
+    private suspend fun resolveHostFile(hostUri: VfsUri): Pair<File, Boolean> {
+        if (hostUri.scheme == VfsUri.SCHEME_LOCAL) {
+            val direct = File(hostUri.path)
+            if (direct.canRead()) return direct to false
+        }
+        val temp = File.createTempFile("vfs_archive_", ".tmp", cacheDir)
+        try {
+            vfsManager.openInputStream(hostUri).use { input ->
+                FileOutputStream(temp).use { output -> input.copyTo(output) }
+            }
+            return temp to true
+        } catch (t: Throwable) {
+            temp.delete()
+            throw t
+        }
+    }
+
+    private suspend fun readAllEntries(hostUri: VfsUri): List<ArchiveEntryInfo> {
+        val hostStat = runCatching { vfsManager.stat(hostUri) }.getOrNull()
+        val cached = entryCache[hostUri]
+        if (cached != null &&
+            hostStat != null &&
+            hostStat.size > 0L &&
+            cached.size == hostStat.size &&
+            cached.lastModified == hostStat.lastModified
+        ) {
+            return cached.entries
+        }
+
+        val backend = requireBackend(hostUri)
+        val (file, isTemp) = resolveHostFile(hostUri)
+        return try {
+            val entries = backend.readEntries(file)
+            if (hostStat != null && hostStat.size > 0L) {
+                entryCache[hostUri] = CachedArchiveEntries(
+                    size = hostStat.size,
+                    lastModified = hostStat.lastModified,
+                    entries = entries
+                )
+            }
+            entries
+        } finally {
+            if (isTemp) file.delete()
+        }
     }
 
     override suspend fun list(uri: VfsUri): List<VfsNode> = withContext(Dispatchers.IO) {
@@ -124,252 +149,6 @@ class ArchiveVfsProvider(
         children.values.toList()
     }
 
-    private suspend fun readAllEntries(hostUri: VfsUri): List<RawArchiveEntry> {
-        val (file, isTemp) = resolveHostFile(hostUri)
-        val list = mutableListOf<RawArchiveEntry>()
-        try {
-            when (detectType(hostUri)) {
-                ArchiveType.ZIP -> {
-                    ZipFile.builder().setFile(file).get().use { zip ->
-                        val enumeration = zip.entries
-                        while (enumeration.hasMoreElements()) {
-                            currentCoroutineContext().ensureActive()
-                            val e = enumeration.nextElement()
-                            list.add(RawArchiveEntry(e.name, e.isDirectory, e.size.coerceAtLeast(0L), e.time))
-                        }
-                    }
-                }
-                ArchiveType.TAR -> {
-                    TarArchiveInputStream(BufferedInputStream(FileInputStream(file))).use { tar ->
-                        var e = tar.nextEntry
-                        while (e != null) {
-                            currentCoroutineContext().ensureActive()
-                            list.add(RawArchiveEntry(e.name, e.isDirectory, e.size.coerceAtLeast(0L), e.modTime.time))
-                            e = tar.nextEntry
-                        }
-                    }
-                }
-                ArchiveType.TAR_GZ -> {
-                    TarArchiveInputStream(
-                        GzipCompressorInputStream(BufferedInputStream(FileInputStream(file)))
-                    ).use { tar ->
-                        var e = tar.nextEntry
-                        while (e != null) {
-                            currentCoroutineContext().ensureActive()
-                            list.add(RawArchiveEntry(e.name, e.isDirectory, e.size.coerceAtLeast(0L), e.modTime.time))
-                            e = tar.nextEntry
-                        }
-                    }
-                }
-                ArchiveType.SEVEN_Z -> {
-                    SevenZFile.builder().setFile(file).get().use { sevenZ ->
-                        for (e in sevenZ.entries) {
-                            currentCoroutineContext().ensureActive()
-                            val time = if (e.hasLastModifiedDate) e.lastModifiedDate.time else 0L
-                            list.add(RawArchiveEntry(e.name, e.isDirectory, e.size.coerceAtLeast(0L), time))
-                        }
-                    }
-                }
-            }
-        } finally {
-            if (isTemp) file.delete()
-        }
-        return list
-    }
-
-    override suspend fun exists(uri: VfsUri): Boolean = withContext(Dispatchers.IO) {
-        val parsed = parse(uri)
-        if (parsed.innerPath.isEmpty()) return@withContext vfsManager.exists(parsed.hostUri)
-        readAllEntries(parsed.hostUri).any {
-            val clean = it.path.trim('/')
-            clean == parsed.innerPath || clean.startsWith("${parsed.innerPath}/")
-        }
-    }
-
-    override suspend fun openInputStream(uri: VfsUri): InputStream = withContext(Dispatchers.IO) {
-        val parsed = parse(uri)
-        val (file, isTemp) = resolveHostFile(parsed.hostUri)
-        try {
-            when (detectType(parsed.hostUri)) {
-                ArchiveType.ZIP -> {
-                    val zip = ZipFile.builder().setFile(file).get()
-                    val entry = zip.getEntry(parsed.innerPath)
-                        ?: zip.entries.toList().firstOrNull { it.name.trim('/') == parsed.innerPath }
-                        ?: run {
-                            zip.close()
-                            throw FileNotFoundException(parsed.innerPath)
-                        }
-                    val stream = zip.getInputStream(entry)
-                    object : FilterInputStream(stream) {
-                        override fun close() {
-                            try {
-                                super.close()
-                            } finally {
-                                zip.close()
-                                if (isTemp) file.delete()
-                            }
-                        }
-                    }
-                }
-                ArchiveType.TAR, ArchiveType.TAR_GZ -> {
-                    val base = BufferedInputStream(FileInputStream(file))
-                    val tar = if (detectType(parsed.hostUri) == ArchiveType.TAR_GZ) {
-                        TarArchiveInputStream(GzipCompressorInputStream(base))
-                    } else {
-                        TarArchiveInputStream(base)
-                    }
-                    var e = tar.nextEntry
-                    while (e != null) {
-                        if (e.name.trim('/') == parsed.innerPath) {
-                            return@withContext object : FilterInputStream(tar) {
-                                override fun close() {
-                                    try {
-                                        super.close()
-                                    } finally {
-                                        if (isTemp) file.delete()
-                                    }
-                                }
-                            }
-                        }
-                        e = tar.nextEntry
-                    }
-                    tar.close()
-                    throw FileNotFoundException(parsed.innerPath)
-                }
-                ArchiveType.SEVEN_Z -> {
-                    val sevenZ = SevenZFile.builder().setFile(file).get()
-                    var e = sevenZ.nextEntry
-                    while (e != null) {
-                        if (e.name.trim('/') == parsed.innerPath) {
-                            val stream = sevenZ.getInputStream(e)
-                            return@withContext object : FilterInputStream(stream) {
-                                override fun close() {
-                                    try {
-                                        super.close()
-                                    } finally {
-                                        sevenZ.close()
-                                        if (isTemp) file.delete()
-                                    }
-                                }
-                            }
-                        }
-                        e = sevenZ.nextEntry
-                    }
-                    sevenZ.close()
-                    throw FileNotFoundException(parsed.innerPath)
-                }
-            }
-        } catch (t: Throwable) {
-            if (isTemp) file.delete()
-            throw t
-        }
-    }
-
-    override suspend fun openOutputStream(uri: VfsUri): OutputStream = withContext(Dispatchers.IO) {
-        if (!isWritable(uri)) {
-            throw UnsupportedOperationException("Archive format is read-only")
-        }
-        val parsed = parse(uri)
-        val hostFile = File(parsed.hostUri.path)
-        object : ByteArrayOutputStream() {
-            override fun close() {
-                super.close()
-                modifyZip(hostFile, putEntry = parsed.innerPath to toByteArray())
-            }
-        }
-    }
-
-    override suspend fun createFile(parent: VfsUri, name: String): VfsUri =
-        withContext(Dispatchers.IO) {
-            if (!isWritable(parent)) throw UnsupportedOperationException("Archive format is read-only")
-            val target = resolve(parent, name)
-            val parsed = parse(target)
-            modifyZip(File(parsed.hostUri.path), putEntry = parsed.innerPath to ByteArray(0))
-            target
-        }
-
-    override suspend fun createDirectory(parent: VfsUri, name: String): VfsUri =
-        withContext(Dispatchers.IO) {
-            if (!isWritable(parent)) throw UnsupportedOperationException("Archive format is read-only")
-            val target = resolve(parent, name)
-            val parsed = parse(target)
-            modifyZip(File(parsed.hostUri.path), putEntry = "${parsed.innerPath.trimEnd('/')}/" to ByteArray(0))
-            target
-        }
-
-    override suspend fun delete(uri: VfsUri) = withContext(Dispatchers.IO) {
-        if (!isWritable(uri)) throw UnsupportedOperationException("Archive format is read-only")
-        val parsed = parse(uri)
-        modifyZip(File(parsed.hostUri.path), deletePrefix = parsed.innerPath)
-    }
-
-    private fun modifyZip(
-        hostFile: File,
-        putEntry: Pair<String, ByteArray>? = null,
-        deletePrefix: String? = null
-    ) {
-        val tempFile = File(hostFile.parentFile, "${hostFile.name}.tmp_${System.currentTimeMillis()}")
-        try {
-            ZipFile.builder().setFile(hostFile).get().use { sourceZip ->
-                ZipArchiveOutputStream(tempFile).use { out ->
-                    val entries = sourceZip.entries
-                    while (entries.hasMoreElements()) {
-                        val entry = entries.nextElement()
-                        val clean = entry.name.trim('/')
-                        if (deletePrefix != null && (clean == deletePrefix || clean.startsWith("$deletePrefix/"))) {
-                            continue
-                        }
-                        if (putEntry != null && clean == putEntry.first.trim('/')) {
-                            continue
-                        }
-                        val copyEntry = ZipArchiveEntry(entry.name).apply {
-                            time = entry.time
-                        }
-                        out.putArchiveEntry(copyEntry)
-                        if (!entry.isDirectory) {
-                            sourceZip.getInputStream(entry).use { it.copyTo(out) }
-                        }
-                        out.closeArchiveEntry()
-                    }
-
-                    if (putEntry != null) {
-                        val (name, bytes) = putEntry
-                        val newEntry = ZipArchiveEntry(name).apply {
-                            time = System.currentTimeMillis()
-                        }
-                        out.putArchiveEntry(newEntry)
-                        if (!name.endsWith("/")) {
-                            out.write(bytes)
-                        }
-                        out.closeArchiveEntry()
-                    }
-                }
-            }
-            if (!hostFile.delete() || !tempFile.renameTo(hostFile)) {
-                throw IOException("Failed to replace archive file")
-            }
-        } catch (t: Throwable) {
-            tempFile.delete()
-            throw t
-        }
-    }
-
-    override fun parentOf(uri: VfsUri): VfsUri? {
-        val parsed = parse(uri)
-        if (parsed.innerPath.isEmpty()) {
-            return vfsManager.parentOf(parsed.hostUri)
-        }
-        val slash = parsed.innerPath.lastIndexOf('/')
-        val parentInner = if (slash >= 0) parsed.innerPath.substring(0, slash) else ""
-        return VfsUri.archive(parsed.hostUri, parentInner)
-    }
-
-    override fun resolve(parent: VfsUri, childName: String): VfsUri {
-        val parsed = parse(parent)
-        val childInner = if (parsed.innerPath.isEmpty()) childName else "${parsed.innerPath}/$childName"
-        return VfsUri.archive(parsed.hostUri, childInner)
-    }
-
     override suspend fun stat(uri: VfsUri): VfsNode? = withContext(Dispatchers.IO) {
         val parsed = parse(uri)
         if (parsed.innerPath.isEmpty()) {
@@ -397,5 +176,104 @@ class ArchiveVfsProvider(
         null
     }
 
-    override suspend fun diskUsage(uri: VfsUri): DiskUsage? = vfsManager.diskUsage(parse(uri).hostUri)
+    override suspend fun exists(uri: VfsUri): Boolean = withContext(Dispatchers.IO) {
+        val parsed = parse(uri)
+        if (parsed.innerPath.isEmpty()) return@withContext vfsManager.exists(parsed.hostUri)
+        val entries = readAllEntries(parsed.hostUri)
+        val dirPrefix = "${parsed.innerPath}/"
+        entries.any {
+            val clean = it.path.trim('/')
+            clean == parsed.innerPath || clean.startsWith(dirPrefix)
+        }
+    }
+
+    override suspend fun openInputStream(uri: VfsUri): InputStream = withContext(Dispatchers.IO) {
+        val parsed = parse(uri)
+        val backend = requireBackend(parsed.hostUri)
+        val (file, isTemp) = resolveHostFile(parsed.hostUri)
+        try {
+            val raw = backend.openEntryStream(file, parsed.innerPath)
+            if (!isTemp) return@withContext raw
+            object : FilterInputStream(raw) {
+                override fun close() {
+                    try {
+                        super.close()
+                    } finally {
+                        file.delete()
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            if (isTemp) file.delete()
+            throw t
+        }
+    }
+
+    override suspend fun openOutputStream(uri: VfsUri): OutputStream = withContext(Dispatchers.IO) {
+        if (!isWritable(uri)) {
+            throw UnsupportedOperationException("Archive format is read-only")
+        }
+        val parsed = parse(uri)
+        val backend = requireBackend(parsed.hostUri)
+        val hostFile = File(parsed.hostUri.path)
+        object : ByteArrayOutputStream() {
+            override fun close() {
+                super.close()
+                backend.writeEntry(hostFile, parsed.innerPath, toByteArray())
+                entryCache.remove(parsed.hostUri)
+            }
+        }
+    }
+
+    override suspend fun createFile(parent: VfsUri, name: String): VfsUri =
+        withContext(Dispatchers.IO) {
+            if (!isWritable(parent)) throw UnsupportedOperationException("Archive format is read-only")
+            val target = resolve(parent, name)
+            val parsed = parse(target)
+            val backend = requireBackend(parsed.hostUri)
+            backend.writeEntry(File(parsed.hostUri.path), parsed.innerPath, ByteArray(0))
+            entryCache.remove(parsed.hostUri)
+            target
+        }
+
+    override suspend fun createDirectory(parent: VfsUri, name: String): VfsUri =
+        withContext(Dispatchers.IO) {
+            if (!isWritable(parent)) throw UnsupportedOperationException("Archive format is read-only")
+            val target = resolve(parent, name)
+            val parsed = parse(target)
+            val backend = requireBackend(parsed.hostUri)
+            backend.createDirectory(File(parsed.hostUri.path), parsed.innerPath)
+            entryCache.remove(parsed.hostUri)
+            target
+        }
+
+    override suspend fun delete(uri: VfsUri) {
+        withContext(Dispatchers.IO) {
+            if (!isWritable(uri)) throw UnsupportedOperationException("Archive format is read-only")
+            val parsed = parse(uri)
+            val backend = requireBackend(parsed.hostUri)
+            backend.deleteEntry(File(parsed.hostUri.path), parsed.innerPath)
+            entryCache.remove(parsed.hostUri)
+        }
+    }
+
+    override suspend fun diskUsage(uri: VfsUri): DiskUsage? =
+        vfsManager.diskUsage(parse(uri).hostUri)
+
+    override fun parentOf(uri: VfsUri): VfsUri? {
+        val parsed = parse(uri)
+        if (parsed.innerPath.isEmpty()) {
+            return vfsManager.parentOf(parsed.hostUri)
+        }
+        val slash = parsed.innerPath.lastIndexOf('/')
+        val parentInner = if (slash >= 0) parsed.innerPath.substring(0, slash) else ""
+        return VfsUri.archive(parsed.hostUri, parentInner)
+    }
+
+    override fun resolve(parent: VfsUri, childName: String): VfsUri {
+        val parsed = parse(parent)
+        val childInner =
+            if (parsed.innerPath.isEmpty()) childName else "${parsed.innerPath}/$childName"
+        return VfsUri.archive(parsed.hostUri, childInner)
+    }
 }
