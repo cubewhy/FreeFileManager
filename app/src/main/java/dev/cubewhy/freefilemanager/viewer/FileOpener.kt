@@ -46,6 +46,8 @@ interface NavigationOpener : FileOpener {
     fun targetUri(node: VfsNode): VfsUri
 }
 
+interface TextEditorFileOpener : FileOpener
+
 class FileOpenerRegistry {
     private val openers = linkedMapOf<String, FileOpener>()
 

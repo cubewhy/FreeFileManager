@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderZip
@@ -204,7 +205,11 @@ fun FreeFileManagerScreen(
     }
 
     val activePaneState = uiState.activePaneState
-    val hasOverlay = uiState.showSettings || uiState.showSearch || uiState.activeViewer != null
+    val editorState by viewModel.textEditorSession.state.collectAsState()
+    val hasOverlay = uiState.showSettings ||
+            uiState.showSearch ||
+            uiState.activeViewer != null ||
+            editorState.isVisible
 
     PredictiveBackHandler(enabled = !hasOverlay && drawerState.isOpen) { events ->
         try {
@@ -497,6 +502,48 @@ fun FreeFileManagerScreen(
                         }
 
                         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                        NavigationDrawerItem(
+                            icon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                            label = {
+                                Column {
+                                    Text(stringResource(R.string.viewer_text))
+                                    editorState.activeBuffer?.let { activeBuf ->
+                                        Text(
+                                            text = if (activeBuf.isModified) "* ${activeBuf.name}" else activeBuf.name,
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            },
+                            badge = if (editorState.hasOpenBuffers) {
+                                {
+                                    val hasDirty = editorState.buffers.any { it.isModified }
+                                    Text(
+                                        text = if (hasDirty) "${editorState.buffers.size}*" else "${editorState.buffers.size}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (hasDirty) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            selected = false,
+                            onClick = {
+                                scope.launch { drawerState.close() }
+                                if (editorState.hasOpenBuffers) {
+                                    viewModel.textEditorSession.resumeEditor()
+                                } else {
+                                    viewModel.textEditorSession.openScratchBuffer(uiState.activePaneState.uri)
+                                }
+                            }
+                        )
                         NavigationDrawerItem(
                             icon = { Icon(Icons.Default.Settings, contentDescription = null) },
                             label = { Text(stringResource(R.string.action_settings)) },
@@ -1028,6 +1075,16 @@ fun FreeFileManagerScreen(
                     onBack = { viewModel.closeSearch() }
                 )
             }
+        }
+
+        if (editorState.isVisible) {
+            dev.cubewhy.freefilemanager.editor.TextEditorScreen(
+                session = viewModel.textEditorSession,
+                vfsManager = viewModel.vfsManager,
+                openerRegistry = viewModel.fileOpenerRegistry,
+                showHidden = uiState.showHidden,
+                fallbackSaveDir = uiState.activePaneState.uri
+            )
         }
 
         val activeViewer = uiState.activeViewer

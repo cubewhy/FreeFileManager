@@ -51,106 +51,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun TextEditorScreen(
-    node: VfsNode,
-    vfsManager: VfsManager,
-    onClose: () -> Unit,
-    onMessage: (String) -> Unit
-) {
-    var content by remember(node.uri) { mutableStateOf("") }
-    var isLoading by remember(node.uri) { mutableStateOf(true) }
-    val writable = remember(node.uri) { vfsManager.isWritable(node.uri) }
-    val scope = rememberCoroutineScope()
-    val savedMsg = stringResource(R.string.msg_saved)
-
-    LaunchedEffect(node.uri) {
-        isLoading = true
-        runCatching { vfsManager.readText(node.uri) }
-            .onSuccess { content = it }
-            .onFailure { err ->
-                if (err is ArchivePasswordCancelledException) {
-                    onClose()
-                    return@onFailure
-                }
-                onMessage(err.message ?: "Error")
-            }
-        isLoading = false
-    }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = node.name,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onClose) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.cd_back)
-                        )
-                    }
-                },
-                actions = {
-                    if (writable) {
-                        IconButton(
-                            onClick = {
-                                scope.launch {
-                                    runCatching { vfsManager.writeText(node.uri, content) }
-                                        .onSuccess { onMessage(savedMsg) }
-                                        .onFailure { err ->
-                                            if (err is ArchivePasswordCancelledException) {
-                                                onClose()
-                                                return@onFailure
-                                            }
-                                            onMessage(err.message ?: "Error")
-                                        }
-                                }
-                            }
-                        ) {
-                            Icon(
-                                Icons.Default.Save,
-                                contentDescription = stringResource(R.string.cd_save)
-                            )
-                        }
-                    }
-                }
-            )
-        }
-    ) { padding ->
-        if (isLoading) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator()
-            }
-        } else {
-            BasicTextField(
-                value = content,
-                onValueChange = { if (writable) content = it },
-                readOnly = !writable,
-                textStyle = TextStyle(
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                ),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .padding(12.dp)
-            )
-        }
-    }
+object TextEditorOpener : TextEditorFileOpener {
+    override val id: String = "text"
+    override val labelRes: Int = R.string.viewer_text
+    override val icon = Icons.Default.Description
+    override val fileIcon = Icons.AutoMirrored.Filled.InsertDriveFile
+    override val supportedExtensions: Set<String> =
+        dev.cubewhy.freefilemanager.editor.SyntaxRegistry.ALL
+            .flatMapTo(linkedSetOf()) { it.extensions }
+            .apply { addAll(setOf("gitignore", "mk", "cmake")) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -266,34 +175,6 @@ private fun buildHexLines(bytes: ByteArray): List<String> {
         offset += 16
     }
     return result
-}
-
-object TextEditorOpener : ViewerOpener {
-    override val id: String = "text"
-    override val labelRes: Int = R.string.viewer_text
-    override val icon = Icons.Default.Description
-    override val fileIcon = Icons.AutoMirrored.Filled.InsertDriveFile
-    override val supportedExtensions = setOf(
-        "txt", "md", "log", "json", "xml", "yaml", "yml", "toml", "ini", "cfg", "conf",
-        "properties", "gradle", "kts", "kt", "java", "c", "cpp", "h", "hpp", "rs", "go",
-        "py", "js", "ts", "jsx", "tsx", "html", "htm", "css", "scss", "sh", "bash", "zsh",
-        "nix", "sql", "csv", "smali", "gitignore", "env", "mk", "cmake"
-    )
-
-    @Composable
-    override fun Content(
-        node: VfsNode,
-        vfsManager: VfsManager,
-        onClose: () -> Unit,
-        onMessage: (String) -> Unit
-    ) {
-        TextEditorScreen(
-            node = node,
-            vfsManager = vfsManager,
-            onClose = onClose,
-            onMessage = onMessage
-        )
-    }
 }
 
 object HexViewerOpener : ViewerOpener {

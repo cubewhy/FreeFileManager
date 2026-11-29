@@ -52,6 +52,8 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.exifinterface)
+    implementation(libs.sora.editor)
+    implementation(libs.juniversalchardet)
     implementation(libs.libarchive)
     implementation(libs.zstd.jni) {
         artifact {

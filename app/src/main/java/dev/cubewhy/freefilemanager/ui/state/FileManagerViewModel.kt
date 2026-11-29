@@ -42,6 +42,7 @@ import dev.cubewhy.freefilemanager.viewer.FileOpenerRegistry
 import dev.cubewhy.freefilemanager.viewer.HexViewerOpener
 import dev.cubewhy.freefilemanager.viewer.ImageViewerOpener
 import dev.cubewhy.freefilemanager.viewer.NavigationOpener
+import dev.cubewhy.freefilemanager.viewer.TextEditorFileOpener
 import dev.cubewhy.freefilemanager.viewer.TextEditorOpener
 import dev.cubewhy.freefilemanager.viewer.ViewerOpener
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -163,6 +164,12 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     val vfsManager = VfsManager()
     val fileOpenerRegistry = FileOpenerRegistry()
     val archiveRegistry = ArchiveRegistry.createDefault(application.cacheDir)
+    val textEditorSession = dev.cubewhy.freefilemanager.editor.TextEditorSession(
+        vfsManager = vfsManager,
+        scope = viewModelScope,
+        onMessage = { emitMessage(it) },
+        onFilesChanged = { refreshAll(showSpinner = false) }
+    )
     private val bookmarkPrefs =
         application.getSharedPreferences("ffm_bookmarks", Context.MODE_PRIVATE)
 
@@ -1084,14 +1091,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         dismissContextSheet()
         when (opener) {
             is NavigationOpener -> navigate(side, opener.targetUri(node))
-            is ViewerOpener -> _uiState.update {
-                it.copy(
-                    activeViewer = ActiveViewer(
-                        node,
-                        opener
-                    )
-                )
-            }
+            is TextEditorFileOpener -> textEditorSession.openFile(node)
+            is ViewerOpener -> _uiState.update { it.copy(activeViewer = ActiveViewer(node, opener)) }
         }
     }
 
