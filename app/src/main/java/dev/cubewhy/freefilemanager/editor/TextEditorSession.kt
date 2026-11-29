@@ -6,21 +6,141 @@ import dev.cubewhy.freefilemanager.vfs.VfsNode
 import dev.cubewhy.freefilemanager.vfs.VfsUri
 import io.github.rosemoe.sora.text.Content
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 class TextEditorSession(
     private val vfsManager: VfsManager,
+    private val store: EditorSessionStore,
     private val scope: CoroutineScope,
     private val onMessage: (String) -> Unit,
     private val onFilesChanged: () -> Unit
 ) {
     private val _state = MutableStateFlow(TextEditorUiState())
     val state: StateFlow<TextEditorUiState> = _state.asStateFlow()
+
+    init {
+        restorePersistedBuffers()
+    }
+
+    private fun restorePersistedBuffers() {
+        val saved = store.load()
+        if (saved.buffers.isEmpty()) return
+
+        scope.launch {
+            val alive = withContext(Dispatchers.IO) {
+                saved.buffers.filter { record -> isBackingFilePresent(record.uri) }
+            }
+            val restoredBuffers = alive.map { rec ->
+                EditorBuffer(
+                    id = rec.id,
+                    uri = rec.uri,
+                    name = rec.name,
+                    isLoaded = false,
+                    isLoading = false,
+                    isModified = false,
+                    isPinned = rec.isPinned,
+                    isUntitled = false,
+                    isWritable = runCatching { vfsManager.isWritable(rec.uri) }.getOrDefault(true),
+                    charset = rec.charset,
+                    lineBreak = rec.lineBreak,
+                    indent = rec.indent,
+                    syntaxId = rec.syntaxId,
+                    softWrap = rec.softWrap,
+                    cursorLine = rec.cursorLine,
+                    cursorColumn = rec.cursorColumn,
+                    selectionLeftLine = rec.cursorLine,
+                    selectionLeftColumn = rec.cursorColumn,
+                    selectionRightLine = rec.cursorLine,
+                    selectionRightColumn = rec.cursorColumn,
+                    scrollX = rec.scrollX,
+                    scrollY = rec.scrollY
+                )
+            }
+
+            val resolvedActive = restoredBuffers.firstOrNull { it.id == saved.activeBufferId }?.id
+                ?: restoredBuffers.lastOrNull()?.id
+
+            _state.update { state ->
+                if (state.buffers.isNotEmpty()) {
+                    val existingUris = state.buffers.map { it.uri }.toSet()
+                    val merged = restoredBuffers.filterNot { it.uri in existingUris } + state.buffers
+                    state.copy(buffers = merged)
+                } else {
+                    state.copy(
+                        buffers = restoredBuffers,
+                        activeBufferId = resolvedActive
+                    )
+                }
+            }
+            if (alive.size != saved.buffers.size) {
+                persistNow()
+            }
+        }
+    }
+
+    fun pruneDeletedBuffers() {
+        val currentBuffers = _state.value.buffers
+        if (currentBuffers.isEmpty()) return
+
+        scope.launch {
+            val deletedIds = withContext(Dispatchers.IO) {
+                currentBuffers
+                    .filter { !it.isUntitled && !it.isModified }
+                    .filterNot { isBackingFilePresent(it.uri) }
+                    .map { it.id }
+                    .toSet()
+            }
+            if (deletedIds.isEmpty()) return@launch
+
+            _state.update { state ->
+                val remaining = state.buffers.filterNot { it.id in deletedIds }
+                val nextActive = when {
+                    remaining.isEmpty() -> null
+                    state.activeBufferId in deletedIds -> remaining.last().id
+                    else -> state.activeBufferId
+                }
+                state.copy(
+                    isVisible = remaining.isNotEmpty() && state.isVisible,
+                    buffers = remaining,
+                    activeBufferId = nextActive,
+                    isSearchVisible = if (remaining.isEmpty()) false else state.isSearchVisible
+                )
+            }
+            persistNow()
+
+            val active = _state.value.activeBuffer
+            if (_state.value.isVisible && active != null && !active.isLoaded && !active.isLoading) {
+                ensureBufferLoaded(active.id)
+            }
+        }
+    }
+
+    private suspend fun isBackingFilePresent(uri: VfsUri): Boolean {
+        val probeUri = if (uri.scheme == VfsUri.SCHEME_ARCHIVE) {
+            val split = uri.path.lastIndexOf(VfsUri.ARCHIVE_SEPARATOR)
+            if (split >= 0) VfsUri.parse(uri.path.substring(0, split)) else uri
+        } else {
+            uri
+        }
+        return runCatching { vfsManager.exists(probeUri) }.getOrDefault(true)
+    }
+
+    fun detectIndentForActiveBuffer(): IndentConfig {
+        val active = _state.value.activeBuffer ?: return IndentConfig()
+        return TextEncodingDetector.detectIndent(active.content)
+    }
+
+    fun persistNow() {
+        val cur = _state.value
+        store.save(cur.activeBufferId, cur.buffers)
+    }
 
     fun openFile(node: VfsNode) {
         val existing = _state.value.buffers.firstOrNull { it.uri == node.uri }
@@ -32,6 +152,10 @@ class TextEditorSession(
                     dialog = EditorDialogState.None
                 )
             }
+            persistNow()
+            if (!existing.isLoaded && !existing.isLoading) {
+                ensureBufferLoaded(existing.id)
+            }
             return
         }
 
@@ -39,6 +163,7 @@ class TextEditorSession(
         val buffer = EditorBuffer(
             uri = node.uri,
             name = node.name,
+            isLoaded = false,
             isLoading = true,
             isWritable = vfsManager.isWritable(node.uri),
             syntaxId = initialSyntax
@@ -53,26 +178,49 @@ class TextEditorSession(
                 dialog = EditorDialogState.None
             )
         }
-        loadBufferContent(buffer.id, node.uri, forcedCharset = null)
+        persistNow()
+        loadBufferContent(buffer.id, node.uri, forcedCharset = null, preserveViewState = false)
     }
 
-    fun resumeEditor() {
-        if (_state.value.buffers.isEmpty()) return
-        _state.update { it.copy(isVisible = true) }
-    }
-
-    fun keepInEditor() {
+    fun openScratchBuffer(defaultDir: VfsUri) {
+        val scratchName = "untitled.txt"
+        val scratchUri = vfsManager.resolve(defaultDir, scratchName)
+        val buffer = EditorBuffer(
+            uri = scratchUri,
+            name = scratchName,
+            content = Content().apply { isUndoEnabled = true },
+            revision = 1L,
+            isLoaded = true,
+            isLoading = false,
+            isModified = false,
+            isPinned = false,
+            isUntitled = true,
+            isWritable = true,
+            syntaxId = SyntaxRegistry.PLAIN_ID
+        )
         _state.update {
             it.copy(
-                isVisible = false,
+                isVisible = true,
+                buffers = it.buffers + buffer,
+                activeBufferId = buffer.id,
                 isSearchVisible = false,
                 dialog = EditorDialogState.None
             )
         }
     }
 
+    fun resumeEditor() {
+        if (_state.value.buffers.isEmpty()) return
+        _state.update { it.copy(isVisible = true) }
+        pruneDeletedBuffers()
+        val active = _state.value.activeBuffer
+        if (active != null && !active.isLoaded && !active.isLoading) {
+            ensureBufferLoaded(active.id)
+        }
+    }
+
     fun switchBuffer(bufferId: String) {
-        if (_state.value.buffers.none { it.id == bufferId }) return
+        val target = _state.value.buffers.firstOrNull { it.id == bufferId } ?: return
         _state.update {
             it.copy(
                 activeBufferId = bufferId,
@@ -80,6 +228,46 @@ class TextEditorSession(
                 dialog = EditorDialogState.None
             )
         }
+        persistNow()
+        if (!target.isLoaded && !target.isLoading) {
+            ensureBufferLoaded(bufferId)
+        }
+    }
+
+    private fun ensureBufferLoaded(bufferId: String) {
+        val buf = _state.value.buffers.firstOrNull { it.id == bufferId } ?: return
+        if (buf.isLoaded || buf.isLoading) return
+
+        scope.launch {
+            val exists = withContext(Dispatchers.IO) {
+                runCatching { vfsManager.exists(buf.uri) }.getOrDefault(true)
+            }
+            if (!exists) {
+                forceCloseBuffer(bufferId)
+                val next = _state.value.activeBuffer
+                if (_state.value.isVisible && next != null && !next.isLoaded && !next.isLoading) {
+                    ensureBufferLoaded(next.id)
+                }
+                return@launch
+            }
+            loadBufferContent(
+                bufferId = bufferId,
+                uri = buf.uri,
+                forcedCharset = buf.charset,
+                preserveViewState = true
+            )
+        }
+    }
+
+    fun togglePinActiveBuffer() {
+        val active = _state.value.activeBuffer ?: return
+        updateBuffer(active.id) { it.copy(isPinned = !it.isPinned) }
+        persistNow()
+    }
+
+    fun detectActiveBufferIndent(): IndentConfig {
+        val active = _state.value.activeBuffer ?: return IndentConfig()
+        return TextEncodingDetector.detectIndent(active.content)
     }
 
     fun requestCloseBuffer(bufferId: String) {
@@ -163,6 +351,7 @@ class TextEditorSession(
                 dialog = EditorDialogState.None
             )
         }
+        persistNow()
         onFilesChanged()
     }
 
@@ -182,6 +371,7 @@ class TextEditorSession(
                 dialog = EditorDialogState.None
             )
         }
+        persistNow()
         onFilesChanged()
     }
 
@@ -314,6 +504,7 @@ class TextEditorSession(
         val active = _state.value.activeBuffer ?: return
         dismissDialog()
         updateBuffer(active.id) { it.copy(charset = charset) }
+        persistNow()
         scope.launch {
             if (saveBufferInternal(active.id, silent = false)) {
                 onMessage(savedMessage)
@@ -342,12 +533,14 @@ class TextEditorSession(
                     it.copy(
                         uri = targetUri,
                         name = trimmed,
+                        isLoaded = true,
                         isModified = false,
                         isUntitled = false,
                         isWritable = vfsManager.isWritable(targetUri),
                         syntaxId = nextSyntax
                     )
                 }
+                persistNow()
                 onFilesChanged()
                 onMessage(savedMessage)
             }.onFailure { err ->
@@ -359,7 +552,7 @@ class TextEditorSession(
     fun reloadActiveBuffer(forcedCharset: CharsetOption? = null) {
         val active = _state.value.activeBuffer ?: return
         dismissDialog()
-        loadBufferContent(active.id, active.uri, forcedCharset = forcedCharset)
+        loadBufferContent(active.id, active.uri, forcedCharset = forcedCharset, preserveViewState = false)
     }
 
     fun setLineBreak(lineBreak: LineBreak) {
@@ -371,23 +564,27 @@ class TextEditorSession(
                 isModified = if (it.lineBreak != lineBreak) true else it.isModified
             )
         }
+        persistNow()
     }
 
     fun setSyntax(syntaxId: String) {
         val active = _state.value.activeBuffer ?: return
         dismissDialog()
         updateBuffer(active.id) { it.copy(syntaxId = syntaxId) }
+        persistNow()
     }
 
     fun toggleSoftWrap() {
         val active = _state.value.activeBuffer ?: return
         updateBuffer(active.id) { it.copy(softWrap = !it.softWrap) }
+        persistNow()
     }
 
     fun setIndent(indent: IndentConfig) {
         val active = _state.value.activeBuffer ?: return
         dismissDialog()
         updateBuffer(active.id) { it.copy(indent = indent) }
+        persistNow()
     }
 
     fun toggleSearch() {
@@ -431,6 +628,7 @@ class TextEditorSession(
             )
         }.onSuccess {
             updateBuffer(bufferId) { it.copy(isModified = false) }
+            persistNow()
             onFilesChanged()
         }.onFailure { err ->
             onMessage(err.message ?: "Error")
@@ -440,7 +638,8 @@ class TextEditorSession(
     private fun loadBufferContent(
         bufferId: String,
         uri: VfsUri,
-        forcedCharset: CharsetOption?
+        forcedCharset: CharsetOption?,
+        preserveViewState: Boolean
     ) {
         updateBuffer(bufferId) { it.copy(isLoading = true, error = null) }
         scope.launch {
@@ -448,23 +647,32 @@ class TextEditorSession(
                 TextEncodingDetector.loadDocument(vfsManager, uri, forcedCharset)
             }.onSuccess { loaded ->
                 updateBuffer(bufferId) { buf ->
+                    val maxLine = (loaded.content.lineCount - 1).coerceAtLeast(0)
+                    val targetLine = if (preserveViewState) buf.cursorLine.coerceIn(0, maxLine) else 0
+                    val targetCol = if (preserveViewState) {
+                        buf.cursorColumn.coerceIn(0, loaded.content.getColumnCount(targetLine))
+                    } else {
+                        0
+                    }
+
                     buf.copy(
                         content = loaded.content,
                         revision = buf.revision + 1L,
+                        isLoaded = true,
                         isLoading = false,
                         isModified = false,
                         charset = loaded.charset,
-                        lineBreak = loaded.lineBreak,
-                        indent = loaded.indent,
-                        cursorLine = 0,
-                        cursorColumn = 0,
-                        selectionLeftLine = 0,
-                        selectionLeftColumn = 0,
-                        selectionRightLine = 0,
-                        selectionRightColumn = 0,
+                        lineBreak = if (preserveViewState) buf.lineBreak else loaded.lineBreak,
+                        indent = if (preserveViewState) buf.indent else loaded.indent,
+                        cursorLine = targetLine,
+                        cursorColumn = targetCol,
+                        selectionLeftLine = targetLine,
+                        selectionLeftColumn = targetCol,
+                        selectionRightLine = targetLine,
+                        selectionRightColumn = targetCol,
                         selectedChars = 0,
-                        scrollX = 0,
-                        scrollY = 0,
+                        scrollX = if (preserveViewState) buf.scrollX else 0,
+                        scrollY = if (preserveViewState) buf.scrollY else 0,
                         canUndo = false,
                         canRedo = false,
                         jumpBackStack = emptyList(),
@@ -472,8 +680,16 @@ class TextEditorSession(
                         error = null
                     )
                 }
+                persistNow()
             }.onFailure { err ->
                 if (err is ArchivePasswordCancelledException) {
+                    forceCloseBuffer(bufferId)
+                    return@onFailure
+                }
+                val stillExists = withContext(Dispatchers.IO) {
+                    runCatching { vfsManager.exists(uri) }.getOrDefault(true)
+                }
+                if (!stillExists) {
                     forceCloseBuffer(bufferId)
                     return@onFailure
                 }
@@ -489,36 +705,5 @@ class TextEditorSession(
                 buffers = state.buffers.map { if (it.id == bufferId) transform(it) else it }
             )
         }
-    }
-
-    fun openScratchBuffer(defaultDir: VfsUri) {
-        val scratchName = "untitled.txt"
-        val scratchUri = vfsManager.resolve(defaultDir, scratchName)
-        val buffer = EditorBuffer(
-            uri = scratchUri,
-            name = scratchName,
-            content = Content().apply { isUndoEnabled = true },
-            revision = 1L,
-            isLoading = false,
-            isModified = false,
-            isPinned = false,
-            isUntitled = true,
-            isWritable = true,
-            syntaxId = SyntaxRegistry.PLAIN_ID
-        )
-        _state.update {
-            it.copy(
-                isVisible = true,
-                buffers = it.buffers + buffer,
-                activeBufferId = buffer.id,
-                isSearchVisible = false,
-                dialog = EditorDialogState.None
-            )
-        }
-    }
-
-    fun togglePinActiveBuffer() {
-        val active = _state.value.activeBuffer ?: return
-        updateBuffer(active.id) { it.copy(isPinned = !it.isPinned) }
     }
 }

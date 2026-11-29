@@ -178,10 +178,12 @@ fun FreeFileManagerScreen(
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        viewModel.textEditorSession.persistNow()
         FileTaskManager.setAppForeground(false)
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.textEditorSession.pruneDeletedBuffers()
         viewModel.refreshBackendAvailability()
         viewModel.refreshAll(showSpinner = false)
     }

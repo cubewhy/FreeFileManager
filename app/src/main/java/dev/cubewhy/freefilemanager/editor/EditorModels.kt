@@ -92,6 +92,7 @@ data class EditorBuffer(
     val name: String,
     val content: Content = Content(),
     val revision: Long = 0L,
+    val isLoaded: Boolean = false,
     val isLoading: Boolean = true,
     val isModified: Boolean = false,
     val isPinned: Boolean = false,

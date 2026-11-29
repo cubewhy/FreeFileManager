@@ -356,11 +356,16 @@ fun SyntaxPickerDialog(
 @Composable
 fun IndentSettingsDialog(
     current: IndentConfig,
+    onAutoDetect: () -> IndentConfig,
     onDismiss: () -> Unit,
     onConfirm: (IndentConfig) -> Unit
 ) {
     var useTabs by remember(current) { mutableStateOf(current.useTabs) }
-    var size by remember(current) { mutableIntStateOf(current.size) }
+    var sizeInput by remember(current) { mutableStateOf(current.size.toString()) }
+    var detectedHint by remember(current) { mutableStateOf<IndentConfig?>(null) }
+
+    val parsedSize = sizeInput.toIntOrNull()
+    val isValidSize = parsedSize != null && parsedSize in 1..16
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -376,37 +381,92 @@ fun IndentSettingsDialog(
                     Checkbox(checked = useTabs, onCheckedChange = { useTabs = it })
                     Text(stringResource(R.string.editor_indent_use_tabs))
                 }
+
                 Spacer(modifier = Modifier.height(10.dp))
+
                 Text(
                     text = stringResource(R.string.editor_indent_size),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
                 Spacer(modifier = Modifier.height(6.dp))
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(2, 4, 8).forEach { width ->
                         FilterChip(
-                            selected = size == width,
-                            onClick = { size = width },
+                            selected = parsedSize == width,
+                            onClick = { sizeInput = width.toString() },
                             label = { Text(width.toString()) }
                         )
                     }
                 }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = sizeInput,
+                    onValueChange = { input ->
+                        if (input.length <= 2 && input.all { it.isDigit() }) {
+                            sizeInput = input
+                        }
+                    },
+                    label = { Text(stringResource(R.string.editor_indent_custom_label)) },
+                    singleLine = true,
+                    isError = sizeInput.isNotEmpty() && !isValidSize,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                detectedHint?.let { info ->
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = if (info.useTabs) {
+                            stringResource(R.string.editor_indent_detected_tabs, info.size)
+                        } else {
+                            stringResource(R.string.editor_indent_detected_spaces, info.size)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(IndentConfig(useTabs = useTabs, size = size)) }) {
-                Text(stringResource(R.string.action_confirm))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    onClick = {
+                        val detected = onAutoDetect()
+                        useTabs = detected.useTabs
+                        sizeInput = detected.size.toString()
+                        detectedHint = detected
+                    }
+                ) {
+                    Text(stringResource(R.string.editor_indent_auto_detect))
+                }
+                Row {
+                    TextButton(onClick = onDismiss) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                    TextButton(
+                        onClick = {
+                            val size = parsedSize ?: return@TextButton
+                            onConfirm(IndentConfig(useTabs = useTabs, size = size))
+                        },
+                        enabled = isValidSize
+                    ) {
+                        Text(stringResource(R.string.action_confirm))
+                    }
+                }
             }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_cancel))
-            }
-        }
+        dismissButton = null
     )
 }
-
 @Composable
 fun UnsavedChangesDialog(
     prompt: EditorDialogState.UnsavedPrompt,

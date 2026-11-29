@@ -269,4 +269,9 @@
     <string name="editor_save_as_title">Save As</string>
     <string name="editor_indent_symbol">Tab</string>
     <string name="editor_loading">Loading file…</string>
+    <string name="editor_indent_custom_label">Custom width (1–16)</string>
+    <string name="editor_indent_auto_detect">Auto-detect</string>
+    <string name="editor_indent_detected_tabs">Detected: Tab (%1$d)</string>
+    <string name="editor_indent_detected_spaces">Detected: %1$d spaces</string>
+    <string name="editor_search_whole_word">Word</string>
 </resources>

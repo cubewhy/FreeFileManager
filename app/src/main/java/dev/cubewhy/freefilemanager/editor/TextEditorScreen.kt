@@ -1,6 +1,7 @@
 package dev.cubewhy.freefilemanager.editor
 
 import android.graphics.Typeface
+import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
@@ -12,13 +13,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -78,6 +83,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -85,6 +95,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.cubewhy.freefilemanager.R
 import dev.cubewhy.freefilemanager.vfs.VfsManager
 import dev.cubewhy.freefilemanager.vfs.VfsUri
@@ -94,6 +106,7 @@ import io.github.rosemoe.sora.event.SelectionChangeEvent
 import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.EditorSearcher
 import kotlinx.coroutines.launch
+import java.util.regex.Pattern
 
 @Composable
 fun TextEditorScreen(
@@ -116,7 +129,6 @@ fun TextEditorScreen(
 
     var editorRef by remember { mutableStateOf<CodeEditor?>(null) }
     var boundTarget by remember { mutableStateOf<Triple<CodeEditor, String, Long>?>(null) }
-    var boundBufferKey by remember { mutableStateOf<Pair<String, Long>?>(null) }
     val isBindingContent = remember { mutableStateOf(false) }
     val latestActiveBuffer by rememberUpdatedState(activeBuffer)
 
@@ -175,23 +187,60 @@ fun TextEditorScreen(
         snapshotCurrentEditorToSession()
     }
 
-    fun runEditorSearch(query: String, matchCase: Boolean, useRegex: Boolean) {
+    var searchWholeWord by remember { mutableStateOf(false) }
+
+    fun runEditorSearch(
+        query: String,
+        matchCase: Boolean,
+        wholeWord: Boolean,
+        useRegex: Boolean
+    ) {
         val editor = editorRef ?: return
         if (query.isEmpty()) {
             editor.searcher.stopSearch()
             return
         }
         runCatching {
-            val options = EditorSearcher.SearchOptions(!matchCase, useRegex)
-            editor.searcher.search(query, options)
+            val effectiveRegex = useRegex || wholeWord
+            val effectiveQuery = when {
+                wholeWord && useRegex -> "(?<!\\w)(?:$query)(?!\\w)"
+                wholeWord -> "(?<!\\w)${Pattern.quote(query)}(?!\\w)"
+                else -> query
+            }
+            val options = EditorSearcher.SearchOptions(!matchCase, effectiveRegex)
+            editor.searcher.search(effectiveQuery, options)
         }
+    }
+
+    val density = LocalDensity.current
+    val view = LocalView.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val configuration = LocalConfiguration.current
+
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val statusTopPx = WindowInsets.statusBars.getTop(density)
+    val screenHeightPx = with(density) { LocalWindowInfo.current.containerDpSize.height.toPx() }
+    val toolbarMenuMaxHeight = with(density) {
+        ((screenHeightPx - imeBottomPx - statusTopPx - 72.dp.toPx())
+            .coerceAtLeast(180.dp.toPx())).toDp()
+    }
+
+    fun hideSoftKeyboard() {
+        keyboardController?.hide()
+        val imm = view.context.getSystemService(InputMethodManager::class.java)
+        imm?.hideSoftInputFromWindow(view.windowToken, 0)
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        snapshotCurrentEditorToSession()
+        session.persistNow()
     }
 
     LaunchedEffect(uiState.isSearchVisible) {
         if (!uiState.isSearchVisible) {
             editorRef?.searcher?.stopSearch()
         } else if (searchQuery.isNotEmpty()) {
-            runEditorSearch(searchQuery, searchMatchCase, searchRegex)
+            runEditorSearch(searchQuery, searchMatchCase, searchWholeWord, searchRegex)
         }
     }
 
@@ -212,7 +261,12 @@ fun TextEditorScreen(
                 editor.isWordwrap = buf.softWrap
                 editor.tabWidth = buf.indent.size
                 editor.lineSeparator = buf.lineBreak.soraSeparator
-                editor.setEditorLanguage(SyntaxRegistry.createLanguage(buf.syntaxId, buf.indent.useTabs))
+                editor.setEditorLanguage(
+                    SyntaxRegistry.createLanguage(
+                        buf.syntaxId,
+                        buf.indent.useTabs
+                    )
+                )
 
                 val maxLine = (editor.text.lineCount - 1).coerceAtLeast(0)
                 val lLine = buf.selectionLeftLine.coerceIn(0, maxLine)
@@ -258,6 +312,7 @@ fun TextEditorScreen(
     DisposableEffect(Unit) {
         onDispose {
             snapshotCurrentEditorToSession()
+            session.persistNow()
             editorRef?.release()
             editorRef = null
         }
@@ -295,7 +350,9 @@ fun TextEditorScreen(
                         modifier = Modifier.weight(1f)
                     )
                     Box {
-                        IconButton(onClick = { drawerMenuExpanded = true }) {
+                        IconButton(onClick = {
+                            drawerMenuExpanded = true
+                        }) {
                             Icon(
                                 Icons.Default.Menu,
                                 contentDescription = stringResource(R.string.cd_drawer_menu)
@@ -303,10 +360,16 @@ fun TextEditorScreen(
                         }
                         DropdownMenu(
                             expanded = drawerMenuExpanded,
-                            onDismissRequest = { drawerMenuExpanded = false }
+                            onDismissRequest = { drawerMenuExpanded = false },
+                            modifier = Modifier.heightIn(max = toolbarMenuMaxHeight)
                         ) {
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Default.Save, contentDescription = null) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.Save,
+                                        contentDescription = null
+                                    )
+                                },
                                 text = { Text(stringResource(R.string.editor_save_all)) },
                                 onClick = {
                                     drawerMenuExpanded = false
@@ -449,7 +512,11 @@ fun TextEditorScreen(
                                     val editor = editorRef ?: return@IconButton
                                     val buf = activeBuffer ?: return@IconButton
                                     editor.undo()
-                                    session.updateUndoRedoState(buf.id, editor.canUndo(), editor.canRedo())
+                                    session.updateUndoRedoState(
+                                        buf.id,
+                                        editor.canUndo(),
+                                        editor.canRedo()
+                                    )
                                 },
                                 enabled = activeBuffer?.canUndo == true
                             ) {
@@ -464,7 +531,11 @@ fun TextEditorScreen(
                                     val editor = editorRef ?: return@IconButton
                                     val buf = activeBuffer ?: return@IconButton
                                     editor.redo()
-                                    session.updateUndoRedoState(buf.id, editor.canUndo(), editor.canRedo())
+                                    session.updateUndoRedoState(
+                                        buf.id,
+                                        editor.canUndo(),
+                                        editor.canRedo()
+                                    )
                                 },
                                 enabled = activeBuffer?.canRedo == true
                             ) {
@@ -490,7 +561,10 @@ fun TextEditorScreen(
                             }
 
                             Box {
-                                IconButton(onClick = { toolbarMenuExpanded = true }) {
+                                IconButton(onClick = {
+                                    hideSoftKeyboard()
+                                    toolbarMenuExpanded = true
+                                }) {
                                     Icon(
                                         Icons.Default.Menu,
                                         contentDescription = stringResource(R.string.cd_editor_menu)
@@ -501,7 +575,12 @@ fun TextEditorScreen(
                                     onDismissRequest = { toolbarMenuExpanded = false }
                                 ) {
                                     DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Default.SaveAs, contentDescription = null) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Default.SaveAs,
+                                                contentDescription = null
+                                            )
+                                        },
                                         text = { Text(stringResource(R.string.editor_save_as)) },
                                         onClick = {
                                             toolbarMenuExpanded = false
@@ -510,7 +589,12 @@ fun TextEditorScreen(
                                         }
                                     )
                                     DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Default.Refresh,
+                                                contentDescription = null
+                                            )
+                                        },
                                         text = { Text(stringResource(R.string.editor_reload)) },
                                         onClick = {
                                             toolbarMenuExpanded = false
@@ -518,7 +602,12 @@ fun TextEditorScreen(
                                         }
                                     )
                                     DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Default.TextFields, contentDescription = null) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Default.TextFields,
+                                                contentDescription = null
+                                            )
+                                        },
                                         text = { Text(stringResource(R.string.editor_reload_charset)) },
                                         onClick = {
                                             toolbarMenuExpanded = false
@@ -528,7 +617,12 @@ fun TextEditorScreen(
                                         }
                                     )
                                     DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Default.TextFields, contentDescription = null) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Default.TextFields,
+                                                contentDescription = null
+                                            )
+                                        },
                                         text = { Text(stringResource(R.string.editor_save_charset)) },
                                         onClick = {
                                             toolbarMenuExpanded = false
@@ -538,7 +632,12 @@ fun TextEditorScreen(
                                         }
                                     )
                                     DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Default.SubdirectoryArrowLeft, contentDescription = null) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Default.SubdirectoryArrowLeft,
+                                                contentDescription = null
+                                            )
+                                        },
                                         text = { Text(stringResource(R.string.editor_set_linebreak)) },
                                         onClick = {
                                             toolbarMenuExpanded = false
@@ -546,7 +645,12 @@ fun TextEditorScreen(
                                         }
                                     )
                                     DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Default.Search,
+                                                contentDescription = null
+                                            )
+                                        },
                                         text = { Text(stringResource(R.string.action_search)) },
                                         onClick = {
                                             toolbarMenuExpanded = false
@@ -554,7 +658,12 @@ fun TextEditorScreen(
                                         }
                                     )
                                     DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Default.Code, contentDescription = null) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Default.Code,
+                                                contentDescription = null
+                                            )
+                                        },
                                         text = { Text(stringResource(R.string.editor_syntax)) },
                                         onClick = {
                                             toolbarMenuExpanded = false
@@ -562,7 +671,12 @@ fun TextEditorScreen(
                                         }
                                     )
                                     DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = null) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.AutoMirrored.Filled.Undo,
+                                                contentDescription = null
+                                            )
+                                        },
                                         text = { Text(stringResource(R.string.editor_prev_position)) },
                                         enabled = activeBuffer?.canJumpBack == true,
                                         onClick = {
@@ -575,7 +689,12 @@ fun TextEditorScreen(
                                         }
                                     )
                                     DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = null) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.AutoMirrored.Filled.Redo,
+                                                contentDescription = null
+                                            )
+                                        },
                                         text = { Text(stringResource(R.string.editor_next_position)) },
                                         enabled = activeBuffer?.canJumpForward == true,
                                         onClick = {
@@ -588,7 +707,12 @@ fun TextEditorScreen(
                                         }
                                     )
                                     DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Default.MyLocation, contentDescription = null) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Default.MyLocation,
+                                                contentDescription = null
+                                            )
+                                        },
                                         text = { Text(stringResource(R.string.editor_goto_line)) },
                                         onClick = {
                                             toolbarMenuExpanded = false
@@ -596,7 +720,12 @@ fun TextEditorScreen(
                                         }
                                     )
                                     DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.WrapText, contentDescription = null) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.AutoMirrored.Filled.WrapText,
+                                                contentDescription = null
+                                            )
+                                        },
                                         text = { Text(stringResource(R.string.editor_soft_wrap)) },
                                         trailingIcon = if (activeBuffer?.softWrap == true) {
                                             { Icon(Icons.Default.Check, contentDescription = null) }
@@ -607,7 +736,12 @@ fun TextEditorScreen(
                                         }
                                     )
                                     DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.FormatIndentIncrease, contentDescription = null) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.AutoMirrored.Filled.FormatIndentIncrease,
+                                                contentDescription = null
+                                            )
+                                        },
                                         text = { Text(stringResource(R.string.editor_indent)) },
                                         onClick = {
                                             toolbarMenuExpanded = false
@@ -685,18 +819,38 @@ fun TextEditorScreen(
                             matchCase = searchMatchCase,
                             useRegex = searchRegex,
                             showReplace = showReplaceRow,
+                            wholeWord = searchWholeWord,
                             onQueryChange = { q ->
                                 searchQuery = q
-                                runEditorSearch(q, searchMatchCase, searchRegex)
+                                runEditorSearch(q, searchMatchCase, searchWholeWord, searchRegex)
                             },
                             onReplaceTextChange = { replaceQuery = it },
                             onToggleMatchCase = {
                                 searchMatchCase = !searchMatchCase
-                                runEditorSearch(searchQuery, searchMatchCase, searchRegex)
+                                runEditorSearch(
+                                    searchQuery,
+                                    searchMatchCase,
+                                    searchWholeWord,
+                                    searchRegex
+                                )
+                            },
+                            onToggleWholeWord = {
+                                searchWholeWord = !searchWholeWord
+                                runEditorSearch(
+                                    searchQuery,
+                                    searchMatchCase,
+                                    searchWholeWord,
+                                    searchRegex
+                                )
                             },
                             onToggleRegex = {
                                 searchRegex = !searchRegex
-                                runEditorSearch(searchQuery, searchMatchCase, searchRegex)
+                                runEditorSearch(
+                                    searchQuery,
+                                    searchMatchCase,
+                                    searchWholeWord,
+                                    searchRegex
+                                )
                             },
                             onToggleShowReplace = { showReplaceRow = !showReplaceRow },
                             onPrevious = {
@@ -838,6 +992,7 @@ fun TextEditorScreen(
                 buffer = activeBuffer,
                 onDismiss = { session.dismissDialog() }
             )
+
             EditorDialogState.GotoLine -> GotoLineDialog(
                 maxLine = activeBuffer.content.lineCount.coerceAtLeast(1),
                 currentLine = activeBuffer.cursorLine,
@@ -849,6 +1004,7 @@ fun TextEditorScreen(
                     jumpToLocation(line, col)
                 }
             )
+
             is EditorDialogState.CharsetPicker -> CharsetPickerDialog(
                 mode = dialog.mode,
                 current = activeBuffer.charset,
@@ -856,21 +1012,26 @@ fun TextEditorScreen(
                 onReloadWithCharset = { cs -> session.reloadActiveBuffer(forcedCharset = cs) },
                 onSaveWithCharset = { cs -> session.saveActiveWithCharset(cs, savedMsg) }
             )
+
             EditorDialogState.LineBreakPicker -> LineBreakDialog(
                 current = activeBuffer.lineBreak,
                 onDismiss = { session.dismissDialog() },
                 onSelect = { session.setLineBreak(it) }
             )
+
             EditorDialogState.SyntaxPicker -> SyntaxPickerDialog(
                 currentSyntaxId = activeBuffer.syntaxId,
                 onDismiss = { session.dismissDialog() },
                 onSelect = { session.setSyntax(it) }
             )
+
             EditorDialogState.IndentSettings -> IndentSettingsDialog(
                 current = activeBuffer.indent,
+                onAutoDetect = { session.detectIndentForActiveBuffer() },
                 onDismiss = { session.dismissDialog() },
                 onConfirm = { session.setIndent(it) }
             )
+
             is EditorDialogState.UnsavedPrompt -> UnsavedChangesDialog(
                 prompt = dialog,
                 onSave = { session.confirmUnsavedSave() },
@@ -886,11 +1047,13 @@ private fun EditorSearchPanel(
     query: String,
     replaceText: String,
     matchCase: Boolean,
+    wholeWord: Boolean,
     useRegex: Boolean,
     showReplace: Boolean,
     onQueryChange: (String) -> Unit,
     onReplaceTextChange: (String) -> Unit,
     onToggleMatchCase: () -> Unit,
+    onToggleWholeWord: () -> Unit,
     onToggleRegex: () -> Unit,
     onToggleShowReplace: () -> Unit,
     onPrevious: () -> Unit,
@@ -915,7 +1078,12 @@ private fun EditorSearchPanel(
                 OutlinedTextField(
                     value = query,
                     onValueChange = onQueryChange,
-                    placeholder = { Text(stringResource(R.string.editor_search_find), fontSize = 12.sp) },
+                    placeholder = {
+                        Text(
+                            stringResource(R.string.editor_search_find),
+                            fontSize = 12.sp
+                        )
+                    },
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
@@ -929,7 +1097,10 @@ private fun EditorSearchPanel(
                     Icon(Icons.Default.FindReplace, contentDescription = null)
                 }
                 IconButton(onClick = onClose, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Default.Close, contentDescription = stringResource(R.string.action_cancel))
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = stringResource(R.string.action_cancel)
+                    )
                 }
             }
 
@@ -943,6 +1114,16 @@ private fun EditorSearchPanel(
                     selected = matchCase,
                     onClick = onToggleMatchCase,
                     label = { Text("Aa", fontSize = 11.sp) }
+                )
+                FilterChip(
+                    selected = wholeWord,
+                    onClick = onToggleWholeWord,
+                    label = {
+                        Text(
+                            stringResource(R.string.editor_search_whole_word),
+                            fontSize = 11.sp
+                        )
+                    }
                 )
                 FilterChip(
                     selected = useRegex,
@@ -961,7 +1142,12 @@ private fun EditorSearchPanel(
                     OutlinedTextField(
                         value = replaceText,
                         onValueChange = onReplaceTextChange,
-                        placeholder = { Text(stringResource(R.string.editor_search_replace), fontSize = 12.sp) },
+                        placeholder = {
+                            Text(
+                                stringResource(R.string.editor_search_replace),
+                                fontSize = 12.sp
+                            )
+                        },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )

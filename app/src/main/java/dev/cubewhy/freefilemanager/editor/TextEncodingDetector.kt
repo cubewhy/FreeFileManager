@@ -213,7 +213,7 @@ object TextEncodingDetector {
             return IndentConfig(useTabs = true, size = 4)
         }
         if (spaceLines >= 2) {
-            val bestWidth = listOf(2, 4, 8).maxByOrNull { width ->
+            val bestWidth = listOf(2, 3, 4, 6, 8).maxByOrNull { width ->
                 val exact = diffCounts[width] ?: 0
                 val divisibleBonus = diffCounts.entries
                     .filter { it.key % width == 0 }

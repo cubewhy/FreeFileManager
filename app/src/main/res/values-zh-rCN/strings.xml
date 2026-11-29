@@ -269,4 +269,9 @@
     <string name="editor_save_as_title">另存为</string>
     <string name="editor_indent_symbol">Tab</string>
     <string name="editor_loading">正在加载文件…</string>
+    <string name="editor_indent_custom_label">自定义宽度 (1-16)</string>
+    <string name="editor_indent_auto_detect">自动检测</string>
+    <string name="editor_indent_detected_tabs">已检测：Tab (%1$d)</string>
+    <string name="editor_indent_detected_spaces">已检测：%1$d 空格</string>
+    <string name="editor_search_whole_word">全词</string>
 </resources>

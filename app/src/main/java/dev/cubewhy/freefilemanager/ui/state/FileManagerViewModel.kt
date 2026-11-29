@@ -15,6 +15,8 @@ import dev.cubewhy.freefilemanager.archive.CompressionRequest
 import dev.cubewhy.freefilemanager.archive.OperationProgress
 import dev.cubewhy.freefilemanager.backend.BackendManager
 import dev.cubewhy.freefilemanager.backend.BackendMode
+import dev.cubewhy.freefilemanager.editor.EditorSessionStore
+import dev.cubewhy.freefilemanager.editor.TextEditorSession
 import dev.cubewhy.freefilemanager.search.SearchHistoryStore
 import dev.cubewhy.freefilemanager.search.SearchHit
 import dev.cubewhy.freefilemanager.search.SearchProgressState
@@ -164,11 +166,12 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     val vfsManager = VfsManager()
     val fileOpenerRegistry = FileOpenerRegistry()
     val archiveRegistry = ArchiveRegistry.createDefault(application.cacheDir)
-    val textEditorSession = dev.cubewhy.freefilemanager.editor.TextEditorSession(
+    val textEditorSession = TextEditorSession(
         vfsManager = vfsManager,
         scope = viewModelScope,
         onMessage = { emitMessage(it) },
-        onFilesChanged = { refreshAll(showSpinner = false) }
+        onFilesChanged = { refreshAll(showSpinner = false) },
+        store = EditorSessionStore(application),
     )
     private val bookmarkPrefs =
         application.getSharedPreferences("ffm_bookmarks", Context.MODE_PRIVATE)
@@ -634,7 +637,11 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     } else {
                         updatePane(side) { current ->
                             if (current.uri != targetUri) return@updatePane current
-                            current.copy(isRefreshing = false, isLoading = false, isNavigating = false)
+                            current.copy(
+                                isRefreshing = false,
+                                isLoading = false,
+                                isNavigating = false
+                            )
                         }
                     }
                     return@onFailure
@@ -1092,7 +1099,14 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         when (opener) {
             is NavigationOpener -> navigate(side, opener.targetUri(node))
             is TextEditorFileOpener -> textEditorSession.openFile(node)
-            is ViewerOpener -> _uiState.update { it.copy(activeViewer = ActiveViewer(node, opener)) }
+            is ViewerOpener -> _uiState.update {
+                it.copy(
+                    activeViewer = ActiveViewer(
+                        node,
+                        opener
+                    )
+                )
+            }
         }
     }
 
@@ -1185,7 +1199,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         FileTaskManager.launchTask(
             context = app,
             title = app.getString(R.string.task_deleting),
-            onComplete = { refreshAll(showSpinner = false) },
+            onComplete = {
+                textEditorSession.pruneDeletedBuffers()
+                refreshAll(showSpinner = false)
+            },
             onError = {
                 refreshAll(showSpinner = false)
                 emitMessage(it.message ?: "Error")
@@ -1500,6 +1517,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     override fun onCleared() {
         stopSearch()
+        textEditorSession.persistNow()
         ArchivePasswordManager.clearSession()
         backendManager.close()
         super.onCleared()
