@@ -87,9 +87,10 @@ class ArchiveVfsProvider(
         }
 
         val backend = requireBackend(hostUri)
+        val archiveName = hostUri.displayPath().substringAfterLast('/')
         val (file, isTemp) = resolveHostFile(hostUri)
         return try {
-            val entries = backend.readEntries(file)
+            val entries = backend.readEntries(file, archiveName)
             if (hostStat != null && hostStat.size > 0L) {
                 entryCache[hostUri] = CachedArchiveEntries(
                     size = hostStat.size,

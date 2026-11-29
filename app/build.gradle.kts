@@ -6,7 +6,9 @@ plugins {
 android {
     namespace = "dev.cubewhy.freefilemanager"
     compileSdk {
-        version = release(37)
+        version = release(37) {
+            minorApiLevel = 2
+        }
     }
 
     defaultConfig {
@@ -50,6 +52,13 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.exifinterface)
+    implementation(libs.libarchive)
+    implementation(libs.zstd.jni) {
+        artifact {
+            type = "aar"
+        }
+    }
+    implementation(libs.brotli)
     implementation(libs.coil.compose)
     implementation(libs.coil.gif)
     implementation(libs.coil.svg)

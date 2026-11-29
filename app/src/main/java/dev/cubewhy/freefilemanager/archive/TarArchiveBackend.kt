@@ -1,5 +1,7 @@
 package dev.cubewhy.freefilemanager.archive
 
+import com.github.luben.zstd.ZstdInputStream
+import com.github.luben.zstd.ZstdOutputStream
 import dev.cubewhy.freefilemanager.vfs.VfsManager
 import dev.cubewhy.freefilemanager.vfs.VfsUri
 import kotlinx.coroutines.Dispatchers
@@ -13,6 +15,8 @@ import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorOutputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream
+import org.apache.commons.compress.compressors.lz4.FramedLZ4CompressorInputStream
+import org.apache.commons.compress.compressors.lz4.FramedLZ4CompressorOutputStream
 import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
 import org.apache.commons.compress.compressors.xz.XZCompressorOutputStream
 import java.io.BufferedInputStream
@@ -28,7 +32,12 @@ class TarArchiveBackend(private val cacheDir: File) : ArchiveBackend {
     override val id: String = "tar"
     override val displayName: String = "TAR Archive (.tar.*)"
     override val supportedExtensions: Set<String> = setOf(
-        "tar", "tar.gz", "tgz", "tar.bz2", "tbz2", "tar.xz", "txz"
+        "tar",
+        "tar.gz", "tgz",
+        "tar.zst", "tzst",
+        "tar.lz4", "tlz4",
+        "tar.bz2", "tbz2",
+        "tar.xz", "txz"
     )
     override val capabilities = ArchiveCapabilities(
         canRead = true,
@@ -36,17 +45,23 @@ class TarArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         compression = CompressionCapabilities(
             supportsPassword = false,
             supportsSplit = true,
+            supportsMultipleEntries = true,
             supportedAlgorithms = listOf(
                 CompressionAlgorithm.GZIP,
+                CompressionAlgorithm.ZSTD,
+                CompressionAlgorithm.LZ4,
                 CompressionAlgorithm.XZ,
                 CompressionAlgorithm.BZIP2,
                 CompressionAlgorithm.STORE
             ),
-            defaultAlgorithm = CompressionAlgorithm.GZIP
+            defaultAlgorithm = CompressionAlgorithm.ZSTD
         )
     )
 
-    override suspend fun readEntries(archiveFile: File): List<ArchiveEntryInfo> {
+    override suspend fun readEntries(
+        archiveFile: File,
+        archiveName: String
+    ): List<ArchiveEntryInfo> {
         val list = mutableListOf<ArchiveEntryInfo>()
         openTarStream(archiveFile).use { tar ->
             var e = tar.nextEntry
@@ -84,12 +99,15 @@ class TarArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         }
     }
 
-    override fun resolveOutputExtension(algorithm: CompressionAlgorithm): String = when (algorithm) {
-        CompressionAlgorithm.GZIP -> "tar.gz"
-        CompressionAlgorithm.XZ -> "tar.xz"
-        CompressionAlgorithm.BZIP2 -> "tar.bz2"
-        else -> "tar"
-    }
+    override fun resolveOutputExtension(algorithm: CompressionAlgorithm): String =
+        when (algorithm) {
+            CompressionAlgorithm.GZIP -> "tar.gz"
+            CompressionAlgorithm.ZSTD -> "tar.zst"
+            CompressionAlgorithm.LZ4 -> "tar.lz4"
+            CompressionAlgorithm.XZ -> "tar.xz"
+            CompressionAlgorithm.BZIP2 -> "tar.bz2"
+            else -> "tar"
+        }
 
     override suspend fun compress(
         request: CompressionRequest,
@@ -110,9 +128,11 @@ class TarArchiveBackend(private val cacheDir: File) : ArchiveBackend {
             var processedItems = 0
 
             FileOutputStream(tempFile).use { fos ->
-                val buffered = BufferedOutputStream(fos)
+                val buffered = BufferedOutputStream(fos, 64 * 1024)
                 val compressed = when (request.algorithm) {
                     CompressionAlgorithm.GZIP -> GzipCompressorOutputStream(buffered)
+                    CompressionAlgorithm.ZSTD -> ZstdOutputStream(buffered)
+                    CompressionAlgorithm.LZ4 -> FramedLZ4CompressorOutputStream(buffered)
                     CompressionAlgorithm.BZIP2 -> BZip2CompressorOutputStream(buffered)
                     CompressionAlgorithm.XZ -> XZCompressorOutputStream(buffered)
                     else -> buffered
@@ -128,7 +148,8 @@ class TarArchiveBackend(private val cacheDir: File) : ArchiveBackend {
                         } else {
                             val entry = TarArchiveEntry(relPath).apply {
                                 size = node.size.coerceAtLeast(0L)
-                                modTime = Date(node.lastModified.takeIf { it > 0 } ?: System.currentTimeMillis())
+                                modTime = Date(node.lastModified.takeIf { it > 0 }
+                                    ?: System.currentTimeMillis())
                             }
                             tar.putArchiveEntry(entry)
                             vfsManager.openInputStream(node.uri).use { input ->
@@ -178,15 +199,32 @@ class TarArchiveBackend(private val cacheDir: File) : ArchiveBackend {
             buffered.reset()
 
             val unwrapped: InputStream = when {
-                readTotal >= 2 && magic[0] == 0x1F.toByte() && magic[1] == 0x8B.toByte() ->
-                    GzipCompressorInputStream(buffered)
-                readTotal >= 3 && magic[0] == 0x42.toByte() && magic[1] == 0x5A.toByte() && magic[2] == 0x68.toByte() ->
-                    BZip2CompressorInputStream(buffered)
+                // Gzip: 1F 8B
+                readTotal >= 2 &&
+                        magic[0] == 0x1F.toByte() && magic[1] == 0x8B.toByte() ->
+                    GzipCompressorInputStream(buffered, true)
+                // Zstandard: 28 B5 2F FD
+                readTotal >= 4 &&
+                        magic[0] == 0x28.toByte() && magic[1] == 0xB5.toByte() &&
+                        magic[2] == 0x2F.toByte() && magic[3] == 0xFD.toByte() ->
+                    ZstdInputStream(buffered)
+                // LZ4 Frame: 04 22 4D 18
+                readTotal >= 4 &&
+                        magic[0] == 0x04.toByte() && magic[1] == 0x22.toByte() &&
+                        magic[2] == 0x4D.toByte() && magic[3] == 0x18.toByte() ->
+                    FramedLZ4CompressorInputStream(buffered, true)
+                // Bzip2: BZh
+                readTotal >= 3 &&
+                        magic[0] == 0x42.toByte() && magic[1] == 0x5A.toByte() &&
+                        magic[2] == 0x68.toByte() ->
+                    BZip2CompressorInputStream(buffered, true)
+                // XZ: FD 37 7A 58 5A 00
                 readTotal >= 6 &&
                         magic[0] == 0xFD.toByte() && magic[1] == 0x37.toByte() &&
                         magic[2] == 0x7A.toByte() && magic[3] == 0x58.toByte() &&
                         magic[4] == 0x5A.toByte() && magic[5] == 0x00.toByte() ->
-                    XZCompressorInputStream(buffered)
+                    XZCompressorInputStream(buffered, true)
+
                 else -> buffered
             }
             TarArchiveInputStream(unwrapped)

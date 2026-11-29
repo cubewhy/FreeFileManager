@@ -38,7 +38,7 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         )
     )
 
-    override suspend fun readEntries(archiveFile: File): List<ArchiveEntryInfo> {
+    override suspend fun readEntries(archiveFile: File, archiveName: String): List<ArchiveEntryInfo> {
         val list = mutableListOf<ArchiveEntryInfo>()
         CommonsZipFile.builder().setFile(archiveFile).get().use { zip ->
             val enumeration = zip.entries

@@ -1,0 +1,225 @@
+package dev.cubewhy.freefilemanager.archive
+
+import com.github.luben.zstd.Zstd
+import com.github.luben.zstd.ZstdInputStream
+import com.github.luben.zstd.ZstdOutputStream
+import dev.cubewhy.freefilemanager.vfs.VfsManager
+import dev.cubewhy.freefilemanager.vfs.VfsUri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorOutputStream
+import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
+import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream
+import org.apache.commons.compress.compressors.lz4.FramedLZ4CompressorInputStream
+import org.apache.commons.compress.compressors.lz4.FramedLZ4CompressorOutputStream
+import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
+import org.apache.commons.compress.compressors.xz.XZCompressorOutputStream
+import org.brotli.dec.BrotliInputStream
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.Locale
+
+class SingleStreamArchiveBackend(
+    override val id: String,
+    override val displayName: String,
+    private val primaryExtension: String,
+    override val supportedExtensions: Set<String> = setOf(primaryExtension),
+    private val cacheDir: File? = null,
+    private val algorithm: CompressionAlgorithm? = null,
+    private val wrapInput: (InputStream) -> InputStream,
+    private val wrapOutput: ((OutputStream) -> OutputStream)? = null,
+    private val probeUncompressedSize: (File) -> Long = { 0L }
+) : ArchiveBackend {
+
+    override val capabilities = ArchiveCapabilities(
+        canRead = true,
+        canModifyInPlace = false,
+        compression = if (wrapOutput != null && algorithm != null && cacheDir != null) {
+            CompressionCapabilities(
+                supportsPassword = false,
+                supportsSplit = true,
+                supportsMultipleEntries = false,
+                supportedAlgorithms = listOf(algorithm),
+                defaultAlgorithm = algorithm
+            )
+        } else {
+            null
+        }
+    )
+
+    override suspend fun readEntries(
+        archiveFile: File,
+        archiveName: String
+    ): List<ArchiveEntryInfo> {
+        val innerName = stripExtension(archiveName)
+        val size = runCatching { probeUncompressedSize(archiveFile) }.getOrDefault(0L)
+            .coerceAtLeast(0L)
+        return listOf(
+            ArchiveEntryInfo(
+                path = innerName,
+                isDirectory = false,
+                size = size,
+                lastModified = archiveFile.lastModified()
+            )
+        )
+    }
+
+    override fun openEntryStream(archiveFile: File, innerPath: String): InputStream {
+        val buffered = BufferedInputStream(FileInputStream(archiveFile), 64 * 1024)
+        return try {
+            wrapInput(buffered)
+        } catch (t: Throwable) {
+            runCatching { buffered.close() }
+            throw t
+        }
+    }
+
+    override fun resolveOutputExtension(algorithm: CompressionAlgorithm): String = primaryExtension
+
+    override suspend fun compress(
+        request: CompressionRequest,
+        vfsManager: VfsManager,
+        onProgress: (OperationProgress) -> Unit
+    ): VfsUri = withContext(Dispatchers.IO) {
+        val encoder = wrapOutput
+            ?: throw UnsupportedOperationException("Backend '$id' is read-only")
+        val workCacheDir = cacheDir
+            ?: throw UnsupportedOperationException("Cache directory not configured for '$id'")
+
+        val source = request.sources.singleOrNull()
+            ?: throw IllegalArgumentException("'$displayName' supports compressing a single file only")
+        if (source.isDirectory) {
+            throw IllegalArgumentException("'$displayName' cannot compress a directory; use TAR instead")
+        }
+
+        val archiveName = if (request.baseName.lowercase(Locale.US).endsWith(".$primaryExtension")) {
+            request.baseName
+        } else {
+            "${request.baseName}.$primaryExtension"
+        }
+
+        val tempFile = File.createTempFile("compress_", ".$primaryExtension", workCacheDir)
+        try {
+            val totalBytes = source.size.coerceAtLeast(1L)
+            var completedBytes = 0L
+
+            FileOutputStream(tempFile).use { fos ->
+                encoder(BufferedOutputStream(fos, 64 * 1024)).use { out ->
+                    vfsManager.openInputStream(source.uri).use { input ->
+                        ArchiveUtils.copyStreamCancellable(input, out) { delta ->
+                            completedBytes += delta
+                            onProgress(
+                                OperationProgress(
+                                    currentItem = source.name,
+                                    completedBytes = completedBytes,
+                                    totalBytes = totalBytes,
+                                    completedItems = 0,
+                                    totalItems = 1
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            ArchiveUtils.writeFileToVfsWithOptionalSplit(
+                sourceFile = tempFile,
+                targetDir = request.targetDir,
+                archiveFileName = archiveName,
+                splitSizeBytes = request.splitSizeBytes,
+                vfsManager = vfsManager
+            )
+        } finally {
+            tempFile.delete()
+        }
+    }
+
+    private fun stripExtension(fileName: String): String {
+        val lower = fileName.lowercase(Locale.US)
+        for (ext in supportedExtensions.sortedByDescending { it.length }) {
+            val suffix = ".${ext.lowercase(Locale.US)}"
+            if (lower.endsWith(suffix)) {
+                val stripped = fileName.dropLast(suffix.length)
+                if (stripped.isNotBlank()) return stripped
+            }
+        }
+        return "data"
+    }
+
+    companion object {
+        fun gzip(cacheDir: File) = SingleStreamArchiveBackend(
+            id = "gz",
+            displayName = "Gzip (.gz)",
+            primaryExtension = "gz",
+            cacheDir = cacheDir,
+            algorithm = CompressionAlgorithm.GZIP,
+            wrapInput = { GzipCompressorInputStream(it) },
+            wrapOutput = { GzipCompressorOutputStream(it) }
+        )
+
+        fun zstd(cacheDir: File) = SingleStreamArchiveBackend(
+            id = "zst",
+            displayName = "Zstandard (.zst)",
+            primaryExtension = "zst",
+            supportedExtensions = setOf("zst", "zstd"),
+            cacheDir = cacheDir,
+            algorithm = CompressionAlgorithm.ZSTD,
+            wrapInput = { ZstdInputStream(it) },
+            wrapOutput = { ZstdOutputStream(it) },
+            probeUncompressedSize = { file ->
+                val header = ByteArray(18)
+                val read = FileInputStream(file).use { it.read(header) }
+                if (read > 0) {
+                    val contentSize = Zstd.getFrameContentSize(header, 0, read)
+                    if (contentSize > 0L) contentSize else 0L
+                } else {
+                    0L
+                }
+            }
+        )
+
+        fun xz(cacheDir: File) = SingleStreamArchiveBackend(
+            id = "xz",
+            displayName = "XZ (.xz)",
+            primaryExtension = "xz",
+            cacheDir = cacheDir,
+            algorithm = CompressionAlgorithm.XZ,
+            wrapInput = { XZCompressorInputStream(it) },
+            wrapOutput = { XZCompressorOutputStream(it) }
+        )
+
+        fun bzip2(cacheDir: File) = SingleStreamArchiveBackend(
+            id = "bz2",
+            displayName = "Bzip2 (.bz2)",
+            primaryExtension = "bz2",
+            cacheDir = cacheDir,
+            algorithm = CompressionAlgorithm.BZIP2,
+            wrapInput = { BZip2CompressorInputStream(it, true) },
+            wrapOutput = { BZip2CompressorOutputStream(it) }
+        )
+
+        fun lz4(cacheDir: File) = SingleStreamArchiveBackend(
+            id = "lz4",
+            displayName = "LZ4 (.lz4)",
+            primaryExtension = "lz4",
+            cacheDir = cacheDir,
+            algorithm = CompressionAlgorithm.LZ4,
+            wrapInput = { FramedLZ4CompressorInputStream(it, true) },
+            wrapOutput = { FramedLZ4CompressorOutputStream(it) }
+        )
+
+        fun brotli() = SingleStreamArchiveBackend(
+            id = "br",
+            displayName = "Brotli (.br)",
+            primaryExtension = "br",
+            wrapInput = { BrotliInputStream(it) },
+            wrapOutput = null
+        )
+    }
+}

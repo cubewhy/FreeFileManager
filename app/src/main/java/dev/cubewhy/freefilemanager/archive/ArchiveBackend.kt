@@ -25,12 +25,15 @@ enum class CompressionAlgorithm(val label: String) {
     LZMA("LZMA"),
     GZIP("Gzip"),
     BZIP2("Bzip2"),
-    XZ("XZ")
+    XZ("XZ"),
+    ZSTD("Zstandard (zstd)"),
+    LZ4("LZ4"),
 }
 
 data class CompressionCapabilities(
     val supportsPassword: Boolean,
     val supportsSplit: Boolean,
+    val supportsMultipleEntries: Boolean = true,
     val supportedAlgorithms: List<CompressionAlgorithm>,
     val defaultAlgorithm: CompressionAlgorithm = supportedAlgorithms.first()
 )
@@ -66,7 +69,10 @@ interface ArchiveBackend {
     val supportedExtensions: Set<String>
     val capabilities: ArchiveCapabilities
 
-    suspend fun readEntries(archiveFile: File): List<ArchiveEntryInfo> {
+    suspend fun readEntries(
+        archiveFile: File,
+        archiveName: String = archiveFile.name
+    ): List<ArchiveEntryInfo> {
         throw UnsupportedOperationException("Archive backend '$id' does not support reading")
     }
 
@@ -115,8 +121,13 @@ class ArchiveRegistry {
     fun readableBackends(): List<ArchiveBackend> =
         backends.values.filter { it.capabilities.canRead }
 
-    fun compressibleBackends(): List<ArchiveBackend> =
-        backends.values.filter { it.capabilities.canCompress }
+    fun compressibleBackends(sources: List<VfsNode> = emptyList()): List<ArchiveBackend> {
+        val isSingleFile = sources.size == 1 && !sources.first().isDirectory
+        return backends.values.filter { backend ->
+            val comp = backend.capabilities.compression ?: return@filter false
+            sources.isEmpty() || isSingleFile || comp.supportsMultipleEntries
+        }
+    }
 
     fun allReadableExtensions(): Set<String> =
         readableBackends().flatMapTo(linkedSetOf()) { it.supportedExtensions }
@@ -148,6 +159,13 @@ class ArchiveRegistry {
             register(ZipArchiveBackend(cacheDir))
             register(SevenZArchiveBackend(cacheDir))
             register(TarArchiveBackend(cacheDir))
+            register(RarArchiveBackend())
+            register(SingleStreamArchiveBackend.gzip(cacheDir))
+            register(SingleStreamArchiveBackend.zstd(cacheDir))
+            register(SingleStreamArchiveBackend.xz(cacheDir))
+            register(SingleStreamArchiveBackend.bzip2(cacheDir))
+            register(SingleStreamArchiveBackend.lz4(cacheDir))
+            register(SingleStreamArchiveBackend.brotli())
         }
     }
 }

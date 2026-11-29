@@ -1146,7 +1146,7 @@ fun FreeFileManagerScreen(
 
         is FileDialogState.Compress -> CompressDialog(
             defaultName = if (dialog.targets.size == 1) dialog.targets.first().name else "archive",
-            backends = viewModel.archiveRegistry.compressibleBackends(),
+            backends = viewModel.archiveRegistry.compressibleBackends(dialog.targets),
             onDismiss = { viewModel.dismissDialog() },
             onConfirm = { backend, name, algorithm, password, splitBytes ->
                 viewModel.compressEntries(

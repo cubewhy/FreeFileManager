@@ -36,7 +36,7 @@ class SevenZArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         )
     )
 
-    override suspend fun readEntries(archiveFile: File): List<ArchiveEntryInfo> {
+    override suspend fun readEntries(archiveFile: File, archiveName: String): List<ArchiveEntryInfo> {
         val list = mutableListOf<ArchiveEntryInfo>()
         SevenZFile.builder().setFile(archiveFile).get().use { sevenZ ->
             for (e in sevenZ.entries) {
