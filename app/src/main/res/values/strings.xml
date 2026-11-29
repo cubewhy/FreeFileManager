@@ -199,4 +199,23 @@
     <string name="dialog_rename_label">New name</string>
     <string name="rename_invalid_name">Invalid file name</string>
     <string name="task_renaming">Renaming</string>
+    <string name="viewer_audio">Audio Player</string>
+    <string name="cd_image_info">Image metadata</string>
+    <string name="cd_reset_zoom">Reset zoom</string>
+    <string name="image_meta_title">Image Metadata</string>
+    <string name="image_meta_dimensions">Dimensions</string>
+    <string name="image_meta_format">Format</string>
+    <string name="image_meta_date_taken">Date Taken</string>
+    <string name="image_meta_camera">Camera</string>
+    <string name="image_meta_lens">Lens</string>
+    <string name="image_meta_exposure">Exposure</string>
+    <string name="image_meta_orientation">Orientation</string>
+    <string name="image_meta_gps">GPS</string>
+    <string name="audio_unknown_artist">Unknown Artist</string>
+    <string name="audio_load_failed">Unable to play audio file</string>
+    <string name="cd_play_pause">Play or pause</string>
+    <string name="cd_rewind_10">Rewind 10 seconds</string>
+    <string name="cd_forward_10">Forward 10 seconds</string>
+    <string name="cd_repeat">Repeat</string>
+    <string name="audio_speed">Playback speed</string>
 </resources>

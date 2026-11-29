@@ -132,6 +132,7 @@ import dev.cubewhy.freefilemanager.ui.state.PaneSide
 import dev.cubewhy.freefilemanager.util.ByteSizeFormatter
 import dev.cubewhy.freefilemanager.vfs.DiskUsage
 import dev.cubewhy.freefilemanager.vfs.VfsUri
+import dev.cubewhy.freefilemanager.viewer.AudioPlayerScreen
 import dev.cubewhy.freefilemanager.viewer.HexViewerScreen
 import dev.cubewhy.freefilemanager.viewer.ImageViewerScreen
 import dev.cubewhy.freefilemanager.viewer.TextEditorScreen
@@ -1041,6 +1042,13 @@ fun FreeFileManagerScreen(
                     )
 
                     ViewerType.HEX -> HexViewerScreen(
+                        node = activeViewer.node,
+                        vfsManager = viewModel.vfsManager,
+                        onClose = { viewModel.closeViewer() },
+                        onMessage = { viewModel.emitMessage(it) }
+                    )
+
+                    ViewerType.AUDIO -> AudioPlayerScreen(
                         node = activeViewer.node,
                         vfsManager = viewModel.vfsManager,
                         onClose = { viewModel.closeViewer() },

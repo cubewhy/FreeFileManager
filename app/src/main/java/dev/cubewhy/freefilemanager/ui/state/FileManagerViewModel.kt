@@ -1006,10 +1006,9 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
         when (val type = FileTypeResolver.resolve(node.name)) {
             ViewerType.ARCHIVE -> navigate(side, VfsUri.archive(node.uri))
-            ViewerType.TEXT, ViewerType.IMAGE, ViewerType.HEX -> {
+            ViewerType.TEXT, ViewerType.IMAGE, ViewerType.AUDIO, ViewerType.HEX -> {
                 _uiState.update { it.copy(activeViewer = ActiveViewer(node, type)) }
             }
-
             ViewerType.UNKNOWN -> {
                 _uiState.update { it.copy(dialog = FileDialogState.OpenWith(side, node)) }
             }

@@ -4,6 +4,7 @@ enum class ViewerType {
     TEXT,
     HEX,
     IMAGE,
+    AUDIO,
     ARCHIVE,
     UNKNOWN
 }
@@ -17,7 +18,11 @@ object FileTypeResolver {
     )
 
     private val imageExtensions = setOf(
-        "png", "jpg", "jpeg", "webp", "bmp", "gif"
+        "png", "jpg", "jpeg", "webp", "bmp", "gif", "heic", "heif"
+    )
+
+    private val audioExtensions = setOf(
+        "mp3", "flac", "wav", "ogg", "opus", "m4a", "aac", "amr", "mid", "midi", "aiff", "wma"
     )
 
     private val archiveExtensions = setOf(
@@ -28,10 +33,11 @@ object FileTypeResolver {
         val lower = fileName.lowercase()
         if (lower.endsWith(".tar.gz")) return ViewerType.ARCHIVE
         val ext = lower.substringAfterLast('.', "")
-        return when {
-            ext in archiveExtensions -> ViewerType.ARCHIVE
-            ext in textExtensions -> ViewerType.TEXT
-            ext in imageExtensions -> ViewerType.IMAGE
+        return when (ext) {
+            in archiveExtensions -> ViewerType.ARCHIVE
+            in textExtensions -> ViewerType.TEXT
+            in imageExtensions -> ViewerType.IMAGE
+            in audioExtensions -> ViewerType.AUDIO
             else -> ViewerType.UNKNOWN
         }
     }

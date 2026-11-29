@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ExpandLess
@@ -106,6 +107,11 @@ fun OpenWithDialog(
                     icon = Icons.Default.Image,
                     label = stringResource(R.string.viewer_image),
                     onClick = { onSelectViewer(ViewerType.IMAGE) }
+                )
+                OpenWithRow(
+                    icon = Icons.Default.AudioFile,
+                    label = stringResource(R.string.viewer_audio),
+                    onClick = { onSelectViewer(ViewerType.AUDIO) }
                 )
                 OpenWithRow(
                     icon = Icons.Default.FolderZip,
