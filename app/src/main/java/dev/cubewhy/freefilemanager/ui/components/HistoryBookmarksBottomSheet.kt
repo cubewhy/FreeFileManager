@@ -1,11 +1,9 @@
 package dev.cubewhy.freefilemanager.ui.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,7 +21,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
@@ -43,23 +40,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -67,28 +55,8 @@ import androidx.compose.ui.unit.sp
 import dev.cubewhy.freefilemanager.R
 import dev.cubewhy.freefilemanager.vfs.Bookmark
 import dev.cubewhy.freefilemanager.vfs.VfsUri
-import kotlin.math.abs
 
 enum class QuickSheetTab { HISTORY, BOOKMARKS }
-
-private class BookmarkDragSession {
-    var isActive by mutableStateOf(false)
-    var autoScrollSpeed by mutableFloatStateOf(0f)
-    var pointerY: Float = 0f
-    var anchorIndex: Int = -1
-    var lastIndex: Int = -1
-    var targetSelected: Boolean = true
-    var initialSelection: Set<VfsUri> = emptySet()
-    var currentSelection: Set<VfsUri> = emptySet()
-
-    fun reset() {
-        isActive = false
-        autoScrollSpeed = 0f
-        anchorIndex = -1
-        lastIndex = -1
-        initialSelection = emptySet()
-    }
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -272,6 +240,7 @@ private fun HistoryTabContent(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BookmarksTabContent(
     bookmarks: List<Bookmark>,
@@ -279,94 +248,24 @@ private fun BookmarksTabContent(
     selectedUris: Set<VfsUri>,
     onEnterMultiSelect: (Set<VfsUri>) -> Unit,
     onExitMultiSelect: () -> Unit,
-    onSelectionChange: (Set<VfsUri>, Boolean) -> Unit,
+    onSelectionChange: (selected: Set<VfsUri>, commitExitIfEmpty: Boolean) -> Unit,
     onOpenBookmark: (Bookmark) -> Unit,
     onDeleteSelected: (Set<VfsUri>) -> Unit
 ) {
     val listState = rememberLazyListState()
-    val haptic = LocalHapticFeedback.current
-    val density = LocalDensity.current
 
-    val dragHotzonePx = with(density) { 64.dp.toPx() }
-    val autoScrollEdgePx = with(density) { 48.dp.toPx() }
-    val maxAutoScrollPxPerSec = with(density) { 480.dp.toPx() }
-
-    val dragSession = remember { BookmarkDragSession() }
-    val latestBookmarks by rememberUpdatedState(bookmarks)
-    val latestSelected by rememberUpdatedState(selectedUris)
-    val latestIsMultiSelect by rememberUpdatedState(isMultiSelectMode)
-    val latestOnSelectionChange by rememberUpdatedState(onSelectionChange)
-    val latestOnEnterMultiSelect by rememberUpdatedState(onEnterMultiSelect)
-
-    fun itemIndexAtY(y: Float): Int? {
-        val info = listState.layoutInfo
-        val visible = info.visibleItemsInfo
-        if (visible.isEmpty()) return null
-        val adjustedY = y + info.viewportStartOffset
-        visible.firstOrNull { adjustedY >= it.offset && adjustedY < it.offset + it.size }
-            ?.let { return it.index }
-        return if (adjustedY < visible.first().offset) visible.first().index else visible.last().index
-    }
-
-    fun applyDragRangeAt(y: Float) {
-        val itemsList = latestBookmarks
-        if (itemsList.isEmpty()) return
-        val currentIdx = itemIndexAtY(y) ?: return
-        if (dragSession.anchorIndex < 0) {
-            val anchor = itemsList.getOrNull(currentIdx) ?: return
-            dragSession.anchorIndex = currentIdx
-            dragSession.targetSelected = anchor.uri !in dragSession.initialSelection
-        }
-        if (currentIdx == dragSession.lastIndex) return
-        dragSession.lastIndex = currentIdx
-        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-
-        val start = minOf(dragSession.anchorIndex, currentIdx).coerceIn(0, itemsList.lastIndex)
-        val end = maxOf(dragSession.anchorIndex, currentIdx).coerceIn(0, itemsList.lastIndex)
-        val rangeUris = (start..end).map { itemsList[it].uri }.toSet()
-
-        val next = if (dragSession.targetSelected) {
-            dragSession.initialSelection + rangeUris
-        } else {
-            dragSession.initialSelection - rangeUris
-        }
-
-        dragSession.currentSelection = next
-        latestOnSelectionChange(next, false)
-    }
-
-    fun computeAutoScrollSpeed(y: Float): Float {
-        val height = listState.layoutInfo.viewportSize.height.toFloat()
-        if (height <= 0f) return 0f
-        return when {
-            y < autoScrollEdgePx -> {
-                val factor = ((autoScrollEdgePx - y) / autoScrollEdgePx).coerceIn(0f, 1.5f)
-                -maxAutoScrollPxPerSec * factor
-            }
-            y > height - autoScrollEdgePx -> {
-                val factor = ((y - (height - autoScrollEdgePx)) / autoScrollEdgePx).coerceIn(0f, 1.5f)
-                maxAutoScrollPxPerSec * factor
-            }
-            else -> 0f
-        }
-    }
-
-    LaunchedEffect(dragSession.isActive) {
-        if (!dragSession.isActive) return@LaunchedEffect
-        var lastFrameMs = withFrameMillis { it }
-        while (dragSession.isActive) {
-            val frameMs = withFrameMillis { it }
-            val dtSec = ((frameMs - lastFrameMs).coerceIn(0L, 64L)) / 1000f
-            lastFrameMs = frameMs
-            val speed = dragSession.autoScrollSpeed
-            if (speed != 0f) {
-                val scrolled = listState.scrollBy(speed * dtSec)
-                if (scrolled != 0f) {
-                    applyDragRangeAt(dragSession.pointerY)
-                }
-            }
-        }
-    }
+    val dragSelectModifier = Modifier.rememberDragSelectModifier(
+        listState = listState,
+        items = bookmarks,
+        keySelector = { it.uri },
+        enabled = bookmarks.isNotEmpty(),
+        isMultiSelectMode = isMultiSelectMode,
+        selectedKeys = selectedUris,
+        onEnterMultiSelect = { onEnterMultiSelect(emptySet()) },
+        onSelectionChange = onSelectionChange,
+        autoScrollEdge = 48.dp,
+        maxAutoScrollSpeed = 480.dp
+    )
 
     Column(modifier = Modifier.fillMaxWidth()) {
         if (bookmarks.isNotEmpty() && isMultiSelectMode) {
@@ -390,7 +289,8 @@ private fun BookmarksTabContent(
                 IconButton(
                     onClick = {
                         val all = bookmarks.map { it.uri }.toSet()
-                        onSelectionChange(if (selectedUris.size == all.size) emptySet() else all, true)
+                        val next = if (selectedUris.size == all.size) emptySet() else all
+                        onSelectionChange(next, true)
                     }
                 ) {
                     Icon(
@@ -434,108 +334,7 @@ private fun BookmarksTabContent(
                 state = listState,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .pointerInput(Unit) {
-                        val touchSlop = viewConfiguration.touchSlop
-                        val longPressTimeout = viewConfiguration.longPressTimeoutMillis
-
-                        awaitEachGesture {
-                            val down = awaitFirstDown(
-                                requireUnconsumed = false,
-                                pass = PointerEventPass.Initial
-                            )
-                            val downPos = down.position
-                            val inHotzone = latestIsMultiSelect && downPos.x <= dragHotzonePx
-                            var started = false
-
-                            try {
-                                if (inHotzone) {
-                                    while (true) {
-                                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                                        val change = event.changes.firstOrNull { it.id == down.id }
-                                            ?: break
-                                        if (!change.pressed) break
-                                        val dx = abs(change.position.x - downPos.x)
-                                        val dy = abs(change.position.y - downPos.y)
-                                        if (dy > touchSlop && dy >= dx) {
-                                            started = true
-                                            change.consume()
-                                            startBookmarkDrag(
-                                                session = dragSession,
-                                                bookmarks = latestBookmarks,
-                                                selected = latestSelected,
-                                                startIndex = itemIndexAtY(downPos.y),
-                                                pointerY = change.position.y
-                                            )
-                                            applyDragRangeAt(change.position.y)
-                                            dragSession.autoScrollSpeed = computeAutoScrollSpeed(change.position.y)
-                                            break
-                                        } else if (dx > touchSlop && dx > dy) {
-                                            break
-                                        }
-                                    }
-                                } else {
-                                    val cancelledBeforeTimeout = withTimeoutOrNull(longPressTimeout) {
-                                        while (true) {
-                                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                                            val change = event.changes.firstOrNull { it.id == down.id }
-                                                ?: return@withTimeoutOrNull true
-                                            if (!change.pressed) return@withTimeoutOrNull true
-                                            val dx = abs(change.position.x - downPos.x)
-                                            val dy = abs(change.position.y - downPos.y)
-                                            if (dx > touchSlop || dy > touchSlop) {
-                                                return@withTimeoutOrNull true
-                                            }
-                                        }
-                                    }
-                                    val stillPressed = currentEvent.changes.any {
-                                        it.id == down.id && it.pressed
-                                    }
-                                    if (cancelledBeforeTimeout == null && stillPressed) {
-                                        val idx = itemIndexAtY(downPos.y)
-                                        val anchor = idx?.let { latestBookmarks.getOrNull(it) }
-                                        if (anchor != null) {
-                                            started = true
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            val baseSel = if (latestIsMultiSelect) latestSelected else emptySet()
-                                            if (!latestIsMultiSelect) {
-                                                latestOnEnterMultiSelect(emptySet())
-                                            }
-                                            startBookmarkDrag(
-                                                session = dragSession,
-                                                bookmarks = latestBookmarks,
-                                                selected = baseSel,
-                                                startIndex = idx,
-                                                pointerY = downPos.y
-                                            )
-                                            applyDragRangeAt(downPos.y)
-                                        }
-                                    }
-                                }
-
-                                if (started) {
-                                    while (true) {
-                                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                                        val change = event.changes.firstOrNull { it.id == down.id }
-                                            ?: break
-                                        if (!change.pressed) {
-                                            change.consume()
-                                            break
-                                        }
-                                        change.consume()
-                                        dragSession.pointerY = change.position.y
-                                        applyDragRangeAt(change.position.y)
-                                        dragSession.autoScrollSpeed = computeAutoScrollSpeed(change.position.y)
-                                    }
-                                }
-                            } finally {
-                                if (started) {
-                                    val finalSel = dragSession.currentSelection
-                                    dragSession.reset()
-                                    latestOnSelectionChange(finalSel, true)
-                                }
-                            }
-                        }
-                    }
+                    .then(dragSelectModifier)
             ) {
                 items(bookmarks, key = { it.uri.toUriString() }) { bookmark ->
                     val isSelected = bookmark.uri in selectedUris
@@ -596,26 +395,4 @@ private fun BookmarksTabContent(
             }
         }
     }
-}
-
-private fun startBookmarkDrag(
-    session: BookmarkDragSession,
-    bookmarks: List<Bookmark>,
-    selected: Set<VfsUri>,
-    startIndex: Int?,
-    pointerY: Float
-) {
-    session.initialSelection = selected
-    session.currentSelection = selected
-    session.pointerY = pointerY
-    session.lastIndex = -1
-    val anchor = startIndex?.let { bookmarks.getOrNull(it) }
-    if (anchor != null) {
-        session.anchorIndex = startIndex
-        session.targetSelected = anchor.uri !in selected
-    } else {
-        session.anchorIndex = -1
-        session.targetSelected = true
-    }
-    session.isActive = true
 }

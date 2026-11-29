@@ -5,7 +5,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -25,9 +24,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderZip
@@ -41,13 +40,11 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -77,25 +74,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private class DragSelectSession {
-    var isActive by mutableStateOf(false)
-    var autoScrollSpeed by mutableFloatStateOf(0f)
-    var pointerY: Float = 0f
-    var anchorIndex: Int = -1
-    var lastIndex: Int = -1
-    var targetSelected: Boolean = true
-    var initialSelection: Set<VfsUri> = emptySet()
-    var currentSelection: Set<VfsUri> = emptySet()
-
-    fun reset() {
-        isActive = false
-        autoScrollSpeed = 0f
-        anchorIndex = -1
-        lastIndex = -1
-        initialSelection = emptySet()
-    }
-}
-
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FilePane(
     modifier: Modifier = Modifier,
@@ -113,107 +92,30 @@ fun FilePane(
     onScrollToTopConsumed: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    val haptic = LocalHapticFeedback.current
-    val density = LocalDensity.current
 
-    val dragHotzonePx = with(density) { 64.dp.toPx() }
-    val autoScrollEdgePx = with(density) { 56.dp.toPx() }
-    val maxAutoScrollPxPerSec = with(density) { 520.dp.toPx() }
-
-    val dragSession = remember { DragSelectSession() }
-    val latestEntries by rememberUpdatedState(state.entries)
-    val latestSelected by rememberUpdatedState(state.selectedUris)
-    val latestOnSelectionChange by rememberUpdatedState(onSelectionChange)
     val latestOnHighlightConsumed by rememberUpdatedState(onHighlightConsumed)
     val latestIsActive by rememberUpdatedState(isActive)
     val latestOnActivate by rememberUpdatedState(onActivate)
-
     val latestOnScrollToTopConsumed by rememberUpdatedState(onScrollToTopConsumed)
+
+    var flashingUri by remember { mutableStateOf<VfsUri?>(null) }
+    val flashAlpha = remember { Animatable(0f) }
+
+    val dragSelectModifier = Modifier.rememberDragSelectModifier(
+        listState = listState,
+        items = state.entries,
+        keySelector = { it.uri },
+        isSelectable = { !it.isParentEntry },
+        enabled = isMultiSelectMode && isActive,
+        isMultiSelectMode = isMultiSelectMode && isActive,
+        selectedKeys = state.selectedUris,
+        onSelectionChange = onSelectionChange
+    )
 
     LaunchedEffect(listState, state.pendingScrollToTop) {
         if (state.pendingScrollToTop) {
             listState.scrollToItem(0)
             latestOnScrollToTopConsumed()
-        }
-    }
-
-    var flashingUri by remember { mutableStateOf<VfsUri?>(null) }
-    val flashAlpha = remember { Animatable(0f) }
-
-    fun itemIndexAtY(y: Float): Int? {
-        val info = listState.layoutInfo
-        val visible = info.visibleItemsInfo
-        if (visible.isEmpty()) return null
-        val adjustedY = y + info.viewportStartOffset
-        visible.firstOrNull { adjustedY >= it.offset && adjustedY < it.offset + it.size }
-            ?.let { return it.index }
-        return if (adjustedY < visible.first().offset) visible.first().index else visible.last().index
-    }
-
-    fun applyDragRangeAt(y: Float) {
-        val entries = latestEntries
-        if (entries.isEmpty()) return
-        val currentIdx = itemIndexAtY(y) ?: return
-        if (dragSession.anchorIndex < 0) {
-            val anchorNode = entries.getOrNull(currentIdx) ?: return
-            if (anchorNode.isParentEntry) return
-            dragSession.anchorIndex = currentIdx
-            dragSession.targetSelected = anchorNode.uri !in dragSession.initialSelection
-        }
-        if (currentIdx == dragSession.lastIndex) return
-        dragSession.lastIndex = currentIdx
-        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-
-        val start = minOf(dragSession.anchorIndex, currentIdx).coerceIn(0, entries.lastIndex)
-        val end = maxOf(dragSession.anchorIndex, currentIdx).coerceIn(0, entries.lastIndex)
-        val rangeUris = (start..end)
-            .map { entries[it] }
-            .filterNot { it.isParentEntry }
-            .map { it.uri }
-            .toSet()
-
-        val nextSelection = if (dragSession.targetSelected) {
-            dragSession.initialSelection + rangeUris
-        } else {
-            dragSession.initialSelection - rangeUris
-        }
-        dragSession.currentSelection = nextSelection
-        latestOnSelectionChange(nextSelection, false)
-    }
-
-    fun computeAutoScrollSpeed(y: Float): Float {
-        val height = listState.layoutInfo.viewportSize.height.toFloat()
-        if (height <= 0f) return 0f
-        return when {
-            y < autoScrollEdgePx -> {
-                val factor = ((autoScrollEdgePx - y) / autoScrollEdgePx).coerceIn(0f, 1.5f)
-                -maxAutoScrollPxPerSec * factor
-            }
-
-            y > height - autoScrollEdgePx -> {
-                val factor =
-                    ((y - (height - autoScrollEdgePx)) / autoScrollEdgePx).coerceIn(0f, 1.5f)
-                maxAutoScrollPxPerSec * factor
-            }
-
-            else -> 0f
-        }
-    }
-
-    LaunchedEffect(dragSession.isActive) {
-        if (!dragSession.isActive) return@LaunchedEffect
-        var lastFrameMs = withFrameMillis { it }
-        while (dragSession.isActive) {
-            val frameMs = withFrameMillis { it }
-            val dtSec = ((frameMs - lastFrameMs).coerceIn(0L, 64L)) / 1000f
-            lastFrameMs = frameMs
-            val speed = dragSession.autoScrollSpeed
-            if (speed != 0f) {
-                val scrolled = listState.scrollBy(speed * dtSec)
-                if (scrolled != 0f) {
-                    applyDragRangeAt(dragSession.pointerY)
-                }
-            }
         }
     }
 
@@ -270,177 +172,60 @@ fun FilePane(
             onRefresh = onRefresh,
             modifier = Modifier.fillMaxSize()
         ) {
-            if (state.error != null) {
-                Text(
-                    text = state.error,
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.error,
+            Column(modifier = Modifier.fillMaxSize()) {
+                if (state.error != null) {
+                    Text(
+                        text = state.error,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+
+                LazyColumn(
+                    state = listState,
                     modifier = Modifier
+                        .weight(1f)
                         .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f))
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-            }
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(isMultiSelectMode, isActive) {
-                        if (!isMultiSelectMode || !isActive) return@pointerInput
-                        val touchSlop = viewConfiguration.touchSlop
-                        val longPressTimeout = viewConfiguration.longPressTimeoutMillis
-
-                        awaitEachGesture {
-                            val down = awaitFirstDown(
-                                requireUnconsumed = false,
-                                pass = PointerEventPass.Initial
-                            )
-                            val downPos = down.position
-                            val inHotzone = downPos.x <= dragHotzonePx
-                            var started = false
-
-                            try {
-                                if (inHotzone) {
-                                    while (true) {
-                                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                                        val change = event.changes.firstOrNull { it.id == down.id }
-                                            ?: break
-                                        if (!change.pressed) break
-
-                                        val dx = abs(change.position.x - downPos.x)
-                                        val dy = abs(change.position.y - downPos.y)
-                                        if (dy > touchSlop && dy >= dx) {
-                                            started = true
-                                            change.consume()
-                                            beginDragSelect(
-                                                session = dragSession,
-                                                entries = latestEntries,
-                                                selected = latestSelected,
-                                                startIndex = itemIndexAtY(downPos.y),
-                                                pointerY = change.position.y
-                                            )
-                                            applyDragRangeAt(change.position.y)
-                                            dragSession.autoScrollSpeed =
-                                                computeAutoScrollSpeed(change.position.y)
-                                            break
-                                        } else if (dx > touchSlop && dx > dy) {
-                                            break
-                                        }
-                                    }
-                                } else {
-                                    val cancelledBeforeTimeout =
-                                        withTimeoutOrNull(longPressTimeout) {
-                                            while (true) {
-                                                val event =
-                                                    awaitPointerEvent(PointerEventPass.Initial)
-                                                val change =
-                                                    event.changes.firstOrNull { it.id == down.id }
-                                                        ?: return@withTimeoutOrNull true
-                                                if (!change.pressed) return@withTimeoutOrNull true
-                                                val dx = abs(change.position.x - downPos.x)
-                                                val dy = abs(change.position.y - downPos.y)
-                                                if (dx > touchSlop || dy > touchSlop) {
-                                                    return@withTimeoutOrNull true
-                                                }
+                        .then(dragSelectModifier)
+                        .pointerInput(listState) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Final)
+                                    if (event.type == PointerEventType.Scroll) {
+                                        val change = event.changes.firstOrNull()
+                                        if (change != null && !change.isConsumed && change.scrollDelta.y != 0f) {
+                                            scope.launch {
+                                                listState.scrollBy(change.scrollDelta.y * 64f)
                                             }
                                         }
-                                    val stillPressed = currentEvent.changes.any {
-                                        it.id == down.id && it.pressed
-                                    }
-                                    if (cancelledBeforeTimeout == null && stillPressed) {
-                                        started = true
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        beginDragSelect(
-                                            session = dragSession,
-                                            entries = latestEntries,
-                                            selected = latestSelected,
-                                            startIndex = itemIndexAtY(downPos.y),
-                                            pointerY = downPos.y
-                                        )
-                                        applyDragRangeAt(downPos.y)
-                                    }
-                                }
-
-                                if (started) {
-                                    while (true) {
-                                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                                        val change = event.changes.firstOrNull { it.id == down.id }
-                                            ?: break
-                                        if (!change.pressed) {
-                                            change.consume()
-                                            break
-                                        }
-                                        change.consume()
-                                        dragSession.pointerY = change.position.y
-                                        applyDragRangeAt(change.position.y)
-                                        dragSession.autoScrollSpeed =
-                                            computeAutoScrollSpeed(change.position.y)
-                                    }
-                                }
-                            } finally {
-                                if (started) {
-                                    val finalSelection = dragSession.currentSelection
-                                    dragSession.reset()
-                                    latestOnSelectionChange(finalSelection, true)
-                                }
-                            }
-                        }
-                    }
-                    .pointerInput(listState) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Final)
-                                if (event.type == PointerEventType.Scroll) {
-                                    val change = event.changes.firstOrNull()
-                                    if (change != null && !change.isConsumed && change.scrollDelta.y != 0f) {
-                                        scope.launch {
-                                            listState.scrollBy(change.scrollDelta.y * 64f)
-                                        }
                                     }
                                 }
                             }
                         }
+                ) {
+                    items(state.entries, key = { it.uri.toUriString() }) { node ->
+                        FileRowItem(
+                            node = node,
+                            isSelected = node.uri in state.selectedUris,
+                            showSelectionControl = isMultiSelectMode && isActive && !node.isParentEntry,
+                            allowContextMenu = !(isMultiSelectMode && isActive),
+                            highlightAlpha = if (node.uri == flashingUri) flashAlpha.value else 0f,
+                            onClick = { onItemClick(node) },
+                            onContextMenu = { onItemContextMenu(node) },
+                            onSwipeSelect = { onSwipeSelect(node) }
+                        )
                     }
-            ) {
-                items(state.entries, key = { it.uri.toUriString() }) { node ->
-                    FileRowItem(
-                        node = node,
-                        isSelected = node.uri in state.selectedUris,
-                        showSelectionControl = isMultiSelectMode && isActive && !node.isParentEntry,
-                        allowContextMenu = !(isMultiSelectMode && isActive),
-                        highlightAlpha = if (node.uri == flashingUri) flashAlpha.value else 0f,
-                        onClick = { onItemClick(node) },
-                        onContextMenu = { onItemContextMenu(node) },
-                        onSwipeSelect = { onSwipeSelect(node) }
-                    )
                 }
             }
         }
     }
 }
 
-private fun beginDragSelect(
-    session: DragSelectSession,
-    entries: List<VfsNode>,
-    selected: Set<VfsUri>,
-    startIndex: Int?,
-    pointerY: Float
-) {
-    session.initialSelection = selected
-    session.currentSelection = selected
-    session.pointerY = pointerY
-    session.lastIndex = -1
-    val anchorNode = startIndex?.let { entries.getOrNull(it) }
-    if (anchorNode != null && !anchorNode.isParentEntry) {
-        session.anchorIndex = startIndex
-        session.targetSelected = anchorNode.uri !in selected
-    } else {
-        session.anchorIndex = -1
-        session.targetSelected = true
-    }
-    session.isActive = true
-}
-
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FileRowItem(
     node: VfsNode,
@@ -472,16 +257,22 @@ private fun FileRowItem(
         baseBackground
     }
 
+    val resolvedType = remember(node.name, node.isDirectory) {
+        if (node.isDirectory) null else FileTypeResolver.resolve(node.name)
+    }
+
     val icon = when {
         node.isDirectory -> Icons.Default.Folder
-        FileTypeResolver.resolve(node.name) == ViewerType.ARCHIVE -> Icons.Default.FolderZip
-        FileTypeResolver.resolve(node.name) == ViewerType.IMAGE -> Icons.Default.Image
+        resolvedType == ViewerType.ARCHIVE -> Icons.Default.FolderZip
+        resolvedType == ViewerType.IMAGE -> Icons.Default.Image
+        resolvedType == ViewerType.AUDIO -> Icons.Default.AudioFile
         else -> Icons.AutoMirrored.Filled.InsertDriveFile
     }
 
     val iconTint = when {
         node.isDirectory -> Color(0xFFFFB300)
-        FileTypeResolver.resolve(node.name) == ViewerType.ARCHIVE -> Color(0xFF7E57C2)
+        resolvedType == ViewerType.ARCHIVE -> Color(0xFF7E57C2)
+        resolvedType == ViewerType.AUDIO -> Color(0xFF26A69A)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
