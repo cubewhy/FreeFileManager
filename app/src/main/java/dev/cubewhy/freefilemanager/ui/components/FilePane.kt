@@ -65,8 +65,7 @@ import dev.cubewhy.freefilemanager.R
 import dev.cubewhy.freefilemanager.ui.state.PaneState
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import dev.cubewhy.freefilemanager.vfs.VfsUri
-import dev.cubewhy.freefilemanager.viewer.FileTypeResolver
-import dev.cubewhy.freefilemanager.viewer.ViewerType
+import dev.cubewhy.freefilemanager.viewer.FileOpenerRegistry
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -74,7 +73,6 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FilePane(
     modifier: Modifier = Modifier,
@@ -82,6 +80,7 @@ fun FilePane(
     listState: LazyListState,
     isActive: Boolean,
     isMultiSelectMode: Boolean,
+    openerRegistry: FileOpenerRegistry,
     onActivate: () -> Unit,
     onRefresh: () -> Unit,
     onItemClick: (VfsNode) -> Unit,
@@ -213,6 +212,7 @@ fun FilePane(
                             isSelected = node.uri in state.selectedUris,
                             showSelectionControl = isMultiSelectMode && isActive && !node.isParentEntry,
                             allowContextMenu = !(isMultiSelectMode && isActive),
+                            openerRegistry = openerRegistry,
                             highlightAlpha = if (node.uri == flashingUri) flashAlpha.value else 0f,
                             onClick = { onItemClick(node) },
                             onContextMenu = { onItemContextMenu(node) },
@@ -225,7 +225,6 @@ fun FilePane(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FileRowItem(
     node: VfsNode,
@@ -233,6 +232,7 @@ private fun FileRowItem(
     showSelectionControl: Boolean,
     allowContextMenu: Boolean,
     highlightAlpha: Float,
+    openerRegistry: FileOpenerRegistry,
     onClick: () -> Unit,
     onContextMenu: () -> Unit,
     onSwipeSelect: () -> Unit
@@ -257,23 +257,20 @@ private fun FileRowItem(
         baseBackground
     }
 
-    val resolvedType = remember(node.name, node.isDirectory) {
-        if (node.isDirectory) null else FileTypeResolver.resolve(node.name)
+    val matchedOpener = remember(node.uri, node.name, node.isDirectory, openerRegistry) {
+        if (node.isDirectory) null else openerRegistry.findDefaultOpener(node)
     }
 
-    val icon = when {
-        node.isDirectory -> Icons.Default.Folder
-        resolvedType == ViewerType.ARCHIVE -> Icons.Default.FolderZip
-        resolvedType == ViewerType.IMAGE -> Icons.Default.Image
-        resolvedType == ViewerType.AUDIO -> Icons.Default.AudioFile
-        else -> Icons.AutoMirrored.Filled.InsertDriveFile
+    val icon = if (node.isDirectory) {
+        Icons.Default.Folder
+    } else {
+        matchedOpener?.fileIcon ?: Icons.AutoMirrored.Filled.InsertDriveFile
     }
 
-    val iconTint = when {
-        node.isDirectory -> Color(0xFFFFB300)
-        resolvedType == ViewerType.ARCHIVE -> Color(0xFF7E57C2)
-        resolvedType == ViewerType.AUDIO -> Color(0xFF26A69A)
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    val iconTint = if (node.isDirectory) {
+        Color(0xFFFFB300)
+    } else {
+        matchedOpener?.fileIconTint ?: MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     Box(modifier = Modifier.fillMaxWidth()) {

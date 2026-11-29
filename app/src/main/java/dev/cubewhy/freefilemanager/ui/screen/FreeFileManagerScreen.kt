@@ -133,16 +133,10 @@ import dev.cubewhy.freefilemanager.ui.state.PaneSide
 import dev.cubewhy.freefilemanager.util.ByteSizeFormatter
 import dev.cubewhy.freefilemanager.vfs.DiskUsage
 import dev.cubewhy.freefilemanager.vfs.VfsUri
-import dev.cubewhy.freefilemanager.viewer.AudioPlayerScreen
-import dev.cubewhy.freefilemanager.viewer.HexViewerScreen
-import dev.cubewhy.freefilemanager.viewer.ImageViewerScreen
-import dev.cubewhy.freefilemanager.viewer.TextEditorScreen
-import dev.cubewhy.freefilemanager.viewer.ViewerType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FreeFileManagerScreen(
     viewModel: FileManagerViewModel,
@@ -964,6 +958,7 @@ fun FreeFileManagerScreen(
                         listState = leftListState,
                         isActive = uiState.activePane == PaneSide.LEFT,
                         isMultiSelectMode = uiState.isMultiSelectMode,
+                        openerRegistry = viewModel.fileOpenerRegistry,
                         onActivate = { viewModel.activatePane(PaneSide.LEFT) },
                         onRefresh = { viewModel.refreshPane(PaneSide.LEFT, showSpinner = true) },
                         onItemClick = { viewModel.onItemClick(PaneSide.LEFT, it) },
@@ -987,6 +982,7 @@ fun FreeFileManagerScreen(
                         listState = rightListState,
                         isActive = uiState.activePane == PaneSide.RIGHT,
                         isMultiSelectMode = uiState.isMultiSelectMode,
+                        openerRegistry = viewModel.fileOpenerRegistry,
                         onActivate = { viewModel.activatePane(PaneSide.RIGHT) },
                         onRefresh = { viewModel.refreshPane(PaneSide.RIGHT, showSpinner = true) },
                         onItemClick = { viewModel.onItemClick(PaneSide.RIGHT, it) },
@@ -1034,43 +1030,19 @@ fun FreeFileManagerScreen(
         val activeViewer = uiState.activeViewer
         if (activeViewer != null) {
             PredictiveBackContainer(
-                containerColor = if (activeViewer.type == ViewerType.IMAGE) {
+                containerColor = if (activeViewer.opener.transparentContainer) {
                     Color.Transparent
                 } else {
                     MaterialTheme.colorScheme.background
                 },
                 onBack = { viewModel.closeViewer() }
             ) {
-                when (activeViewer.type) {
-                    ViewerType.TEXT -> TextEditorScreen(
-                        node = activeViewer.node,
-                        vfsManager = viewModel.vfsManager,
-                        onClose = { viewModel.closeViewer() },
-                        onMessage = { viewModel.emitMessage(it) }
-                    )
-
-                    ViewerType.HEX -> HexViewerScreen(
-                        node = activeViewer.node,
-                        vfsManager = viewModel.vfsManager,
-                        onClose = { viewModel.closeViewer() },
-                        onMessage = { viewModel.emitMessage(it) }
-                    )
-
-                    ViewerType.AUDIO -> AudioPlayerScreen(
-                        node = activeViewer.node,
-                        vfsManager = viewModel.vfsManager,
-                        onClose = { viewModel.closeViewer() },
-                        onMessage = { viewModel.emitMessage(it) }
-                    )
-
-                    ViewerType.IMAGE -> ImageViewerScreen(
-                        node = activeViewer.node,
-                        vfsManager = viewModel.vfsManager,
-                        onClose = { viewModel.closeViewer() }
-                    )
-
-                    else -> viewModel.closeViewer()
-                }
+                activeViewer.opener.Content(
+                    node = activeViewer.node,
+                    vfsManager = viewModel.vfsManager,
+                    onClose = { viewModel.closeViewer() },
+                    onMessage = { viewModel.emitMessage(it) }
+                )
             }
         }
     }
@@ -1160,8 +1132,9 @@ fun FreeFileManagerScreen(
 
         is FileDialogState.OpenWith -> OpenWithDialog(
             node = dialog.node,
+            openers = viewModel.fileOpenerRegistry.openWithOpeners(),
             onDismiss = { viewModel.dismissDialog() },
-            onSelectViewer = { type -> viewModel.openWithViewer(dialog.pane, dialog.node, type) },
+            onSelectOpener = { opener -> viewModel.openWithOpener(dialog.pane, dialog.node, opener) },
             onOpenWithSystem = { viewModel.openWithSystem(dialog.node) }
         )
 

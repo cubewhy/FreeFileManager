@@ -56,7 +56,7 @@ import dev.cubewhy.freefilemanager.task.ActiveTaskState
 import dev.cubewhy.freefilemanager.ui.state.SortMode
 import dev.cubewhy.freefilemanager.vfs.CreatePathCheck
 import dev.cubewhy.freefilemanager.vfs.VfsNode
-import dev.cubewhy.freefilemanager.viewer.ViewerType
+import dev.cubewhy.freefilemanager.viewer.FileOpener
 
 @Composable
 fun ConfirmDeleteDialog(
@@ -84,8 +84,9 @@ fun ConfirmDeleteDialog(
 @Composable
 fun OpenWithDialog(
     node: VfsNode,
+    openers: List<FileOpener>,
     onDismiss: () -> Unit,
-    onSelectViewer: (ViewerType) -> Unit,
+    onSelectOpener: (FileOpener) -> Unit,
     onOpenWithSystem: () -> Unit
 ) {
     AlertDialog(
@@ -93,31 +94,13 @@ fun OpenWithDialog(
         title = { Text("${stringResource(R.string.dialog_open_with_title)}: ${node.name}") },
         text = {
             Column {
-                OpenWithRow(
-                    icon = Icons.Default.Description,
-                    label = stringResource(R.string.viewer_text),
-                    onClick = { onSelectViewer(ViewerType.TEXT) }
-                )
-                OpenWithRow(
-                    icon = Icons.Default.Code,
-                    label = stringResource(R.string.viewer_hex),
-                    onClick = { onSelectViewer(ViewerType.HEX) }
-                )
-                OpenWithRow(
-                    icon = Icons.Default.Image,
-                    label = stringResource(R.string.viewer_image),
-                    onClick = { onSelectViewer(ViewerType.IMAGE) }
-                )
-                OpenWithRow(
-                    icon = Icons.Default.AudioFile,
-                    label = stringResource(R.string.viewer_audio),
-                    onClick = { onSelectViewer(ViewerType.AUDIO) }
-                )
-                OpenWithRow(
-                    icon = Icons.Default.FolderZip,
-                    label = stringResource(R.string.viewer_archive),
-                    onClick = { onSelectViewer(ViewerType.ARCHIVE) }
-                )
+                openers.forEach { opener ->
+                    OpenWithRow(
+                        icon = opener.icon,
+                        label = stringResource(opener.labelRes),
+                        onClick = { onSelectOpener(opener) }
+                    )
+                }
                 HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
                 OpenWithRow(
                     icon = Icons.AutoMirrored.Filled.OpenInNew,
@@ -134,7 +117,6 @@ fun OpenWithDialog(
         }
     )
 }
-
 @Composable
 private fun OpenWithRow(
     icon: ImageVector,

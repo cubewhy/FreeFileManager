@@ -30,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -937,4 +938,28 @@ private fun formatOrientation(orientation: Int): String? = when (orientation) {
     ExifInterface.ORIENTATION_TRANSPOSE -> "Transposed"
     ExifInterface.ORIENTATION_TRANSVERSE -> "Transversed"
     else -> null
+}
+
+object ImageViewerOpener : ViewerOpener {
+    override val id: String = "image"
+    override val labelRes: Int = R.string.viewer_image
+    override val icon = Icons.Default.Image
+    override val transparentContainer: Boolean = true
+    override val supportedExtensions = setOf(
+        "png", "jpg", "jpeg", "webp", "bmp", "gif", "heic", "heif", "svg"
+    )
+
+    @Composable
+    override fun Content(
+        node: VfsNode,
+        vfsManager: VfsManager,
+        onClose: () -> Unit,
+        onMessage: (String) -> Unit
+    ) {
+        ImageViewerScreen(
+            node = node,
+            vfsManager = vfsManager,
+            onClose = onClose
+        )
+    }
 }

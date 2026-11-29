@@ -13,6 +13,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -246,4 +249,53 @@ private fun buildHexLines(bytes: ByteArray): List<String> {
         offset += 16
     }
     return result
+}
+
+object TextEditorOpener : ViewerOpener {
+    override val id: String = "text"
+    override val labelRes: Int = R.string.viewer_text
+    override val icon = Icons.Default.Description
+    override val fileIcon = Icons.AutoMirrored.Filled.InsertDriveFile
+    override val supportedExtensions = setOf(
+        "txt", "md", "log", "json", "xml", "yaml", "yml", "toml", "ini", "cfg", "conf",
+        "properties", "gradle", "kts", "kt", "java", "c", "cpp", "h", "hpp", "rs", "go",
+        "py", "js", "ts", "jsx", "tsx", "html", "htm", "css", "scss", "sh", "bash", "zsh",
+        "nix", "sql", "csv", "smali", "gitignore", "env", "mk", "cmake"
+    )
+
+    @Composable
+    override fun Content(
+        node: VfsNode,
+        vfsManager: VfsManager,
+        onClose: () -> Unit,
+        onMessage: (String) -> Unit
+    ) {
+        TextEditorScreen(
+            node = node,
+            vfsManager = vfsManager,
+            onClose = onClose,
+            onMessage = onMessage
+        )
+    }
+}
+
+object HexViewerOpener : ViewerOpener {
+    override val id: String = "hex"
+    override val labelRes: Int = R.string.viewer_hex
+    override val icon = Icons.Default.Code
+
+    @Composable
+    override fun Content(
+        node: VfsNode,
+        vfsManager: VfsManager,
+        onClose: () -> Unit,
+        onMessage: (String) -> Unit
+    ) {
+        HexViewerScreen(
+            node = node,
+            vfsManager = vfsManager,
+            onClose = onClose,
+            onMessage = onMessage
+        )
+    }
 }

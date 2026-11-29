@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
@@ -51,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -510,5 +512,30 @@ private fun formatAudioDuration(millis: Int): String {
         String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
     } else {
         String.format(Locale.US, "%02d:%02d", minutes, seconds)
+    }
+}
+
+object AudioPlayerOpener : ViewerOpener {
+    override val id: String = "audio"
+    override val labelRes: Int = R.string.viewer_audio
+    override val icon = Icons.Default.AudioFile
+    override val fileIconTint = Color(0xFF26A69A)
+    override val supportedExtensions = setOf(
+        "mp3", "flac", "wav", "ogg", "opus", "m4a", "aac", "amr", "mid", "midi", "aiff", "wma"
+    )
+
+    @Composable
+    override fun Content(
+        node: VfsNode,
+        vfsManager: VfsManager,
+        onClose: () -> Unit,
+        onMessage: (String) -> Unit
+    ) {
+        AudioPlayerScreen(
+            node = node,
+            vfsManager = vfsManager,
+            onClose = onClose,
+            onMessage = onMessage
+        )
     }
 }

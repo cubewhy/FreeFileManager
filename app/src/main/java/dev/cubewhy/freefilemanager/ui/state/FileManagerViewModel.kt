@@ -33,8 +33,15 @@ import dev.cubewhy.freefilemanager.vfs.SafVfsProvider
 import dev.cubewhy.freefilemanager.vfs.VfsManager
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import dev.cubewhy.freefilemanager.vfs.VfsUri
-import dev.cubewhy.freefilemanager.viewer.FileTypeResolver
-import dev.cubewhy.freefilemanager.viewer.ViewerType
+import dev.cubewhy.freefilemanager.viewer.ArchiveOpener
+import dev.cubewhy.freefilemanager.viewer.AudioPlayerOpener
+import dev.cubewhy.freefilemanager.viewer.FileOpener
+import dev.cubewhy.freefilemanager.viewer.FileOpenerRegistry
+import dev.cubewhy.freefilemanager.viewer.HexViewerOpener
+import dev.cubewhy.freefilemanager.viewer.ImageViewerOpener
+import dev.cubewhy.freefilemanager.viewer.NavigationOpener
+import dev.cubewhy.freefilemanager.viewer.TextEditorOpener
+import dev.cubewhy.freefilemanager.viewer.ViewerOpener
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -80,7 +87,7 @@ data class PaneState(
 
 data class ActiveViewer(
     val node: VfsNode,
-    val type: ViewerType
+    val opener: ViewerOpener
 )
 
 data class ContextSheetTarget(
@@ -150,6 +157,7 @@ data class FileManagerUiState(
 class FileManagerViewModel(application: Application) : AndroidViewModel(application) {
     val backendManager = BackendManager(application)
     val vfsManager = VfsManager()
+    val fileOpenerRegistry = FileOpenerRegistry()
     val compressionRegistry = CompressionRegistry(application.cacheDir)
     private val bookmarkPrefs =
         application.getSharedPreferences("ffm_bookmarks", Context.MODE_PRIVATE)
@@ -184,6 +192,13 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         vfsManager.register(LocalVfsProvider(backendManager))
         vfsManager.register(ArchiveVfsProvider(vfsManager, application.cacheDir))
         vfsManager.register(SafVfsProvider(application))
+
+        // register supported file types
+        fileOpenerRegistry.register(TextEditorOpener)
+        fileOpenerRegistry.register(HexViewerOpener)
+        fileOpenerRegistry.register(ImageViewerOpener)
+        fileOpenerRegistry.register(AudioPlayerOpener)
+        fileOpenerRegistry.register(ArchiveOpener)
 
         val storageRoot = Environment.getExternalStorageDirectory().absolutePath
         val downloadDir = Environment.getExternalStoragePublicDirectory(
@@ -1004,24 +1019,20 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             return
         }
 
-        when (val type = FileTypeResolver.resolve(node.name)) {
-            ViewerType.ARCHIVE -> navigate(side, VfsUri.archive(node.uri))
-            ViewerType.TEXT, ViewerType.IMAGE, ViewerType.AUDIO, ViewerType.HEX -> {
-                _uiState.update { it.copy(activeViewer = ActiveViewer(node, type)) }
-            }
-            ViewerType.UNKNOWN -> {
-                _uiState.update { it.copy(dialog = FileDialogState.OpenWith(side, node)) }
-            }
+        val opener = fileOpenerRegistry.findDefaultOpener(node)
+        if (opener != null) {
+            openWithOpener(side, node, opener)
+        } else {
+            _uiState.update { it.copy(dialog = FileDialogState.OpenWith(side, node)) }
         }
     }
 
-    fun openWithViewer(side: PaneSide, node: VfsNode, type: ViewerType) {
+    fun openWithOpener(side: PaneSide, node: VfsNode, opener: FileOpener) {
         dismissDialog()
         dismissContextSheet()
-        if (type == ViewerType.ARCHIVE) {
-            navigate(side, VfsUri.archive(node.uri))
-        } else {
-            _uiState.update { it.copy(activeViewer = ActiveViewer(node, type)) }
+        when (opener) {
+            is NavigationOpener -> navigate(side, opener.targetUri(node))
+            is ViewerOpener -> _uiState.update { it.copy(activeViewer = ActiveViewer(node, opener)) }
         }
     }
 
