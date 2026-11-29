@@ -1,0 +1,520 @@
+package dev.cubewhy.freefilemanager.vfs
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import java.io.InputStream
+import java.io.OutputStream
+
+interface VfsProvider {
+    val scheme: String
+    fun isWritable(uri: VfsUri): Boolean
+    fun supportsChmod(uri: VfsUri): Boolean = false
+    suspend fun list(uri: VfsUri): List<VfsNode>
+    suspend fun stat(uri: VfsUri): VfsNode?
+    suspend fun exists(uri: VfsUri): Boolean
+    suspend fun openInputStream(uri: VfsUri): InputStream
+    suspend fun openOutputStream(uri: VfsUri): OutputStream
+    suspend fun createFile(parent: VfsUri, name: String): VfsUri
+    suspend fun createDirectory(parent: VfsUri, name: String): VfsUri
+    suspend fun delete(uri: VfsUri)
+    suspend fun moveDirect(source: VfsUri, targetParent: VfsUri, newName: String): Boolean = false
+    suspend fun chmod(uri: VfsUri, mode: Int, recursive: Boolean) {
+        throw UnsupportedOperationException("Changing permissions is not supported on this filesystem")
+    }
+    fun parentOf(uri: VfsUri): VfsUri?
+    fun resolve(parent: VfsUri, childName: String): VfsUri
+    suspend fun listLight(uri: VfsUri): List<VfsNode> = list(uri)
+    suspend fun diskUsage(uri: VfsUri): DiskUsage? = null
+    fun searchFastPath(request: dev.cubewhy.freefilemanager.search.SearchRequest):
+            kotlinx.coroutines.flow.Flow<dev.cubewhy.freefilemanager.search.SearchProgressState>? = null
+}
+
+class VfsManager {
+    private val providers = mutableMapOf<String, VfsProvider>()
+
+    fun register(provider: VfsProvider) {
+        providers[provider.scheme] = provider
+    }
+
+    fun providerFor(uri: VfsUri): VfsProvider {
+        return providers[uri.scheme]
+            ?: throw IllegalArgumentException("No VFS provider registered for scheme: ${uri.scheme}")
+    }
+
+    fun isWritable(uri: VfsUri): Boolean = providerFor(uri).isWritable(uri)
+
+    suspend fun list(uri: VfsUri): List<VfsNode> = providerFor(uri).list(uri)
+
+    suspend fun exists(uri: VfsUri): Boolean = providerFor(uri).exists(uri)
+
+    suspend fun openInputStream(uri: VfsUri): InputStream = providerFor(uri).openInputStream(uri)
+
+    suspend fun openOutputStream(uri: VfsUri): OutputStream = providerFor(uri).openOutputStream(uri)
+
+    suspend fun createFile(parent: VfsUri, name: String): VfsUri =
+        providerFor(parent).createFile(parent, name)
+
+    suspend fun createDirectory(parent: VfsUri, name: String): VfsUri =
+        providerFor(parent).createDirectory(parent, name)
+
+    suspend fun delete(uri: VfsUri) = providerFor(uri).delete(uri)
+
+    fun parentOf(uri: VfsUri): VfsUri? = providerFor(uri).parentOf(uri)
+
+    fun resolve(parent: VfsUri, childName: String): VfsUri =
+        providerFor(parent).resolve(parent, childName)
+
+    suspend fun readText(uri: VfsUri): String = withContext(Dispatchers.IO) {
+        openInputStream(uri).bufferedReader().use { it.readText() }
+    }
+
+    suspend fun writeText(uri: VfsUri, content: String) = withContext(Dispatchers.IO) {
+        openOutputStream(uri).bufferedWriter().use { it.write(content) }
+    }
+
+    suspend fun readBytes(uri: VfsUri, maxBytes: Int): Pair<ByteArray, Boolean> =
+        withContext(Dispatchers.IO) {
+            openInputStream(uri).use { input ->
+                val buffer = ByteArray(maxBytes + 1)
+                var total = 0
+                while (total < buffer.size) {
+                    val read = input.read(buffer, total, buffer.size - total)
+                    if (read == -1) break
+                    total += read
+                }
+                val truncated = total > maxBytes
+                val actualSize = minOf(total, maxBytes)
+                buffer.copyOf(actualSize) to truncated
+            }
+        }
+
+    suspend fun copy(source: VfsNode, targetDir: VfsUri): Unit = withContext(Dispatchers.IO) {
+        val targetProvider = providerFor(targetDir)
+        if (!targetProvider.isWritable(targetDir)) {
+            throw UnsupportedOperationException("Target filesystem is read-only")
+        }
+
+        if (source.isDirectory) {
+            val destDir: VfsUri = targetProvider.createDirectory(targetDir, source.name)
+            val children: List<VfsNode> = list(source.uri).filterNot { it.isParentEntry }
+            for (child: VfsNode in children) {
+                copy(child, destDir)
+            }
+        } else {
+            val targetUri = targetProvider.resolve(targetDir, source.name)
+            openInputStream(source.uri).use { input ->
+                targetProvider.openOutputStream(targetUri).use { output ->
+                    input.copyTo(output)
+                }
+            }
+        }
+    }
+
+    suspend fun move(source: VfsNode, targetDir: VfsUri) = withContext(Dispatchers.IO) {
+        val sourceProvider = providerFor(source.uri)
+        val targetProvider = providerFor(targetDir)
+        if (!targetProvider.isWritable(targetDir) || !sourceProvider.isWritable(source.uri)) {
+            throw UnsupportedOperationException("Filesystem is read-only")
+        }
+
+        if (source.uri.scheme == targetDir.scheme) {
+            if (sourceProvider.moveDirect(source.uri, targetDir, source.name)) {
+                return@withContext
+            }
+        }
+
+        copy(source, targetDir)
+        delete(source.uri)
+    }
+
+    suspend fun calculateTotalBytes(nodes: List<VfsNode>): Long = withContext(Dispatchers.IO) {
+        var total = 0L
+        for (node in nodes) {
+            currentCoroutineContext().ensureActive()
+            if (node.isDirectory) {
+                val children = list(node.uri).filterNot { it.isParentEntry }
+                total += calculateTotalBytes(children)
+            } else {
+                total += node.size.coerceAtLeast(0L)
+            }
+        }
+        total
+    }
+
+    suspend fun copyWithProgress(
+        source: VfsNode,
+        targetDir: VfsUri,
+        onProgress: (currentName: String, bytesDelta: Long) -> Unit
+    ): Unit = withContext(Dispatchers.IO) {
+        currentCoroutineContext().ensureActive()
+        val targetProvider = providerFor(targetDir)
+        if (!targetProvider.isWritable(targetDir)) {
+            throw UnsupportedOperationException("Target filesystem is read-only")
+        }
+
+        if (source.isDirectory) {
+            val destDir = targetProvider.createDirectory(targetDir, source.name)
+            val children = list(source.uri).filterNot { it.isParentEntry }
+            for (child in children) {
+                copyWithProgress(child, destDir, onProgress)
+            }
+        } else {
+            val targetUri = targetProvider.resolve(targetDir, source.name)
+            val buffer = ByteArray(64 * 1024)
+            openInputStream(source.uri).use { input ->
+                targetProvider.openOutputStream(targetUri).use { output ->
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        output.write(buffer, 0, read)
+                        onProgress(source.name, read.toLong())
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun moveWithProgress(
+        source: VfsNode,
+        targetDir: VfsUri,
+        onProgress: (currentName: String, bytesDelta: Long) -> Unit
+    ) = withContext(Dispatchers.IO) {
+        currentCoroutineContext().ensureActive()
+        val sourceProvider = providerFor(source.uri)
+        val targetProvider = providerFor(targetDir)
+        if (!targetProvider.isWritable(targetDir) || !sourceProvider.isWritable(source.uri)) {
+            throw UnsupportedOperationException("Filesystem is read-only")
+        }
+
+        if (source.uri.scheme == targetDir.scheme) {
+            if (sourceProvider.moveDirect(source.uri, targetDir, source.name)) {
+                onProgress(source.name, source.size.coerceAtLeast(1L))
+                return@withContext
+            }
+        }
+
+        copyWithProgress(source, targetDir, onProgress)
+        delete(source.uri)
+    }
+
+    fun supportsChmod(uri: VfsUri): Boolean = providerFor(uri).supportsChmod(uri)
+
+    suspend fun stat(uri: VfsUri): VfsNode? = providerFor(uri).stat(uri)
+
+    suspend fun chmod(uri: VfsUri, mode: Int, recursive: Boolean) =
+        providerFor(uri).chmod(uri, mode, recursive)
+
+    suspend fun generateAutoRenameName(
+        parent: VfsUri,
+        originalName: String,
+        isDirectory: Boolean
+    ): String {
+        val (stem, ext) = if (!isDirectory) {
+            val dot = originalName.lastIndexOf('.')
+            if (dot > 0) {
+                originalName.substring(0, dot) to originalName.substring(dot)
+            } else {
+                originalName to ""
+            }
+        } else {
+            originalName to ""
+        }
+
+        var index = 1
+        while (true) {
+            val candidate = "$stem ($index)$ext"
+            if (!exists(resolve(parent, candidate))) {
+                return candidate
+            }
+            index++
+        }
+    }
+
+    suspend fun areFilesIdentical(a: VfsNode, b: VfsNode): Boolean = withContext(Dispatchers.IO) {
+        if (a.isDirectory || b.isDirectory) return@withContext false
+        if (a.uri == b.uri) return@withContext true
+        if (a.size != b.size) return@withContext false
+
+        val bufA = ByteArray(64 * 1024)
+        val bufB = ByteArray(64 * 1024)
+        openInputStream(a.uri).use { inA ->
+            openInputStream(b.uri).use { inB ->
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val readA = readFully(inA, bufA)
+                    val readB = readFully(inB, bufB)
+                    if (readA != readB) return@withContext false
+                    if (readA == 0) break
+                    for (i in 0 until readA) {
+                        if (bufA[i] != bufB[i]) return@withContext false
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    private fun readFully(input: InputStream, buffer: ByteArray): Int {
+        var offset = 0
+        while (offset < buffer.size) {
+            val read = input.read(buffer, offset, buffer.size - offset)
+            if (read == -1) break
+            offset += read
+        }
+        return offset
+    }
+
+    suspend fun copyWithProgress(
+        source: VfsNode,
+        targetDir: VfsUri,
+        conflictSession: dev.cubewhy.freefilemanager.task.ConflictSession,
+        onProgress: (currentName: String, bytesDelta: Long) -> Unit
+    ): Unit = withContext(Dispatchers.IO) {
+        currentCoroutineContext().ensureActive()
+        val targetProvider = providerFor(targetDir)
+        if (!targetProvider.isWritable(targetDir)) {
+            throw UnsupportedOperationException("Target filesystem is read-only")
+        }
+
+        val resolvedName = resolveTargetName(source, targetDir, conflictSession) ?: return@withContext
+        val targetUri = targetProvider.resolve(targetDir, resolvedName)
+
+        if (source.isDirectory) {
+            val destDir = if (targetProvider.exists(targetUri)) {
+                targetUri
+            } else {
+                targetProvider.createDirectory(targetDir, resolvedName)
+            }
+            val children = list(source.uri).filterNot { it.isParentEntry }
+            for (child in children) {
+                copyWithProgress(child, destDir, conflictSession, onProgress)
+            }
+        } else {
+            if (source.uri == targetUri) {
+                onProgress(source.name, source.size.coerceAtLeast(0L))
+                return@withContext
+            }
+            val buffer = ByteArray(64 * 1024)
+            openInputStream(source.uri).use { input ->
+                targetProvider.openOutputStream(targetUri).use { output ->
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        output.write(buffer, 0, read)
+                        onProgress(resolvedName, read.toLong())
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun moveWithProgress(
+        source: VfsNode,
+        targetDir: VfsUri,
+        conflictSession: dev.cubewhy.freefilemanager.task.ConflictSession,
+        onProgress: (currentName: String, bytesDelta: Long) -> Unit
+    ): Unit = withContext(Dispatchers.IO) {
+        currentCoroutineContext().ensureActive()
+        val sourceProvider = providerFor(source.uri)
+        val targetProvider = providerFor(targetDir)
+        if (!targetProvider.isWritable(targetDir) || !sourceProvider.isWritable(source.uri)) {
+            throw UnsupportedOperationException("Filesystem is read-only")
+        }
+
+        val resolvedName = resolveTargetName(source, targetDir, conflictSession) ?: return@withContext
+        val targetUri = targetProvider.resolve(targetDir, resolvedName)
+        if (source.uri == targetUri) {
+            onProgress(source.name, source.size.coerceAtLeast(0L))
+            return@withContext
+        }
+
+        val targetExists = targetProvider.exists(targetUri)
+        if (source.uri.scheme == targetDir.scheme && !(source.isDirectory && targetExists)) {
+            if (targetExists) {
+                targetProvider.delete(targetUri)
+            }
+            if (sourceProvider.moveDirect(source.uri, targetDir, resolvedName)) {
+                onProgress(resolvedName, source.size.coerceAtLeast(1L))
+                return@withContext
+            }
+        }
+
+        if (source.isDirectory) {
+            val destDir = if (targetExists) targetUri else targetProvider.createDirectory(targetDir, resolvedName)
+            val children = list(source.uri).filterNot { it.isParentEntry }
+            for (child in children) {
+                moveWithProgress(child, destDir, conflictSession, onProgress)
+            }
+            if (list(source.uri).none { !it.isParentEntry }) {
+                delete(source.uri)
+            }
+        } else {
+            val buffer = ByteArray(64 * 1024)
+            openInputStream(source.uri).use { input ->
+                targetProvider.openOutputStream(targetUri).use { output ->
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        output.write(buffer, 0, read)
+                        onProgress(resolvedName, read.toLong())
+                    }
+                }
+            }
+            delete(source.uri)
+        }
+    }
+
+    private suspend fun resolveTargetName(
+        source: VfsNode,
+        targetDir: VfsUri,
+        conflictSession: dev.cubewhy.freefilemanager.task.ConflictSession
+    ): String? {
+        var candidateName = source.name
+        while (true) {
+            val candidateUri = resolve(targetDir, candidateName)
+            if (!exists(candidateUri)) return candidateName
+
+            val existingNode = stat(candidateUri) ?: VfsNode(
+                uri = candidateUri,
+                name = candidateName,
+                isDirectory = source.isDirectory
+            )
+            val suggested = generateAutoRenameName(targetDir, candidateName, source.isDirectory)
+            when (
+                val resolved = conflictSession.resolve(
+                    source = source,
+                    destination = existingNode,
+                    suggestedAutoRename = suggested,
+                    isIdentical = { areFilesIdentical(source, existingNode) }
+                )
+            ) {
+                dev.cubewhy.freefilemanager.task.ResolvedConflict.Skip -> return null
+                dev.cubewhy.freefilemanager.task.ResolvedConflict.Overwrite -> return candidateName
+                is dev.cubewhy.freefilemanager.task.ResolvedConflict.Rename -> {
+                    candidateName = resolved.newName
+                }
+            }
+        }
+    }
+
+    suspend fun listLight(uri: VfsUri): List<VfsNode> = providerFor(uri).listLight(uri)
+    suspend fun diskUsage(uri: VfsUri): DiskUsage? = providerFor(uri).diskUsage(uri)
+
+    fun searchFastPath(request: dev.cubewhy.freefilemanager.search.SearchRequest):
+            kotlinx.coroutines.flow.Flow<dev.cubewhy.freefilemanager.search.SearchProgressState>? =
+        providerFor(request.rootUri).searchFastPath(request)
+
+    fun parseRelativeSegments(rawInput: String): List<String>? {
+        val trimmed = rawInput.trim()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.startsWith("/") || trimmed.contains('\\') || trimmed.contains('\u0000')) {
+            return null
+        }
+        val withoutTrailing = trimmed.trimEnd('/')
+        if (withoutTrailing.isEmpty()) return null
+        val segments = withoutTrailing.split('/')
+        if (segments.any { it.isEmpty() || it == "." || it == ".." }) {
+            return null
+        }
+        return segments
+    }
+
+    suspend fun validateCreatePath(parent: VfsUri, rawInput: String): CreatePathCheck {
+        if (rawInput.trim().isEmpty()) return CreatePathCheck.Empty
+        val segments = parseRelativeSegments(rawInput) ?: return CreatePathCheck.InvalidPath
+
+        var current = parent
+        for (i in 0 until segments.lastIndex) {
+            val seg = segments[i]
+            val next = resolve(current, seg)
+            val existing = stat(next)
+            if (existing != null) {
+                if (!existing.isDirectory) {
+                    return CreatePathCheck.IntermediateIsFile(seg)
+                }
+            } else {
+                return CreatePathCheck.Available
+            }
+            current = next
+        }
+
+        val targetUri = resolve(current, segments.last())
+        val existingTarget = stat(targetUri) ?: return CreatePathCheck.Available
+        return if (existingTarget.isDirectory) {
+            CreatePathCheck.TargetDirectoryExists
+        } else {
+            CreatePathCheck.TargetFileExists
+        }
+    }
+
+    suspend fun createNestedEntry(
+        parent: VfsUri,
+        rawInput: String,
+        isDirectory: Boolean
+    ): CreateEntryResult = withContext(Dispatchers.IO) {
+        if (!isWritable(parent)) {
+            throw UnsupportedOperationException("Target filesystem is read-only")
+        }
+        val trimmed = rawInput.trim()
+        if (!isDirectory && trimmed.endsWith("/")) {
+            throw IllegalArgumentException("Invalid file path: $rawInput")
+        }
+        val segments = parseRelativeSegments(trimmed)
+            ?: throw IllegalArgumentException("Invalid path: $rawInput")
+
+        val topLevelUri = resolve(parent, segments.first())
+        var current = parent
+
+        for (i in 0 until segments.lastIndex) {
+            val seg = segments[i]
+            val next = resolve(current, seg)
+            val existing = stat(next)
+            if (existing != null) {
+                if (!existing.isDirectory) {
+                    throw java.io.IOException("Cannot create directory over existing file: $seg")
+                }
+            } else {
+                createDirectory(current, seg)
+            }
+            current = next
+        }
+
+        val leafName = segments.last()
+        val targetUri = resolve(current, leafName)
+        val existingTarget = stat(targetUri)
+
+        if (isDirectory) {
+            if (existingTarget != null) {
+                if (existingTarget.isDirectory) {
+                    return@withContext CreateEntryResult(
+                        targetUri = targetUri,
+                        topLevelUri = topLevelUri,
+                        alreadyExisted = true
+                    )
+                }
+                throw java.io.IOException("File already exists: $leafName")
+            }
+            val created = createDirectory(current, leafName)
+            CreateEntryResult(
+                targetUri = created,
+                topLevelUri = topLevelUri,
+                alreadyExisted = false
+            )
+        } else {
+            if (existingTarget != null) {
+                throw java.io.IOException("File already exists: $leafName")
+            }
+            val created = createFile(current, leafName)
+            CreateEntryResult(
+                targetUri = created,
+                topLevelUri = topLevelUri,
+                alreadyExisted = false
+            )
+        }
+    }
+}

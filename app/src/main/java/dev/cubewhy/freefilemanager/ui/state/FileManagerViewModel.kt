@@ -1,0 +1,1299 @@
+package dev.cubewhy.freefilemanager.ui.state
+
+import android.app.Application
+import android.content.Context
+import android.os.Environment
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import dev.cubewhy.freefilemanager.R
+import dev.cubewhy.freefilemanager.archive.CompressionAlgorithm
+import dev.cubewhy.freefilemanager.archive.CompressionBackend
+import dev.cubewhy.freefilemanager.archive.CompressionRegistry
+import dev.cubewhy.freefilemanager.archive.CompressionRequest
+import dev.cubewhy.freefilemanager.archive.OperationProgress
+import dev.cubewhy.freefilemanager.backend.BackendManager
+import dev.cubewhy.freefilemanager.backend.BackendMode
+import dev.cubewhy.freefilemanager.search.SearchHistoryStore
+import dev.cubewhy.freefilemanager.search.SearchHit
+import dev.cubewhy.freefilemanager.search.SearchProgressState
+import dev.cubewhy.freefilemanager.search.SearchRequest
+import dev.cubewhy.freefilemanager.search.VfsSearchEngine
+import dev.cubewhy.freefilemanager.task.ActiveTaskState
+import dev.cubewhy.freefilemanager.task.FileTaskManager
+import dev.cubewhy.freefilemanager.util.SystemFileActions
+import dev.cubewhy.freefilemanager.vfs.ArchiveVfsProvider
+import dev.cubewhy.freefilemanager.vfs.Bookmark
+import dev.cubewhy.freefilemanager.vfs.CreatePathCheck
+import dev.cubewhy.freefilemanager.vfs.DiskUsage
+import dev.cubewhy.freefilemanager.vfs.LocalVfsProvider
+import dev.cubewhy.freefilemanager.vfs.MountedStorage
+import dev.cubewhy.freefilemanager.vfs.MountedStorageStore
+import dev.cubewhy.freefilemanager.vfs.SafVfsProvider
+import dev.cubewhy.freefilemanager.vfs.VfsManager
+import dev.cubewhy.freefilemanager.vfs.VfsNode
+import dev.cubewhy.freefilemanager.vfs.VfsUri
+import dev.cubewhy.freefilemanager.viewer.FileTypeResolver
+import dev.cubewhy.freefilemanager.viewer.ViewerType
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+enum class PaneSide {
+    LEFT, RIGHT;
+
+    fun opposite(): PaneSide = if (this == LEFT) RIGHT else LEFT
+}
+
+enum class SortMode {
+    NAME_ASC, NAME_DESC, SIZE_DESC, DATE_DESC
+}
+
+data class HighlightRequest(
+    val uri: VfsUri,
+    val token: Long = System.nanoTime()
+)
+
+data class PaneState(
+    val uri: VfsUri,
+    val entries: List<VfsNode> = emptyList(),
+    val backStack: List<VfsUri> = emptyList(),
+    val forwardStack: List<VfsUri> = emptyList(),
+    val folderCount: Int = 0,
+    val fileCount: Int = 0,
+    val diskUsage: DiskUsage? = null,
+    val isRefreshing: Boolean = false,
+    val selectedUris: Set<VfsUri> = emptySet(),
+    val highlightRequest: HighlightRequest? = null,
+    val error: String? = null
+) {
+    val canGoBack: Boolean get() = backStack.isNotEmpty()
+    val canGoForward: Boolean get() = forwardStack.isNotEmpty()
+}
+
+data class ActiveViewer(
+    val node: VfsNode,
+    val type: ViewerType
+)
+
+data class ContextSheetTarget(
+    val pane: PaneSide,
+    val node: VfsNode
+)
+
+sealed interface FileDialogState {
+    data object None : FileDialogState
+    data class Create(val pane: PaneSide) : FileDialogState
+    data class DeleteConfirm(val pane: PaneSide, val targets: List<VfsNode>) : FileDialogState
+    data class OpenWith(val pane: PaneSide, val node: VfsNode) : FileDialogState
+    data class Compress(val pane: PaneSide, val targets: List<VfsNode>) : FileDialogState
+    data object Sort : FileDialogState
+    data class Chmod(val node: VfsNode) : FileDialogState
+    data class GoToPath(val pane: PaneSide, val initialPath: String) : FileDialogState
+}
+
+data class FileManagerUiState(
+    val activePane: PaneSide = PaneSide.LEFT,
+    val leftPane: PaneState,
+    val rightPane: PaneState,
+    val homeUri: VfsUri,
+    val sortMode: SortMode = SortMode.NAME_ASC,
+    val showHidden: Boolean = false,
+    val isMultiSelectMode: Boolean = false,
+    val isFilterVisible: Boolean = false,
+    val filterQuery: String = "",
+    val backendMode: BackendMode = BackendMode.NO_ROOT,
+    val backendAvailability: Map<BackendMode, Boolean> = emptyMap(),
+    val bookmarks: List<Bookmark> = emptyList(),
+    val contextSheet: ContextSheetTarget? = null,
+    val dialog: FileDialogState = FileDialogState.None,
+    val activeViewer: ActiveViewer? = null,
+    val showSettings: Boolean = false,
+    val showSearch: Boolean = false,
+    val searchHistory: List<String> = emptyList(),
+    val searchProgress: SearchProgressState = SearchProgressState(),
+    val mountedStorages: List<MountedStorage> = emptyList(),
+    val partitionUsages: Map<VfsUri, DiskUsage> = emptyMap(),
+    val navigationHistory: List<VfsUri> = emptyList(),
+    val showQuickSheet: Boolean = false,
+    val quickSheetInitialTab: dev.cubewhy.freefilemanager.ui.components.QuickSheetTab =
+        dev.cubewhy.freefilemanager.ui.components.QuickSheetTab.HISTORY,
+    val quickSheetPreselectedBookmark: VfsUri? = null,
+) {
+    fun paneState(side: PaneSide): PaneState = if (side == PaneSide.LEFT) leftPane else rightPane
+    val activePaneState: PaneState get() = paneState(activePane)
+
+    fun displayedPaneState(side: PaneSide): PaneState {
+        val raw = paneState(side)
+        if (!isFilterVisible || filterQuery.isBlank() || side != activePane) return raw
+        val q = filterQuery.trim()
+        return raw.copy(
+            entries = raw.entries.filter {
+                it.isParentEntry || it.name.contains(
+                    q,
+                    ignoreCase = true
+                )
+            }
+        )
+    }
+}
+
+class FileManagerViewModel(application: Application) : AndroidViewModel(application) {
+    val backendManager = BackendManager(application)
+    val vfsManager = VfsManager()
+    val compressionRegistry = CompressionRegistry(application.cacheDir)
+    private val bookmarkPrefs =
+        application.getSharedPreferences("ffm_bookmarks", Context.MODE_PRIVATE)
+
+    val taskState: StateFlow<ActiveTaskState?> = FileTaskManager.taskState
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+    private val _uiState: MutableStateFlow<FileManagerUiState>
+    val uiState: StateFlow<FileManagerUiState>
+
+    private val searchEngine = VfsSearchEngine(vfsManager)
+    private val searchHistoryStore = SearchHistoryStore(application)
+    private val settingsPrefs =
+        application.getSharedPreferences("ffm_settings", Context.MODE_PRIVATE)
+    private var searchJob: kotlinx.coroutines.Job? = null
+
+    private val refreshJobs = mutableMapOf<PaneSide, kotlinx.coroutines.Job>()
+    private val refreshTokens = mutableMapOf(PaneSide.LEFT to 0L, PaneSide.RIGHT to 0L)
+
+    val sharedTempUri: VfsUri
+        get() = VfsUri.local(
+            dev.cubewhy.freefilemanager.util.ShareImportHandler
+                .sharedTempDir(getApplication())
+                .absolutePath
+        )
+
+    private val mountedStorageStore = MountedStorageStore(application)
+
+    init {
+        vfsManager.register(LocalVfsProvider(backendManager))
+        vfsManager.register(ArchiveVfsProvider(vfsManager, application.cacheDir))
+        vfsManager.register(SafVfsProvider(application))
+
+        val storageRoot = Environment.getExternalStorageDirectory().absolutePath
+        val downloadDir = Environment.getExternalStoragePublicDirectory(
+            Environment.DIRECTORY_DOWNLOADS
+        ).absolutePath
+        val savedHome = loadHomeUri(VfsUri.local(storageRoot))
+
+        _uiState = MutableStateFlow(
+            FileManagerUiState(
+                leftPane = PaneState(uri = savedHome),
+                rightPane = PaneState(uri = VfsUri.local(downloadDir)),
+                homeUri = savedHome,
+                backendMode = backendManager.currentMode,
+                bookmarks = loadBookmarks(),
+                mountedStorages = mountedStorageStore.load(),
+                searchHistory = searchHistoryStore.load(),
+                navigationHistory = loadNavigationHistory()
+            )
+        )
+        uiState = _uiState.asStateFlow()
+        pruneDeadExternalStorages()
+        refreshBackendAvailability()
+        refreshAll()
+
+        refreshDrawerDiskUsages()
+    }
+
+    fun refreshDrawerDiskUsages() {
+        val storageRoot = VfsUri.local(Environment.getExternalStorageDirectory().absolutePath)
+        val rootFs = VfsUri.local("/")
+        val mountUris = _uiState.value.mountedStorages.map { it.rootVfsUri }
+        val targets = (listOf(storageRoot, rootFs) + mountUris).distinct()
+
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val usages = linkedMapOf<VfsUri, DiskUsage>()
+            for (uri in targets) {
+                runCatching { vfsManager.diskUsage(uri) }.getOrNull()?.let { usages[uri] = it }
+            }
+            _uiState.update { it.copy(partitionUsages = usages) }
+        }
+    }
+
+    fun openQuickSheet(
+        tab: dev.cubewhy.freefilemanager.ui.components.QuickSheetTab =
+            dev.cubewhy.freefilemanager.ui.components.QuickSheetTab.HISTORY,
+        preselectedBookmark: VfsUri? = null
+    ) {
+        _uiState.update {
+            it.copy(
+                showQuickSheet = true,
+                quickSheetInitialTab = tab,
+                quickSheetPreselectedBookmark = preselectedBookmark
+            )
+        }
+    }
+
+    fun dismissQuickSheet() {
+        _uiState.update {
+            it.copy(
+                showQuickSheet = false,
+                quickSheetPreselectedBookmark = null
+            )
+        }
+    }
+
+    fun removeBookmarks(uris: Set<VfsUri>) {
+        if (uris.isEmpty()) return
+        val updated = _uiState.value.bookmarks.filterNot { it.uri in uris }
+        saveBookmarks(updated)
+        _uiState.update { it.copy(bookmarks = updated) }
+    }
+
+    fun removeNavigationHistoryItem(uri: VfsUri) {
+        val updated = _uiState.value.navigationHistory.filterNot { it == uri }
+        saveNavigationHistory(updated)
+        _uiState.update { it.copy(navigationHistory = updated) }
+    }
+
+    fun clearNavigationHistory() {
+        saveNavigationHistory(emptyList())
+        _uiState.update { it.copy(navigationHistory = emptyList()) }
+    }
+
+    private fun recordNavigationHistory(uri: VfsUri) {
+        val updated = (listOf(uri) + _uiState.value.navigationHistory.filterNot { it == uri }).take(50)
+        saveNavigationHistory(updated)
+        _uiState.update { it.copy(navigationHistory = updated) }
+    }
+
+    private fun loadNavigationHistory(): List<VfsUri> {
+        val raw = settingsPrefs.getString(KEY_NAV_HISTORY, null) ?: return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            List(arr.length()) { idx -> VfsUri.parse(arr.getString(idx)) }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveNavigationHistory(items: List<VfsUri>) {
+        val arr = org.json.JSONArray()
+        items.forEach { arr.put(it.toUriString()) }
+        settingsPrefs.edit().putString(KEY_NAV_HISTORY, arr.toString()).apply()
+    }
+
+    fun goToPath(side: PaneSide, rawInput: String) {
+        val trimmed = rawInput.trim()
+        if (trimmed.isEmpty()) return
+        dismissDialog()
+
+        val currentUri = _uiState.value.paneState(side).uri
+        val storageRoot = Environment.getExternalStorageDirectory().absolutePath
+        val targetUri = when {
+            trimmed.contains("://") -> VfsUri.parse(trimmed)
+            trimmed == "~" -> VfsUri.local(storageRoot)
+            trimmed.startsWith("~/") -> VfsUri.local("$storageRoot/${trimmed.removePrefix("~/")}")
+            trimmed.startsWith("/") -> {
+                val normalized = java.io.File(trimmed).absolutePath
+                VfsUri.local(normalized)
+            }
+            currentUri.scheme == VfsUri.SCHEME_LOCAL -> {
+                VfsUri.local(java.io.File(currentUri.path, trimmed).absolutePath)
+            }
+            else -> {
+                val segments = vfsManager.parseRelativeSegments(trimmed)
+                if (segments != null) {
+                    segments.fold(currentUri) { acc, seg -> vfsManager.resolve(acc, seg) }
+                } else {
+                    VfsUri.local(trimmed)
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            val node = runCatching { vfsManager.stat(targetUri) }.getOrNull()
+            if (node == null) {
+                val exists = runCatching { vfsManager.exists(targetUri) }.getOrDefault(false)
+                if (!exists) {
+                    emitString(R.string.msg_path_not_found)
+                    return@launch
+                }
+                navigate(side, targetUri, recordHistory = true)
+                return@launch
+            }
+
+            if (node.isDirectory) {
+                navigate(side, targetUri, recordHistory = true)
+            } else {
+                val parent = vfsManager.parentOf(targetUri)
+                if (parent != null) {
+                    navigate(side, parent, recordHistory = true, highlightUri = targetUri)
+                } else {
+                    onItemClick(side, node)
+                }
+            }
+        }
+    }
+
+    fun emitStringMessage(resId: Int) = emitString(resId)
+
+    fun pruneDeadExternalStorages() {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val alive = mountedStorageStore.pruneDeadMounts()
+            val aliveUris = alive.map { it.treeUri }.toSet()
+            _uiState.update { state ->
+                val home = state.homeUri
+                val nextLeft = if (isUriUnderRemovedMount(state.leftPane.uri, aliveUris)) {
+                    state.leftPane.copy(
+                        uri = home,
+                        backStack = emptyList(),
+                        forwardStack = emptyList()
+                    )
+                } else {
+                    state.leftPane
+                }
+                val nextRight = if (isUriUnderRemovedMount(state.rightPane.uri, aliveUris)) {
+                    state.rightPane.copy(
+                        uri = home,
+                        backStack = emptyList(),
+                        forwardStack = emptyList()
+                    )
+                } else {
+                    state.rightPane
+                }
+                state.copy(
+                    mountedStorages = alive,
+                    leftPane = nextLeft,
+                    rightPane = nextRight
+                )
+            }
+        }
+    }
+
+    fun mountExternalStorage(treeUri: android.net.Uri) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val mounted = mountedStorageStore.add(treeUri)
+            if (mounted == null) {
+                emitString(R.string.msg_external_mount_failed)
+                return@launch
+            }
+            val updated = mountedStorageStore.load()
+            _uiState.update { it.copy(mountedStorages = updated) }
+            emitString(R.string.msg_external_mounted)
+            navigate(_uiState.value.activePane, mounted.rootVfsUri)
+        }
+    }
+
+    fun unmountExternalStorage(storage: MountedStorage) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val updated = mountedStorageStore.remove(storage.treeUri)
+            val aliveUris = updated.map { it.treeUri }.toSet()
+            val home = _uiState.value.homeUri
+            val leftRemoved = isUriUnderRemovedMount(_uiState.value.leftPane.uri, aliveUris)
+            val rightRemoved = isUriUnderRemovedMount(_uiState.value.rightPane.uri, aliveUris)
+
+            _uiState.update { state ->
+                state.copy(
+                    mountedStorages = updated,
+                    leftPane = if (leftRemoved) {
+                        state.leftPane.copy(
+                            uri = home,
+                            backStack = emptyList(),
+                            forwardStack = emptyList()
+                        )
+                    } else state.leftPane,
+                    rightPane = if (rightRemoved) {
+                        state.rightPane.copy(
+                            uri = home,
+                            backStack = emptyList(),
+                            forwardStack = emptyList()
+                        )
+                    } else state.rightPane
+                )
+            }
+            if (leftRemoved) refreshPane(PaneSide.LEFT, showSpinner = false)
+            if (rightRemoved) refreshPane(PaneSide.RIGHT, showSpinner = false)
+            emitString(R.string.msg_external_unmounted)
+        }
+    }
+
+    private fun isUriUnderRemovedMount(uri: VfsUri, aliveTreeUris: Set<String>): Boolean {
+        if (uri.scheme != VfsUri.SCHEME_SAF) return false
+        val encodedTree = uri.path.substringBefore('/')
+        val decodedTree = android.net.Uri.decode(encodedTree)
+        return decodedTree !in aliveTreeUris
+    }
+
+    fun navigate(
+        side: PaneSide,
+        uri: VfsUri,
+        recordHistory: Boolean = true,
+        highlightUri: VfsUri? = null
+    ) {
+        val current = _uiState.value.paneState(side).uri
+        if (current == uri) {
+            refreshPane(side, showSpinner = false, highlightUri = highlightUri)
+            return
+        }
+        updatePane(side) { pane ->
+            val nextBack =
+                if (recordHistory) (pane.backStack + current).takeLast(50) else pane.backStack
+            pane.copy(
+                uri = uri,
+                backStack = nextBack,
+                forwardStack = if (recordHistory) emptyList() else pane.forwardStack,
+                selectedUris = emptySet(),
+                highlightRequest = null,
+                error = null
+            )
+        }
+        _uiState.update { it.copy(activePane = side, isMultiSelectMode = false) }
+        refreshPane(side, showSpinner = false, highlightUri = highlightUri)
+        recordNavigationHistory(uri)
+    }
+
+    fun navigateBack(side: PaneSide = _uiState.value.activePane) {
+        val pane = _uiState.value.paneState(side)
+        val prev = pane.backStack.lastOrNull() ?: return
+        updatePane(side) {
+            it.copy(
+                uri = prev,
+                backStack = it.backStack.dropLast(1),
+                forwardStack = (it.forwardStack + it.uri).takeLast(50),
+                selectedUris = emptySet(),
+                highlightRequest = null,
+                error = null
+            )
+        }
+        _uiState.update { it.copy(isMultiSelectMode = false) }
+        refreshPane(side, showSpinner = false)
+        recordNavigationHistory(prev)
+    }
+
+    fun navigateForward(side: PaneSide = _uiState.value.activePane) {
+        val pane = _uiState.value.paneState(side)
+        val next = pane.forwardStack.lastOrNull() ?: return
+        updatePane(side) {
+            it.copy(
+                uri = next,
+                backStack = (it.backStack + it.uri).takeLast(50),
+                forwardStack = it.forwardStack.dropLast(1),
+                selectedUris = emptySet(),
+                highlightRequest = null,
+                error = null
+            )
+        }
+        _uiState.update { it.copy(isMultiSelectMode = false) }
+        refreshPane(side, showSpinner = false)
+        recordNavigationHistory(next)
+    }
+
+    private fun loadHomeUri(fallback: VfsUri): VfsUri {
+        val raw = settingsPrefs.getString(KEY_HOME_URI, null)?.takeIf { it.isNotBlank() }
+            ?: return fallback
+        return VfsUri.parse(raw)
+    }
+
+    fun openSettings() {
+        refreshBackendAvailability()
+        _uiState.update { it.copy(showSettings = true) }
+    }
+
+    fun closeSettings() {
+        _uiState.update { it.copy(showSettings = false) }
+        refreshAll(showSpinner = false)
+    }
+
+    fun selectBackendMode(mode: BackendMode) {
+        backendManager.setMode(mode)
+        _uiState.update { it.copy(backendMode = mode) }
+        viewModelScope.launch {
+            val granted = runCatching {
+                backendManager.backendFor(mode).requestPermission()
+            }.getOrDefault(false)
+            refreshBackendAvailability()
+            if (!granted && mode != BackendMode.NO_ROOT) {
+                emitString(R.string.backend_permission_denied)
+            }
+            refreshAll(showSpinner = false)
+        }
+    }
+
+    fun refreshBackendAvailability() {
+        viewModelScope.launch {
+            val map = BackendMode.entries.associateWith { mode ->
+                runCatching { backendManager.backendFor(mode).isAvailable() }.getOrDefault(false)
+            }
+            _uiState.update { it.copy(backendAvailability = map) }
+        }
+    }
+
+    fun swapPanes() {
+        _uiState.update { state ->
+            state.copy(
+                leftPane = state.rightPane.copy(selectedUris = emptySet()),
+                rightPane = state.leftPane.copy(selectedUris = emptySet()),
+                isMultiSelectMode = false
+            )
+        }
+        refreshAll(showSpinner = false)
+    }
+
+    val pendingConflict = FileTaskManager.pendingConflict
+
+    fun submitConflictDecision(decision: dev.cubewhy.freefilemanager.task.ConflictDecision) {
+        FileTaskManager.submitConflictDecision(decision)
+    }
+
+    fun chmodEntry(node: VfsNode, mode: Int, recursive: Boolean) {
+        dismissDialog()
+        viewModelScope.launch {
+            runCatching {
+                vfsManager.chmod(node.uri, mode, recursive)
+                val updated = vfsManager.stat(node.uri)
+                val isSymlink = updated?.permissions?.startsWith("l") == true
+                val actualMode = updated?.octalMode?.toIntOrNull(8)
+                if (!isSymlink && actualMode != null && (actualMode and 0xFFF) != (mode and 0xFFF)) {
+                    emitString(R.string.msg_chmod_ignored_by_fs)
+                }
+            }.onSuccess {
+                refreshAll(showSpinner = false)
+            }.onFailure {
+                emitMessage(it.message ?: "Error")
+            }
+        }
+    }
+
+    fun addBookmark(node: VfsNode) {
+        val bookmark = Bookmark(
+            label = node.name,
+            uri = node.uri,
+            isDirectory = node.isDirectory
+        )
+        val updated = (_uiState.value.bookmarks.filterNot { it.uri == bookmark.uri }) + bookmark
+        saveBookmarks(updated)
+        _uiState.update { it.copy(bookmarks = updated) }
+        emitString(R.string.msg_bookmark_added)
+    }
+
+    fun openBookmark(bookmark: Bookmark) {
+        val side = _uiState.value.activePane
+        if (bookmark.isDirectory) {
+            navigate(side, bookmark.uri)
+            return
+        }
+        val node = VfsNode(
+            uri = bookmark.uri,
+            name = bookmark.label,
+            isDirectory = false
+        )
+        onItemClick(side, node)
+    }
+
+    fun removeBookmark(bookmark: Bookmark) {
+        val updated = _uiState.value.bookmarks.filterNot { it.uri == bookmark.uri }
+        saveBookmarks(updated)
+        _uiState.update { it.copy(bookmarks = updated) }
+    }
+
+    private fun loadBookmarks(): List<Bookmark> {
+        val raw = bookmarkPrefs.getStringSet(KEY_BOOKMARKS, emptySet()).orEmpty()
+        return raw.mapNotNull { entry ->
+            val parts = entry.split('|', limit = 3)
+            when (parts.size) {
+                3 -> Bookmark(
+                    label = parts[0],
+                    isDirectory = parts[1] == "1",
+                    uri = VfsUri.parse(parts[2])
+                )
+
+                2 -> Bookmark(
+                    label = parts[0],
+                    isDirectory = true,
+                    uri = VfsUri.parse(parts[1])
+                )
+
+                else -> null
+            }
+        }.sortedBy { it.label.lowercase() }
+    }
+
+    private fun saveBookmarks(list: List<Bookmark>) {
+        val encoded = list.map {
+            val dirFlag = if (it.isDirectory) "1" else "0"
+            "${it.label}|$dirFlag|${it.uri.toUriString()}"
+        }.toSet()
+        bookmarkPrefs.edit().putStringSet(KEY_BOOKMARKS, encoded).apply()
+    }
+
+    fun showContextSheet(pane: PaneSide, node: VfsNode) {
+        if (node.isParentEntry) return
+        _uiState.update { it.copy(contextSheet = ContextSheetTarget(pane, node)) }
+    }
+
+    fun dismissContextSheet() {
+        _uiState.update { it.copy(contextSheet = null) }
+    }
+
+    fun shareNode(node: VfsNode) {
+        dismissDialog()
+        dismissContextSheet()
+        viewModelScope.launch {
+            runCatching { SystemFileActions.share(getApplication(), vfsManager, node) }
+                .onFailure { emitMessage(it.message ?: "Error") }
+        }
+    }
+
+    fun openWithSystem(node: VfsNode) {
+        dismissDialog()
+        dismissContextSheet()
+        viewModelScope.launch {
+            runCatching { SystemFileActions.openWithSystem(getApplication(), vfsManager, node) }
+                .onFailure { emitMessage(it.message ?: "Error") }
+        }
+    }
+
+    fun activatePane(side: PaneSide) {
+        val changed = _uiState.value.activePane != side
+        _uiState.update {
+            it.copy(
+                activePane = side,
+                isMultiSelectMode = if (changed) false else it.isMultiSelectMode,
+                leftPane = if (changed) it.leftPane.copy(selectedUris = emptySet()) else it.leftPane,
+                rightPane = if (changed) it.rightPane.copy(selectedUris = emptySet()) else it.rightPane
+            )
+        }
+        if (changed) {
+            refreshPane(side, showSpinner = false)
+        }
+    }
+
+    fun refreshAll(showSpinner: Boolean = false) {
+        refreshPane(PaneSide.LEFT, showSpinner)
+        refreshPane(PaneSide.RIGHT, showSpinner)
+    }
+
+    fun setSelection(side: PaneSide, selectedUris: Set<VfsUri>) {
+        updatePane(side) { it.copy(selectedUris = selectedUris) }
+    }
+
+    fun clearHighlight(side: PaneSide) {
+        updatePane(side) { it.copy(highlightRequest = null) }
+    }
+
+    fun removeSearchHistoryItem(query: String) {
+        val updated = searchHistoryStore.remove(query)
+        _uiState.update { it.copy(searchHistory = updated) }
+    }
+
+    fun refreshPane(
+        side: PaneSide,
+        showSpinner: Boolean = true,
+        highlightUri: VfsUri? = null
+    ) {
+        val targetUri = _uiState.value.paneState(side).uri
+        val nextToken = (refreshTokens[side] ?: 0L) + 1L
+        refreshTokens[side] = nextToken
+        refreshJobs[side]?.cancel()
+
+        refreshJobs[side] = viewModelScope.launch {
+            if (showSpinner) {
+                updatePane(side) { pane ->
+                    if (pane.uri == targetUri) pane.copy(isRefreshing = true) else pane
+                }
+            }
+            runCatching {
+                val raw = vfsManager.list(targetUri)
+                val filtered =
+                    if (_uiState.value.showHidden) raw else raw.filterNot { it.name.startsWith(".") }
+                val folders = filtered.count { it.isDirectory }
+                val files = filtered.size - folders
+                val disk = runCatching { vfsManager.diskUsage(targetUri) }.getOrNull()
+                val sorted = sortEntries(filtered, _uiState.value.sortMode)
+                val parentUri = vfsManager.parentOf(targetUri)
+                val entries = if (parentUri != null) {
+                    listOf(
+                        VfsNode(
+                            uri = parentUri,
+                            name = "..",
+                            isDirectory = true,
+                            isParentEntry = true
+                        )
+                    ) + sorted
+                } else {
+                    sorted
+                }
+                Triple(entries, folders to files, disk)
+            }.onSuccess { (entries, counts, disk) ->
+                if (refreshTokens[side] != nextToken) return@onSuccess
+                updatePane(side) { pane ->
+                    if (pane.uri != targetUri) return@updatePane pane
+                    val validUris = entries.map { it.uri }.toSet()
+                    pane.copy(
+                        entries = entries,
+                        folderCount = counts.first,
+                        fileCount = counts.second,
+                        diskUsage = disk,
+                        isRefreshing = false,
+                        selectedUris = pane.selectedUris.intersect(validUris),
+                        highlightRequest = highlightUri?.let { HighlightRequest(it) }
+                            ?: pane.highlightRequest,
+                        error = null
+                    )
+                }
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+                if (refreshTokens[side] != nextToken) return@onFailure
+                val parentUri = vfsManager.parentOf(targetUri)
+                val fallbackEntries = if (parentUri != null) {
+                    listOf(
+                        VfsNode(
+                            uri = parentUri,
+                            name = "..",
+                            isDirectory = true,
+                            isParentEntry = true
+                        )
+                    )
+                } else {
+                    emptyList()
+                }
+                updatePane(side) { pane ->
+                    if (pane.uri != targetUri) return@updatePane pane
+                    pane.copy(
+                        entries = fallbackEntries,
+                        folderCount = 0,
+                        fileCount = 0,
+                        isRefreshing = false,
+                        selectedUris = emptySet(),
+                        error = err.message ?: "Error"
+                    )
+                }
+            }
+        }
+    }
+
+    fun handleIncomingShareIntent(intent: android.content.Intent?) {
+        val payload = dev.cubewhy.freefilemanager.util.ShareImportHandler.extractPayload(intent)
+            ?: return
+        val app = getApplication<Application>()
+        val targetSide = _uiState.value.activePane
+        val destUri = sharedTempUri
+
+        _uiState.update {
+            it.copy(
+                showSettings = false,
+                showSearch = false,
+                activeViewer = null,
+                contextSheet = null,
+                dialog = FileDialogState.None
+            )
+        }
+
+        FileTaskManager.launchTask(
+            context = app,
+            title = app.getString(R.string.task_importing_shared),
+            onComplete = {
+                refreshAll(showSpinner = false)
+            },
+            onError = { err ->
+                emitMessage(err.message ?: app.getString(R.string.msg_share_empty))
+            },
+            onCancelled = {
+                emitString(R.string.task_cancelled)
+            }
+        ) { report ->
+            val imported = dev.cubewhy.freefilemanager.util.ShareImportHandler
+                .importPayload(app, payload, report)
+            val firstHighlight = imported.firstOrNull()?.let { VfsUri.local(it.absolutePath) }
+            viewModelScope.launch {
+                navigate(
+                    side = targetSide,
+                    uri = destUri,
+                    recordHistory = true,
+                    highlightUri = firstHighlight
+                )
+            }
+        }
+    }
+
+    suspend fun validateCreatePath(side: PaneSide, rawInput: String): CreatePathCheck {
+        val parentUri = _uiState.value.paneState(side).uri
+        return runCatching { vfsManager.validateCreatePath(parentUri, rawInput) }
+            .getOrDefault(CreatePathCheck.Available)
+    }
+
+    fun createEntry(side: PaneSide, rawInput: String, isDirectory: Boolean) {
+        val trimmed = rawInput.trim()
+        if (trimmed.isEmpty()) return
+        val parentUri = _uiState.value.paneState(side).uri
+        dismissDialog()
+        viewModelScope.launch {
+            runCatching {
+                vfsManager.createNestedEntry(parentUri, trimmed, isDirectory)
+            }.onSuccess { result ->
+                refreshPane(side, showSpinner = false, highlightUri = result.topLevelUri)
+                refreshPane(side.opposite(), showSpinner = false)
+            }.onFailure {
+                emitMessage(it.message ?: "Error")
+            }
+        }
+    }
+
+    fun locateSearchHit(hit: SearchHit) {
+        stopSearch()
+        val side = _uiState.value.activePane
+        val targetDir = vfsManager.parentOf(hit.node.uri) ?: hit.node.uri
+        _uiState.update {
+            it.copy(
+                showSearch = false,
+                isFilterVisible = false,
+                filterQuery = ""
+            )
+        }
+        navigate(side, targetDir, recordHistory = true, highlightUri = hit.node.uri)
+    }
+
+    fun onItemClick(side: PaneSide, node: VfsNode) {
+        val state = _uiState.value
+        if (state.isMultiSelectMode && state.activePane == side) {
+            if (!node.isParentEntry) toggleSelection(side, node.uri)
+            return
+        }
+
+        if (state.activePane != side) activatePane(side)
+
+        if (node.isDirectory || node.isParentEntry) {
+            navigate(side, node.uri)
+            return
+        }
+
+        when (val type = FileTypeResolver.resolve(node.name)) {
+            ViewerType.ARCHIVE -> navigate(side, VfsUri.archive(node.uri))
+            ViewerType.TEXT, ViewerType.IMAGE, ViewerType.HEX -> {
+                _uiState.update { it.copy(activeViewer = ActiveViewer(node, type)) }
+            }
+
+            ViewerType.UNKNOWN -> {
+                _uiState.update { it.copy(dialog = FileDialogState.OpenWith(side, node)) }
+            }
+        }
+    }
+
+    fun openWithViewer(side: PaneSide, node: VfsNode, type: ViewerType) {
+        dismissDialog()
+        dismissContextSheet()
+        if (type == ViewerType.ARCHIVE) {
+            navigate(side, VfsUri.archive(node.uri))
+        } else {
+            _uiState.update { it.copy(activeViewer = ActiveViewer(node, type)) }
+        }
+    }
+
+    fun closeViewer() {
+        _uiState.update { it.copy(activeViewer = null) }
+        refreshAll(showSpinner = false)
+    }
+
+    fun enterMultiSelect(side: PaneSide, initialUri: VfsUri? = null) {
+        dismissContextSheet()
+        _uiState.update { state ->
+            val selection = initialUri?.let { setOf(it) } ?: emptySet()
+            state.copy(
+                activePane = side,
+                isMultiSelectMode = true,
+                leftPane = if (side == PaneSide.LEFT) state.leftPane.copy(selectedUris = selection)
+                else state.leftPane.copy(selectedUris = emptySet()),
+                rightPane = if (side == PaneSide.RIGHT) state.rightPane.copy(selectedUris = selection)
+                else state.rightPane.copy(selectedUris = emptySet())
+            )
+        }
+    }
+
+    fun exitMultiSelect() {
+        _uiState.update {
+            it.copy(
+                isMultiSelectMode = false,
+                leftPane = it.leftPane.copy(selectedUris = emptySet()),
+                rightPane = it.rightPane.copy(selectedUris = emptySet())
+            )
+        }
+    }
+
+    fun toggleSelection(side: PaneSide, uri: VfsUri) {
+        updatePane(side) { pane ->
+            val next =
+                if (uri in pane.selectedUris) pane.selectedUris - uri else pane.selectedUris + uri
+            pane.copy(selectedUris = next)
+        }
+    }
+
+    fun selectAllInActivePane() {
+        val side = _uiState.value.activePane
+        updatePane(side) { pane ->
+            val selectable = pane.entries.filterNot { it.isParentEntry }.map { it.uri }.toSet()
+            val next = if (pane.selectedUris.size == selectable.size) emptySet() else selectable
+            pane.copy(selectedUris = next)
+        }
+    }
+
+    fun selectedNodesInActivePane(): List<VfsNode> {
+        val pane = _uiState.value.activePaneState
+        return pane.entries.filter { it.uri in pane.selectedUris }
+    }
+
+    fun openDialog(dialog: FileDialogState) {
+        _uiState.update { it.copy(contextSheet = null, dialog = dialog) }
+    }
+
+    fun dismissDialog() {
+        _uiState.update { it.copy(dialog = FileDialogState.None) }
+    }
+
+    fun setSortMode(mode: SortMode) {
+        _uiState.update { it.copy(sortMode = mode, dialog = FileDialogState.None) }
+        refreshAll(showSpinner = false)
+    }
+
+    fun toggleShowHidden() {
+        _uiState.update { it.copy(showHidden = !it.showHidden) }
+        refreshAll(showSpinner = false)
+    }
+
+    fun deleteEntries(targets: List<VfsNode>) {
+        if (targets.isEmpty()) return
+        dismissDialog()
+        exitMultiSelect()
+        val app = getApplication<Application>()
+        FileTaskManager.launchTask(
+            context = app,
+            title = app.getString(R.string.task_deleting),
+            onComplete = { refreshAll(showSpinner = false) },
+            onError = {
+                refreshAll(showSpinner = false)
+                emitMessage(it.message ?: "Error")
+            },
+            onCancelled = {
+                refreshAll(showSpinner = false)
+                emitString(R.string.task_cancelled)
+            }
+        ) { report ->
+            targets.forEachIndexed { index, node ->
+                report(
+                    OperationProgress(
+                        currentItem = node.name,
+                        completedBytes = 0L,
+                        totalBytes = 0L,
+                        completedItems = index,
+                        totalItems = targets.size
+                    )
+                )
+                vfsManager.delete(node.uri)
+            }
+        }
+    }
+
+    fun copyToOppositePane(sourceSide: PaneSide, targets: List<VfsNode>) {
+        if (targets.isEmpty()) return
+        val destUri = _uiState.value.paneState(sourceSide.opposite()).uri
+        dismissContextSheet()
+        exitMultiSelect()
+        if (!vfsManager.isWritable(destUri)) {
+            emitString(R.string.msg_read_only)
+            return
+        }
+        val app = getApplication<Application>()
+        FileTaskManager.launchTask(
+            context = app,
+            title = app.getString(R.string.task_copying),
+            onComplete = { refreshAll(showSpinner = false) },
+            onError = {
+                refreshAll(showSpinner = false)
+                emitMessage(it.message ?: "Error")
+            },
+            onCancelled = {
+                refreshAll(showSpinner = false)
+                emitString(R.string.task_cancelled)
+            }
+        ) { report ->
+            val totalBytes = vfsManager.calculateTotalBytes(targets)
+            var doneBytes = 0L
+            for ((index, node) in targets.withIndex()) {
+                vfsManager.copyWithProgress(node, destUri) { name, delta ->
+                    doneBytes += delta
+                    report(
+                        OperationProgress(
+                            currentItem = name,
+                            completedBytes = doneBytes,
+                            totalBytes = totalBytes,
+                            completedItems = index,
+                            totalItems = targets.size
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun moveToOppositePane(sourceSide: PaneSide, targets: List<VfsNode>) {
+        if (targets.isEmpty()) return
+        val destUri = _uiState.value.paneState(sourceSide.opposite()).uri
+        dismissContextSheet()
+        exitMultiSelect()
+        if (!vfsManager.isWritable(destUri)) {
+            emitString(R.string.msg_read_only)
+            return
+        }
+        val app = getApplication<Application>()
+        FileTaskManager.launchTask(
+            context = app,
+            title = app.getString(R.string.task_moving),
+            onComplete = { refreshAll(showSpinner = false) },
+            onError = {
+                refreshAll(showSpinner = false)
+                emitMessage(it.message ?: "Error")
+            },
+            onCancelled = {
+                refreshAll(showSpinner = false)
+                emitString(R.string.task_cancelled)
+            }
+        ) { report ->
+            val totalBytes = vfsManager.calculateTotalBytes(targets)
+            var doneBytes = 0L
+            for ((index, node) in targets.withIndex()) {
+                vfsManager.moveWithProgress(node, destUri) { name, delta ->
+                    doneBytes += delta
+                    report(
+                        OperationProgress(
+                            currentItem = name,
+                            completedBytes = doneBytes,
+                            totalBytes = totalBytes,
+                            completedItems = index,
+                            totalItems = targets.size
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun compressEntries(
+        side: PaneSide,
+        targets: List<VfsNode>,
+        backend: CompressionBackend,
+        name: String,
+        algorithm: CompressionAlgorithm,
+        password: String?,
+        splitSizeBytes: Long?
+    ) {
+        if (targets.isEmpty() || name.isBlank()) return
+        val targetDir = _uiState.value.paneState(side).uri
+        dismissDialog()
+        exitMultiSelect()
+        if (!vfsManager.isWritable(targetDir)) {
+            emitString(R.string.msg_read_only)
+            return
+        }
+        val app = getApplication<Application>()
+        val request = CompressionRequest(
+            sources = targets,
+            targetDir = targetDir,
+            baseName = name.trim(),
+            algorithm = algorithm,
+            password = password,
+            splitSizeBytes = splitSizeBytes
+        )
+        FileTaskManager.launchTask(
+            context = app,
+            title = app.getString(R.string.task_compressing),
+            onComplete = { refreshAll(showSpinner = false) },
+            onError = {
+                refreshAll(showSpinner = false)
+                emitMessage(it.message ?: "Error")
+            },
+            onCancelled = {
+                refreshAll(showSpinner = false)
+                emitString(R.string.task_cancelled)
+            }
+        ) { report ->
+            backend.compress(request, vfsManager, report)
+        }
+    }
+
+    fun hideTaskDialog() = FileTaskManager.hideDialog()
+    fun showTaskDialog() = FileTaskManager.showDialog()
+    fun cancelCurrentTask() = FileTaskManager.cancelCurrentTask()
+
+    fun emitMessage(text: String) {
+        _messages.tryEmit(text)
+    }
+
+    private fun emitString(resId: Int) {
+        _messages.tryEmit(getApplication<Application>().getString(resId))
+    }
+
+    private fun updatePane(side: PaneSide, transform: (PaneState) -> PaneState) {
+        _uiState.update { state ->
+            if (side == PaneSide.LEFT) state.copy(leftPane = transform(state.leftPane))
+            else state.copy(rightPane = transform(state.rightPane))
+        }
+    }
+
+    private fun sortEntries(entries: List<VfsNode>, mode: SortMode): List<VfsNode> {
+        val comparator = when (mode) {
+            SortMode.NAME_ASC -> compareBy<VfsNode> { !it.isDirectory }.thenBy { it.name.lowercase() }
+            SortMode.NAME_DESC -> compareBy<VfsNode> { !it.isDirectory }.thenByDescending { it.name.lowercase() }
+            SortMode.SIZE_DESC -> compareBy<VfsNode> { !it.isDirectory }.thenByDescending { it.size }
+            SortMode.DATE_DESC -> compareBy<VfsNode> { !it.isDirectory }.thenByDescending { it.lastModified }
+        }
+        return entries.sortedWith(comparator)
+    }
+
+    fun navigate(side: PaneSide, uri: VfsUri, recordHistory: Boolean = true) {
+        val current = _uiState.value.paneState(side).uri
+        if (current == uri) {
+            refreshPane(side, showSpinner = false)
+            return
+        }
+        updatePane(side) { pane ->
+            val nextBack =
+                if (recordHistory) (pane.backStack + current).takeLast(50) else pane.backStack
+            pane.copy(
+                uri = uri,
+                backStack = nextBack,
+                forwardStack = if (recordHistory) emptyList() else pane.forwardStack,
+                selectedUris = emptySet(),
+                error = null
+            )
+        }
+        _uiState.update { it.copy(activePane = side, isMultiSelectMode = false) }
+        refreshPane(side, showSpinner = false)
+    }
+
+    fun navigateUp(side: PaneSide = _uiState.value.activePane) {
+        val parent = vfsManager.parentOf(_uiState.value.paneState(side).uri) ?: return
+        navigate(side, parent, recordHistory = true)
+    }
+
+    fun canNavigateUp(side: PaneSide = _uiState.value.activePane): Boolean {
+        return vfsManager.parentOf(_uiState.value.paneState(side).uri) != null
+    }
+
+    fun toggleFilter() {
+        _uiState.update {
+            val nextVisible = !it.isFilterVisible
+            it.copy(
+                isFilterVisible = nextVisible,
+                filterQuery = if (nextVisible) it.filterQuery else ""
+            )
+        }
+    }
+
+    fun openFilter() {
+        _uiState.update { it.copy(isFilterVisible = true) }
+    }
+
+    fun updateFilterQuery(query: String) {
+        _uiState.update { it.copy(filterQuery = query) }
+    }
+
+    fun bookmarkCurrentDirectory() {
+        val currentUri = _uiState.value.activePaneState.uri
+        val name = currentUri.displayPath().trimEnd('/').substringAfterLast('/').ifEmpty { "/" }
+        addBookmark(VfsNode(uri = currentUri, name = name, isDirectory = true))
+    }
+
+    fun setCurrentAsHome() {
+        val uri = _uiState.value.activePaneState.uri
+        settingsPrefs.edit().putString(KEY_HOME_URI, uri.toUriString()).apply()
+        _uiState.update { it.copy(homeUri = uri) }
+        emitString(R.string.msg_home_updated)
+    }
+
+    fun selectAllAndEnterMultiSelect() {
+        val side = _uiState.value.activePane
+        val pane = _uiState.value.displayedPaneState(side)
+        val selectable = pane.entries.filterNot { it.isParentEntry }.map { it.uri }.toSet()
+        _uiState.update { state ->
+            state.copy(
+                isMultiSelectMode = true,
+                leftPane = if (side == PaneSide.LEFT) state.leftPane.copy(selectedUris = selectable)
+                else state.leftPane.copy(selectedUris = emptySet()),
+                rightPane = if (side == PaneSide.RIGHT) state.rightPane.copy(selectedUris = selectable)
+                else state.rightPane.copy(selectedUris = emptySet())
+            )
+        }
+    }
+
+    fun openSearch() {
+        _uiState.update {
+            it.copy(
+                showSearch = true,
+                searchHistory = searchHistoryStore.load()
+            )
+        }
+    }
+
+    fun closeSearch() {
+        stopSearch()
+        _uiState.update { it.copy(showSearch = false) }
+    }
+
+    fun startSearch(request: SearchRequest) {
+        stopSearch()
+        val recordedQuery = request.nameQuery.ifBlank { request.contentQuery }
+        val updatedHistory = searchHistoryStore.record(recordedQuery)
+        _uiState.update {
+            it.copy(
+                searchHistory = updatedHistory,
+                searchProgress = SearchProgressState(isRunning = true)
+            )
+        }
+        searchJob = viewModelScope.launch {
+            runCatching {
+                searchEngine.search(request).collect { progress ->
+                    _uiState.update { it.copy(searchProgress = progress) }
+                }
+            }.onFailure { err ->
+                val msg = if (err is java.util.regex.PatternSyntaxException) {
+                    getApplication<Application>().getString(R.string.search_invalid_regex)
+                } else {
+                    err.message ?: "Error"
+                }
+                _uiState.update {
+                    it.copy(searchProgress = it.searchProgress.copy(isRunning = false, error = msg))
+                }
+            }
+        }
+    }
+
+    fun stopSearch() {
+        searchJob?.cancel()
+        searchJob = null
+        _uiState.update {
+            it.copy(searchProgress = it.searchProgress.copy(isRunning = false))
+        }
+    }
+
+    fun clearSearchHistory() {
+        searchHistoryStore.clear()
+        _uiState.update { it.copy(searchHistory = emptyList()) }
+    }
+
+    fun openSearchHit(hit: SearchHit) {
+        stopSearch()
+        val side = _uiState.value.activePane
+        _uiState.update { it.copy(showSearch = false) }
+        onItemClick(side, hit.node)
+    }
+
+    override fun onCleared() {
+        stopSearch()
+        backendManager.close()
+    }
+
+    companion object {
+        private const val KEY_BOOKMARKS = "custom_bookmarks"
+        private const val KEY_HOME_URI = "home_uri"
+        private const val KEY_NAV_HISTORY = "nav_history"
+    }
+}

@@ -1,0 +1,171 @@
+package dev.cubewhy.freefilemanager.ui.screen
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import dev.cubewhy.freefilemanager.R
+import dev.cubewhy.freefilemanager.backend.BackendMode
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    selectedMode: BackendMode,
+    availability: Map<BackendMode, Boolean>,
+    onSelectMode: (BackendMode) -> Unit,
+    onBack: () -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    val selectedLabel = backendTitle(selectedMode)
+    val selectedDesc = backendDescription(selectedMode)
+    val isAvailable = availability[selectedMode] ?: (selectedMode == BackendMode.NO_ROOT)
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.settings_title)) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.cd_back)
+                        )
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.settings_backend_section),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+
+            ExposedDropdownMenuBox(
+                expanded = expanded,
+                onExpandedChange = { expanded = !expanded }
+            ) {
+                OutlinedTextField(
+                    value = selectedLabel,
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text(stringResource(R.string.backend_select_label)) },
+                    trailingIcon = {
+                        ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
+                    },
+                    modifier = Modifier
+                        .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                        .fillMaxWidth()
+                )
+                ExposedDropdownMenu(
+                    expanded = expanded,
+                    onDismissRequest = { expanded = false }
+                ) {
+                    BackendMode.entries.forEach { mode ->
+                        val modeAvailable = availability[mode] ?: (mode == BackendMode.NO_ROOT)
+                        DropdownMenuItem(
+                            text = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = backendTitle(mode),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (modeAvailable) {
+                                            stringResource(R.string.backend_status_available)
+                                        } else {
+                                            stringResource(R.string.backend_status_unavailable)
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (modeAvailable) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.error
+                                        }
+                                    )
+                                }
+                            },
+                            onClick = {
+                                expanded = false
+                                onSelectMode(mode)
+                            }
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = if (isAvailable) {
+                        stringResource(R.string.backend_status_available)
+                    } else {
+                        stringResource(R.string.backend_status_unavailable)
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (isAvailable) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    }
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = selectedDesc,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun backendTitle(mode: BackendMode): String = when (mode) {
+    BackendMode.NO_ROOT -> stringResource(R.string.backend_no_root)
+    BackendMode.ROOT -> stringResource(R.string.backend_root)
+    BackendMode.SHIZUKU -> stringResource(R.string.backend_shizuku)
+}
+
+@Composable
+private fun backendDescription(mode: BackendMode): String = when (mode) {
+    BackendMode.NO_ROOT -> stringResource(R.string.backend_no_root_desc)
+    BackendMode.ROOT -> stringResource(R.string.backend_root_desc)
+    BackendMode.SHIZUKU -> stringResource(R.string.backend_shizuku_desc)
+}

@@ -1,0 +1,1208 @@
+package dev.cubewhy.freefilemanager.ui.screen
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.os.Environment
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.automirrored.filled.MenuOpen
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderZip
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Inbox
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SdStorage
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Usb
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import dev.cubewhy.freefilemanager.R
+import dev.cubewhy.freefilemanager.task.ActiveTaskState
+import dev.cubewhy.freefilemanager.task.FileTaskManager
+import dev.cubewhy.freefilemanager.ui.components.ChmodDialog
+import dev.cubewhy.freefilemanager.ui.components.CompressDialog
+import dev.cubewhy.freefilemanager.ui.components.ConfirmDeleteDialog
+import dev.cubewhy.freefilemanager.ui.components.CreateEntryDialog
+import dev.cubewhy.freefilemanager.ui.components.FileConflictDialog
+import dev.cubewhy.freefilemanager.ui.components.FileContextBottomSheet
+import dev.cubewhy.freefilemanager.ui.components.FilePane
+import dev.cubewhy.freefilemanager.ui.components.GoToPathDialog
+import dev.cubewhy.freefilemanager.ui.components.HistoryBookmarksBottomSheet
+import dev.cubewhy.freefilemanager.ui.components.OpenWithDialog
+import dev.cubewhy.freefilemanager.ui.components.PredictiveBackContainer
+import dev.cubewhy.freefilemanager.ui.components.QuickSheetTab
+import dev.cubewhy.freefilemanager.ui.components.SortDialog
+import dev.cubewhy.freefilemanager.ui.components.TaskProgressDialog
+import dev.cubewhy.freefilemanager.ui.state.FileDialogState
+import dev.cubewhy.freefilemanager.ui.state.FileManagerViewModel
+import dev.cubewhy.freefilemanager.ui.state.PaneSide
+import dev.cubewhy.freefilemanager.util.ByteSizeFormatter
+import dev.cubewhy.freefilemanager.vfs.DiskUsage
+import dev.cubewhy.freefilemanager.vfs.VfsUri
+import dev.cubewhy.freefilemanager.viewer.HexViewerScreen
+import dev.cubewhy.freefilemanager.viewer.ImageViewerScreen
+import dev.cubewhy.freefilemanager.viewer.TextEditorScreen
+import dev.cubewhy.freefilemanager.viewer.ViewerType
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun FreeFileManagerScreen(
+    viewModel: FileManagerViewModel,
+    modifier: Modifier = Modifier
+) {
+    val uiState by viewModel.uiState.collectAsState()
+    val activeTask by viewModel.taskState.collectAsState()
+    val pendingConflict by viewModel.pendingConflict.collectAsState()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+
+    var topMenuExpanded by remember { mutableStateOf(false) }
+    var drawerMenuExpanded by remember { mutableStateOf(false) }
+    val filterFocusRequester = remember { FocusRequester() }
+
+    val mountExternalLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            viewModel.mountExternalStorage(treeUri)
+        }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        FileTaskManager.setAppForeground(true)
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        FileTaskManager.setAppForeground(false)
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshBackendAvailability()
+        viewModel.refreshAll(showSpinner = false)
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.messages.collect { message ->
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    LaunchedEffect(drawerState.isOpen) {
+        if (drawerState.isOpen) {
+            viewModel.refreshDrawerDiskUsages()
+        }
+    }
+
+    LaunchedEffect(uiState.isFilterVisible) {
+        if (uiState.isFilterVisible) {
+            runCatching { filterFocusRequester.requestFocus() }
+        }
+    }
+
+    val activePaneState = uiState.activePaneState
+    val hasOverlay = uiState.showSettings || uiState.showSearch || uiState.activeViewer != null
+
+    PredictiveBackHandler(enabled = !hasOverlay && drawerState.isOpen) { events ->
+        try {
+            events.collect {}
+            scope.launch { drawerState.close() }
+        } catch (_: CancellationException) {
+        }
+    }
+
+    PredictiveBackHandler(enabled = !hasOverlay && !drawerState.isOpen && uiState.isMultiSelectMode) { events ->
+        try {
+            events.collect {}
+            viewModel.exitMultiSelect()
+        } catch (_: CancellationException) {
+        }
+    }
+
+    PredictiveBackHandler(
+        enabled = !hasOverlay && !drawerState.isOpen && !uiState.isMultiSelectMode && uiState.isFilterVisible
+    ) { events ->
+        try {
+            events.collect {}
+            viewModel.toggleFilter()
+        } catch (_: CancellationException) {
+        }
+    }
+
+    PredictiveBackHandler(
+        enabled = !hasOverlay &&
+                !drawerState.isOpen &&
+                !uiState.isMultiSelectMode &&
+                !uiState.isFilterVisible &&
+                activePaneState.canGoBack
+    ) { events ->
+        try {
+            events.collect {}
+            viewModel.navigateBack()
+        } catch (_: CancellationException) {
+        }
+    }
+
+    val storageRoot = Environment.getExternalStorageDirectory().absolutePath
+    val internalUri = remember(storageRoot) { VfsUri.local(storageRoot) }
+    val rootUri = remember { VfsUri.local("/") }
+
+    val pathScrollState = rememberScrollState()
+    val statsScrollState = rememberScrollState()
+    val swipeUpThresholdPx = with(density) { 28.dp.toPx() }
+
+    val openGoToPathDialog = {
+        viewModel.openDialog(
+            FileDialogState.GoToPath(
+                pane = uiState.activePane,
+                initialPath = activePaneState.uri.displayPath()
+            )
+        )
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        ModalNavigationDrawer(
+            modifier = Modifier.fillMaxSize(),
+            drawerState = drawerState,
+            drawerContent = {
+                ModalDrawerSheet(modifier = Modifier.width(280.dp)) {
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(onClick = { scope.launch { drawerState.close() } }) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.MenuOpen,
+                                    contentDescription = stringResource(R.string.cd_close_drawer)
+                                )
+                            }
+                            Text(
+                                text = stringResource(R.string.drawer_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Box {
+                                IconButton(onClick = { drawerMenuExpanded = true }) {
+                                    Icon(
+                                        Icons.Default.Menu,
+                                        contentDescription = stringResource(R.string.cd_drawer_menu)
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = drawerMenuExpanded,
+                                    onDismissRequest = { drawerMenuExpanded = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        leadingIcon = {
+                                            Icon(Icons.Default.Usb, contentDescription = null)
+                                        },
+                                        text = { Text(stringResource(R.string.action_mount_external)) },
+                                        onClick = {
+                                            drawerMenuExpanded = false
+                                            mountExternalLauncher.launch(null)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        HorizontalDivider()
+
+                        NavigationDrawerItem(
+                            icon = { Icon(Icons.Default.Home, contentDescription = null) },
+                            label = {
+                                Column {
+                                    Text(stringResource(R.string.bookmark_home))
+                                    Text(
+                                        text = uiState.homeUri.displayPath(),
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            },
+                            selected = false,
+                            onClick = {
+                                viewModel.navigate(uiState.activePane, uiState.homeUri)
+                                scope.launch { drawerState.close() }
+                            }
+                        )
+
+                        NavigationDrawerItem(
+                            icon = { Icon(Icons.Default.Inbox, contentDescription = null) },
+                            label = { Text(stringResource(R.string.bookmark_shared_temp)) },
+                            selected = false,
+                            onClick = {
+                                viewModel.navigate(uiState.activePane, viewModel.sharedTempUri)
+                                scope.launch { drawerState.close() }
+                            }
+                        )
+
+                        NavigationDrawerItem(
+                            icon = { Icon(Icons.Default.Folder, contentDescription = null) },
+                            label = {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Text(stringResource(R.string.bookmark_internal_storage))
+                                    uiState.partitionUsages[internalUri]?.let { usage ->
+                                        PartitionUsageBar(usage = usage)
+                                    }
+                                }
+                            },
+                            selected = false,
+                            onClick = {
+                                viewModel.navigate(uiState.activePane, internalUri)
+                                scope.launch { drawerState.close() }
+                            }
+                        )
+
+                        NavigationDrawerItem(
+                            icon = { Icon(Icons.Default.Folder, contentDescription = null) },
+                            label = {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Text(stringResource(R.string.bookmark_root))
+                                    uiState.partitionUsages[rootUri]?.let { usage ->
+                                        PartitionUsageBar(usage = usage)
+                                    }
+                                }
+                            },
+                            selected = false,
+                            onClick = {
+                                viewModel.navigate(uiState.activePane, rootUri)
+                                scope.launch { drawerState.close() }
+                            }
+                        )
+
+                        if (uiState.mountedStorages.isNotEmpty()) {
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                            Text(
+                                text = stringResource(R.string.drawer_external_storage_section),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                            )
+                            uiState.mountedStorages.forEach { storage ->
+                                NavigationDrawerItem(
+                                    icon = { Icon(Icons.Default.SdStorage, contentDescription = null) },
+                                    label = {
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            Text(
+                                                text = storage.label,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = storage.rootVfsUri.displayPath(),
+                                                fontSize = 10.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            uiState.partitionUsages[storage.rootVfsUri]?.let { usage ->
+                                                PartitionUsageBar(usage = usage)
+                                            }
+                                        }
+                                    },
+                                    selected = false,
+                                    badge = {
+                                        IconButton(
+                                            onClick = { viewModel.unmountExternalStorage(storage) },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Close,
+                                                contentDescription = stringResource(R.string.action_unmount),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        viewModel.navigate(uiState.activePane, storage.rootVfsUri)
+                                        scope.launch { drawerState.close() }
+                                    }
+                                )
+                            }
+                        }
+
+                        if (uiState.bookmarks.isNotEmpty()) {
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                            Text(
+                                text = stringResource(R.string.bookmarks_custom_section),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                            )
+                            uiState.bookmarks.forEach { bookmark ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 2.dp)
+                                        .combinedClickable(
+                                            onClick = {
+                                                scope.launch { drawerState.close() }
+                                                viewModel.openBookmark(bookmark)
+                                            },
+                                            onLongClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                scope.launch { drawerState.close() }
+                                                viewModel.openQuickSheet(
+                                                    tab = QuickSheetTab.BOOKMARKS,
+                                                    preselectedBookmark = bookmark.uri
+                                                )
+                                            }
+                                        )
+                                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = if (bookmark.isDirectory) {
+                                                Icons.Default.Folder
+                                            } else {
+                                                Icons.AutoMirrored.Filled.InsertDriveFile
+                                            },
+                                            contentDescription = null,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Text(
+                                            text = bookmark.label,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(
+                                            onClick = { viewModel.removeBookmark(bookmark) },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Close,
+                                                contentDescription = stringResource(R.string.action_delete),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                        NavigationDrawerItem(
+                            icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                            label = { Text(stringResource(R.string.action_settings)) },
+                            selected = false,
+                            onClick = {
+                                scope.launch { drawerState.close() }
+                                viewModel.openSettings()
+                            }
+                        )
+                    }
+                }
+            }
+        ) {
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                topBar = {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shadowElevation = 2.dp
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .statusBarsPadding()
+                                    .heightIn(min = 52.dp)
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (uiState.isMultiSelectMode) {
+                                    IconButton(onClick = { viewModel.exitMultiSelect() }) {
+                                        Icon(
+                                            Icons.Default.Close,
+                                            contentDescription = stringResource(R.string.action_cancel)
+                                        )
+                                    }
+                                    Text(
+                                        text = stringResource(
+                                            R.string.msg_selected_count,
+                                            activePaneState.selectedUris.size
+                                        ),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                } else {
+                                    IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                                        Icon(
+                                            Icons.Default.Menu,
+                                            contentDescription = stringResource(R.string.cd_open_drawer)
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .combinedClickable(
+                                                onClick = openGoToPathDialog,
+                                                onLongClick = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    val cm = context.getSystemService(ClipboardManager::class.java)
+                                                    cm?.setPrimaryClip(
+                                                        ClipData.newPlainText(
+                                                            "path",
+                                                            activePaneState.uri.displayPath()
+                                                        )
+                                                    )
+                                                    viewModel.emitStringMessage(R.string.msg_path_copied)
+                                                }
+                                            )
+                                            .pointerInput(pathScrollState) {
+                                                awaitPointerEventScope {
+                                                    while (true) {
+                                                        val event = awaitPointerEvent()
+                                                        if (event.type == PointerEventType.Scroll) {
+                                                            val delta = event.changes.firstOrNull()?.scrollDelta
+                                                            if (delta != null) {
+                                                                val offset = if (delta.x != 0f) delta.x else delta.y
+                                                                if (offset != 0f) {
+                                                                    scope.launch {
+                                                                        pathScrollState.scrollBy(offset * 48f)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.horizontalScroll(pathScrollState),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = activePaneState.uri.displayPath(),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1
+                                            )
+                                        }
+                                        val statsText = activePaneState.diskUsage?.let { disk ->
+                                            stringResource(
+                                                R.string.topbar_stats_with_disk,
+                                                activePaneState.folderCount,
+                                                activePaneState.fileCount,
+                                                ByteSizeFormatter.format(disk.usedBytes),
+                                                ByteSizeFormatter.format(disk.totalBytes),
+                                                disk.usedPercent
+                                            )
+                                        } ?: stringResource(
+                                            R.string.topbar_stats_no_disk,
+                                            activePaneState.folderCount,
+                                            activePaneState.fileCount
+                                        )
+                                        Row(
+                                            modifier = Modifier.horizontalScroll(statsScrollState),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = statsText,
+                                                fontSize = 10.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Box {
+                                    IconButton(onClick = { topMenuExpanded = true }) {
+                                        Icon(
+                                            Icons.Default.Menu,
+                                            contentDescription = stringResource(R.string.cd_topbar_menu)
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = topMenuExpanded,
+                                        onDismissRequest = { topMenuExpanded = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null) },
+                                            text = { Text(stringResource(R.string.action_refresh)) },
+                                            onClick = {
+                                                topMenuExpanded = false
+                                                viewModel.refreshAll(showSpinner = true)
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                            text = { Text(stringResource(R.string.action_search)) },
+                                            onClick = {
+                                                topMenuExpanded = false
+                                                viewModel.openSearch()
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            leadingIcon = { Icon(Icons.Default.SelectAll, contentDescription = null) },
+                                            text = { Text(stringResource(R.string.action_select_all)) },
+                                            onClick = {
+                                                topMenuExpanded = false
+                                                viewModel.selectAllAndEnterMultiSelect()
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            leadingIcon = { Icon(Icons.Default.FilterList, contentDescription = null) },
+                                            text = { Text(stringResource(R.string.action_filter)) },
+                                            trailingIcon = if (uiState.isFilterVisible) {
+                                                { Icon(Icons.Default.Check, contentDescription = null) }
+                                            } else null,
+                                            onClick = {
+                                                topMenuExpanded = false
+                                                viewModel.toggleFilter()
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null) },
+                                            text = { Text(stringResource(R.string.action_sort)) },
+                                            onClick = {
+                                                topMenuExpanded = false
+                                                viewModel.openDialog(FileDialogState.Sort)
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            leadingIcon = { Icon(Icons.Default.Visibility, contentDescription = null) },
+                                            text = { Text(stringResource(R.string.action_hidden_files)) },
+                                            trailingIcon = if (uiState.showHidden) {
+                                                { Icon(Icons.Default.Check, contentDescription = null) }
+                                            } else null,
+                                            onClick = {
+                                                topMenuExpanded = false
+                                                viewModel.toggleShowHidden()
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            leadingIcon = { Icon(Icons.Default.BookmarkAdd, contentDescription = null) },
+                                            text = { Text(stringResource(R.string.action_add_bookmark)) },
+                                            onClick = {
+                                                topMenuExpanded = false
+                                                viewModel.bookmarkCurrentDirectory()
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            leadingIcon = { Icon(Icons.Default.Home, contentDescription = null) },
+                                            text = { Text(stringResource(R.string.action_set_home)) },
+                                            onClick = {
+                                                topMenuExpanded = false
+                                                viewModel.setCurrentAsHome()
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            leadingIcon = { Icon(Icons.Default.SwapHoriz, contentDescription = null) },
+                                            text = { Text(stringResource(R.string.action_swap_windows)) },
+                                            onClick = {
+                                                topMenuExpanded = false
+                                                viewModel.swapPanes()
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        AnimatedVisibility(visible = uiState.isFilterVisible) {
+                            Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                                OutlinedTextField(
+                                    value = uiState.filterQuery,
+                                    onValueChange = { viewModel.updateFilterQuery(it) },
+                                    placeholder = { Text(stringResource(R.string.filter_placeholder)) },
+                                    singleLine = true,
+                                    trailingIcon = {
+                                        IconButton(onClick = { viewModel.toggleFilter() }) {
+                                            Icon(
+                                                Icons.Default.Close,
+                                                contentDescription = stringResource(R.string.action_cancel)
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                        .focusRequester(filterFocusRequester)
+                                )
+                            }
+                        }
+
+                        val hiddenTask = activeTask?.takeIf { it.isHidden }
+                        if (hiddenTask != null) {
+                            BackgroundTaskBanner(
+                                task = hiddenTask,
+                                onExpand = { viewModel.showTaskDialog() },
+                                onCancel = { viewModel.cancelCurrentTask() }
+                            )
+                        }
+                    }
+                },
+                bottomBar = {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        tonalElevation = 3.dp,
+                        modifier = Modifier.pointerInput(swipeUpThresholdPx) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(
+                                    requireUnconsumed = false,
+                                    pass = PointerEventPass.Initial
+                                )
+                                val startPos = down.position
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                        ?: break
+                                    if (!change.pressed) break
+                                    val dx = change.position.x - startPos.x
+                                    val dy = change.position.y - startPos.y
+                                    if (dy < -swipeUpThresholdPx && abs(dy) > abs(dx) * 1.5f) {
+                                        change.consume()
+                                        viewModel.openQuickSheet(QuickSheetTab.HISTORY)
+                                        break
+                                    }
+                                }
+                            }
+                        }
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding(),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 4.dp)
+                                    .width(28.dp)
+                                    .height(3.dp)
+                                    .background(
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
+                                        shape = RoundedCornerShape(50)
+                                    )
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(46.dp),
+                                horizontalArrangement = Arrangement.SpaceAround,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (uiState.isMultiSelectMode) {
+                                    val selected = viewModel.selectedNodesInActivePane()
+                                    val directionIcon = if (uiState.activePane == PaneSide.LEFT) {
+                                        Icons.AutoMirrored.Filled.ArrowForward
+                                    } else {
+                                        Icons.AutoMirrored.Filled.ArrowBack
+                                    }
+                                    BottomActionItem(
+                                        icon = Icons.Default.SelectAll,
+                                        contentDescription = stringResource(R.string.action_select_all)
+                                    ) { viewModel.selectAllInActivePane() }
+                                    BottomActionItem(
+                                        icon = Icons.Default.ContentCopy,
+                                        badgeIcon = directionIcon,
+                                        contentDescription = stringResource(R.string.action_copy)
+                                    ) { viewModel.copyToOppositePane(uiState.activePane, selected) }
+                                    BottomActionItem(
+                                        icon = Icons.AutoMirrored.Filled.DriveFileMove,
+                                        badgeIcon = directionIcon,
+                                        contentDescription = stringResource(R.string.action_move)
+                                    ) { viewModel.moveToOppositePane(uiState.activePane, selected) }
+                                    BottomActionItem(
+                                        icon = Icons.Default.FolderZip,
+                                        contentDescription = stringResource(R.string.action_compress)
+                                    ) {
+                                        if (selected.isNotEmpty()) {
+                                            viewModel.openDialog(
+                                                FileDialogState.Compress(uiState.activePane, selected)
+                                            )
+                                        }
+                                    }
+                                    BottomActionItem(
+                                        icon = Icons.Default.Delete,
+                                        contentDescription = stringResource(R.string.action_delete)
+                                    ) {
+                                        if (selected.isNotEmpty()) {
+                                            viewModel.openDialog(
+                                                FileDialogState.DeleteConfirm(uiState.activePane, selected)
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    BottomActionItem(
+                                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = stringResource(R.string.action_back),
+                                        enabled = activePaneState.canGoBack,
+                                        onLongClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            openGoToPathDialog()
+                                        }
+                                    ) { viewModel.navigateBack() }
+                                    BottomActionItem(
+                                        icon = Icons.AutoMirrored.Filled.ArrowForward,
+                                        contentDescription = stringResource(R.string.action_forward),
+                                        enabled = activePaneState.canGoForward
+                                    ) { viewModel.navigateForward() }
+                                    BottomActionItem(
+                                        icon = Icons.Default.CreateNewFolder,
+                                        contentDescription = stringResource(R.string.action_new)
+                                    ) { viewModel.openDialog(FileDialogState.Create(uiState.activePane)) }
+                                    BottomActionItem(
+                                        icon = Icons.Default.SwapHoriz,
+                                        contentDescription = stringResource(R.string.action_swap),
+                                        onLongClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            viewModel.openFilter()
+                                        }
+                                    ) { viewModel.swapPanes() }
+                                    BottomActionItem(
+                                        icon = Icons.Default.ArrowUpward,
+                                        contentDescription = stringResource(R.string.action_up),
+                                        enabled = viewModel.canNavigateUp(),
+                                        onLongClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            openGoToPathDialog()
+                                        }
+                                    ) { viewModel.navigateUp() }
+                                }
+                            }
+                        }
+                    }
+                }
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    FilePane(
+                        modifier = Modifier.weight(1f),
+                        state = uiState.displayedPaneState(PaneSide.LEFT),
+                        isActive = uiState.activePane == PaneSide.LEFT,
+                        isMultiSelectMode = uiState.isMultiSelectMode,
+                        onActivate = { viewModel.activatePane(PaneSide.LEFT) },
+                        onRefresh = { viewModel.refreshPane(PaneSide.LEFT, showSpinner = true) },
+                        onItemClick = { viewModel.onItemClick(PaneSide.LEFT, it) },
+                        onItemContextMenu = { viewModel.showContextSheet(PaneSide.LEFT, it) },
+                        onSelectionChange = { viewModel.setSelection(PaneSide.LEFT, it) },
+                        onHighlightConsumed = { viewModel.clearHighlight(PaneSide.LEFT) }
+                    )
+
+                    VerticalDivider(
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+
+                    FilePane(
+                        modifier = Modifier.weight(1f),
+                        state = uiState.displayedPaneState(PaneSide.RIGHT),
+                        isActive = uiState.activePane == PaneSide.RIGHT,
+                        isMultiSelectMode = uiState.isMultiSelectMode,
+                        onActivate = { viewModel.activatePane(PaneSide.RIGHT) },
+                        onRefresh = { viewModel.refreshPane(PaneSide.RIGHT, showSpinner = true) },
+                        onItemClick = { viewModel.onItemClick(PaneSide.RIGHT, it) },
+                        onItemContextMenu = { viewModel.showContextSheet(PaneSide.RIGHT, it) },
+                        onSelectionChange = { viewModel.setSelection(PaneSide.RIGHT, it) },
+                        onHighlightConsumed = { viewModel.clearHighlight(PaneSide.RIGHT) }
+                    )
+                }
+            }
+        }
+
+        if (uiState.showSettings) {
+            PredictiveBackContainer(onBack = { viewModel.closeSettings() }) {
+                SettingsScreen(
+                    selectedMode = uiState.backendMode,
+                    availability = uiState.backendAvailability,
+                    onSelectMode = { viewModel.selectBackendMode(it) },
+                    onBack = { viewModel.closeSettings() }
+                )
+            }
+        }
+
+        if (uiState.showSearch) {
+            PredictiveBackContainer(onBack = { viewModel.closeSearch() }) {
+                SearchScreen(
+                    rootUri = uiState.activePaneState.uri,
+                    includeHidden = uiState.showHidden,
+                    history = uiState.searchHistory,
+                    progress = uiState.searchProgress,
+                    onStartSearch = { viewModel.startSearch(it) },
+                    onStopSearch = { viewModel.stopSearch() },
+                    onRemoveHistoryItem = { viewModel.removeSearchHistoryItem(it) },
+                    onClearHistory = { viewModel.clearSearchHistory() },
+                    onOpenHit = { viewModel.openSearchHit(it) },
+                    onLocateHit = { viewModel.locateSearchHit(it) },
+                    onBack = { viewModel.closeSearch() }
+                )
+            }
+        }
+
+        val activeViewer = uiState.activeViewer
+        if (activeViewer != null) {
+            PredictiveBackContainer(onBack = { viewModel.closeViewer() }) {
+                when (activeViewer.type) {
+                    ViewerType.TEXT -> TextEditorScreen(
+                        node = activeViewer.node,
+                        vfsManager = viewModel.vfsManager,
+                        onClose = { viewModel.closeViewer() },
+                        onMessage = { viewModel.emitMessage(it) }
+                    )
+                    ViewerType.HEX -> HexViewerScreen(
+                        node = activeViewer.node,
+                        vfsManager = viewModel.vfsManager,
+                        onClose = { viewModel.closeViewer() },
+                        onMessage = { viewModel.emitMessage(it) }
+                    )
+                    ViewerType.IMAGE -> ImageViewerScreen(
+                        node = activeViewer.node,
+                        vfsManager = viewModel.vfsManager,
+                        onClose = { viewModel.closeViewer() }
+                    )
+                    else -> viewModel.closeViewer()
+                }
+            }
+        }
+    }
+
+    val conflict = pendingConflict
+    if (conflict != null) {
+        FileConflictDialog(
+            prompt = conflict,
+            onDecision = { viewModel.submitConflictDecision(it) },
+            onCancelTask = { viewModel.cancelCurrentTask() }
+        )
+    } else {
+        val visibleTask = activeTask?.takeIf { !it.isHidden }
+        if (visibleTask != null) {
+            TaskProgressDialog(
+                task = visibleTask,
+                onHide = { viewModel.hideTaskDialog() },
+                onCancel = { viewModel.cancelCurrentTask() }
+            )
+        }
+    }
+
+    if (uiState.showQuickSheet) {
+        HistoryBookmarksBottomSheet(
+            initialTab = uiState.quickSheetInitialTab,
+            preselectedBookmarkUri = uiState.quickSheetPreselectedBookmark,
+            history = uiState.navigationHistory,
+            bookmarks = uiState.bookmarks,
+            onDismiss = { viewModel.dismissQuickSheet() },
+            onNavigateHistory = { uri -> viewModel.navigate(uiState.activePane, uri) },
+            onRemoveHistoryItem = { uri -> viewModel.removeNavigationHistoryItem(uri) },
+            onClearHistory = { viewModel.clearNavigationHistory() },
+            onOpenBookmark = { bookmark -> viewModel.openBookmark(bookmark) },
+            onDeleteBookmarks = { uris -> viewModel.removeBookmarks(uris) }
+        )
+    }
+
+    uiState.contextSheet?.let { sheet ->
+        FileContextBottomSheet(
+            pane = sheet.pane,
+            node = sheet.node,
+            canChangePermissions = viewModel.vfsManager.supportsChmod(sheet.node.uri),
+            onDismiss = { viewModel.dismissContextSheet() },
+            onCopy = { viewModel.copyToOppositePane(sheet.pane, listOf(sheet.node)) },
+            onMove = { viewModel.moveToOppositePane(sheet.pane, listOf(sheet.node)) },
+            onDelete = {
+                viewModel.openDialog(FileDialogState.DeleteConfirm(sheet.pane, listOf(sheet.node)))
+            },
+            onMultiSelect = { viewModel.enterMultiSelect(sheet.pane, sheet.node.uri) },
+            onOpenWith = {
+                viewModel.openDialog(FileDialogState.OpenWith(sheet.pane, sheet.node))
+            },
+            onCompress = {
+                viewModel.openDialog(FileDialogState.Compress(sheet.pane, listOf(sheet.node)))
+            },
+            onPermissions = {
+                viewModel.openDialog(FileDialogState.Chmod(sheet.node))
+            },
+            onAddBookmark = {
+                viewModel.dismissContextSheet()
+                viewModel.addBookmark(sheet.node)
+            },
+            onShare = { viewModel.shareNode(sheet.node) }
+        )
+    }
+
+    when (val dialog = uiState.dialog) {
+        FileDialogState.None -> Unit
+        is FileDialogState.Create -> CreateEntryDialog(
+            existingEntries = uiState.paneState(dialog.pane).entries,
+            onValidatePath = { input -> viewModel.validateCreatePath(dialog.pane, input) },
+            onDismiss = { viewModel.dismissDialog() },
+            onCreate = { name, isDir -> viewModel.createEntry(dialog.pane, name, isDir) }
+        )
+        is FileDialogState.DeleteConfirm -> ConfirmDeleteDialog(
+            count = dialog.targets.size,
+            onDismiss = { viewModel.dismissDialog() },
+            onConfirm = { viewModel.deleteEntries(dialog.targets) }
+        )
+        is FileDialogState.OpenWith -> OpenWithDialog(
+            node = dialog.node,
+            onDismiss = { viewModel.dismissDialog() },
+            onSelectViewer = { type -> viewModel.openWithViewer(dialog.pane, dialog.node, type) },
+            onOpenWithSystem = { viewModel.openWithSystem(dialog.node) }
+        )
+        is FileDialogState.Compress -> CompressDialog(
+            defaultName = if (dialog.targets.size == 1) dialog.targets.first().name else "archive",
+            backends = viewModel.compressionRegistry.allBackends(),
+            onDismiss = { viewModel.dismissDialog() },
+            onConfirm = { backend, name, algorithm, password, splitBytes ->
+                viewModel.compressEntries(
+                    side = dialog.pane,
+                    targets = dialog.targets,
+                    backend = backend,
+                    name = name,
+                    algorithm = algorithm,
+                    password = password,
+                    splitSizeBytes = splitBytes
+                )
+            }
+        )
+        is FileDialogState.Chmod -> ChmodDialog(
+            node = dialog.node,
+            onDismiss = { viewModel.dismissDialog() },
+            onConfirm = { mode, recursive -> viewModel.chmodEntry(dialog.node, mode, recursive) }
+        )
+        is FileDialogState.GoToPath -> GoToPathDialog(
+            initialPath = dialog.initialPath,
+            onDismiss = { viewModel.dismissDialog() },
+            onConfirm = { input -> viewModel.goToPath(dialog.pane, input) }
+        )
+        FileDialogState.Sort -> SortDialog(
+            current = uiState.sortMode,
+            onDismiss = { viewModel.dismissDialog() },
+            onSelect = { viewModel.setSortMode(it) }
+        )
+    }
+}
+
+@Composable
+private fun PartitionUsageBar(usage: DiskUsage) {
+    val fraction = (usage.usedPercent / 100.0).toFloat().coerceIn(0f, 1f)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp)
+    ) {
+        LinearProgressIndicator(
+            progress = { fraction },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = stringResource(
+                R.string.drawer_disk_usage,
+                ByteSizeFormatter.format(usage.usedBytes),
+                ByteSizeFormatter.format(usage.totalBytes)
+            ),
+            fontSize = 10.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun BackgroundTaskBanner(
+    task: ActiveTaskState,
+    onExpand: () -> Unit,
+    onCancel: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onExpand)
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (task.isIndeterminate) {
+                        "${task.title}: ${task.currentItem}"
+                    } else {
+                        "${task.title} (${task.progressPercent}%): ${task.currentItem}"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                IconButton(onClick = onCancel, modifier = Modifier.size(24.dp)) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = stringResource(R.string.action_cancel),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            if (task.isIndeterminate) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                )
+            } else {
+                LinearProgressIndicator(
+                    progress = { task.progressFraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BottomActionItem(
+    icon: ImageVector,
+    contentDescription: String,
+    badgeIcon: ImageVector? = null,
+    enabled: Boolean = true,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .alpha(if (enabled) 1f else 0.38f)
+            .combinedClickable(
+                enabled = enabled || onLongClick != null,
+                onClick = { if (enabled) onClick() },
+                onLongClick = onLongClick
+            )
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            modifier = Modifier.size(22.dp)
+        )
+        if (badgeIcon != null) {
+            Icon(
+                imageVector = badgeIcon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(15.dp)
+            )
+        }
+    }
+}

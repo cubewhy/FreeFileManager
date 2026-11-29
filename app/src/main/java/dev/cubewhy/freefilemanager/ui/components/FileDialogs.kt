@@ -1,0 +1,548 @@
+package dev.cubewhy.freefilemanager.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FolderZip
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.cubewhy.freefilemanager.R
+import dev.cubewhy.freefilemanager.archive.CompressionAlgorithm
+import dev.cubewhy.freefilemanager.archive.CompressionBackend
+import dev.cubewhy.freefilemanager.task.ActiveTaskState
+import dev.cubewhy.freefilemanager.ui.state.SortMode
+import dev.cubewhy.freefilemanager.vfs.CreatePathCheck
+import dev.cubewhy.freefilemanager.vfs.VfsNode
+import dev.cubewhy.freefilemanager.viewer.ViewerType
+
+@Composable
+fun ConfirmDeleteDialog(
+    count: Int,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.dialog_delete_title)) },
+        text = { Text(stringResource(R.string.dialog_delete_message, count)) },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text(stringResource(R.string.action_delete))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
+}
+
+@Composable
+fun OpenWithDialog(
+    node: VfsNode,
+    onDismiss: () -> Unit,
+    onSelectViewer: (ViewerType) -> Unit,
+    onOpenWithSystem: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("${stringResource(R.string.dialog_open_with_title)}: ${node.name}") },
+        text = {
+            Column {
+                OpenWithRow(
+                    icon = Icons.Default.Description,
+                    label = stringResource(R.string.viewer_text),
+                    onClick = { onSelectViewer(ViewerType.TEXT) }
+                )
+                OpenWithRow(
+                    icon = Icons.Default.Code,
+                    label = stringResource(R.string.viewer_hex),
+                    onClick = { onSelectViewer(ViewerType.HEX) }
+                )
+                OpenWithRow(
+                    icon = Icons.Default.Image,
+                    label = stringResource(R.string.viewer_image),
+                    onClick = { onSelectViewer(ViewerType.IMAGE) }
+                )
+                OpenWithRow(
+                    icon = Icons.Default.FolderZip,
+                    label = stringResource(R.string.viewer_archive),
+                    onClick = { onSelectViewer(ViewerType.ARCHIVE) }
+                )
+                HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                OpenWithRow(
+                    icon = Icons.AutoMirrored.Filled.OpenInNew,
+                    label = stringResource(R.string.action_open_system),
+                    onClick = onOpenWithSystem
+                )
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
+}
+
+@Composable
+private fun OpenWithRow(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(text = label, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CompressDialog(
+    defaultName: String,
+    backends: List<CompressionBackend>,
+    onDismiss: () -> Unit,
+    onConfirm: (
+        backend: CompressionBackend,
+        name: String,
+        algorithm: CompressionAlgorithm,
+        password: String?,
+        splitSizeBytes: Long?
+    ) -> Unit
+) {
+    var name by remember { mutableStateOf(defaultName) }
+    var selectedBackend by remember { mutableStateOf(backends.first()) }
+    var selectedAlgorithm by remember(selectedBackend) {
+        mutableStateOf(selectedBackend.capabilities.defaultAlgorithm)
+    }
+    var formatExpanded by remember { mutableStateOf(false) }
+    var algorithmExpanded by remember { mutableStateOf(false) }
+    var advancedExpanded by remember { mutableStateOf(false) }
+    var password by remember { mutableStateOf("") }
+    var splitSizeMb by remember { mutableStateOf("") }
+
+    val caps = selectedBackend.capabilities
+    val hasAdvancedOptions =
+        caps.supportsPassword || caps.supportsSplit || caps.supportedAlgorithms.size > 1
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.dialog_compress_title)) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text(stringResource(R.string.dialog_archive_name)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                ExposedDropdownMenuBox(
+                    expanded = formatExpanded,
+                    onExpandedChange = { formatExpanded = !formatExpanded }
+                ) {
+                    OutlinedTextField(
+                        value = selectedBackend.displayName,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text(stringResource(R.string.dialog_archive_format)) },
+                        trailingIcon = {
+                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = formatExpanded)
+                        },
+                        modifier = Modifier
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                            .fillMaxWidth()
+                    )
+                    ExposedDropdownMenu(
+                        expanded = formatExpanded,
+                        onDismissRequest = { formatExpanded = false }
+                    ) {
+                        backends.forEach { backend ->
+                            DropdownMenuItem(
+                                text = { Text(backend.displayName) },
+                                onClick = {
+                                    selectedBackend = backend
+                                    selectedAlgorithm = backend.capabilities.defaultAlgorithm
+                                    formatExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+                if (hasAdvancedOptions) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { advancedExpanded = !advancedExpanded }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.compress_advanced),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = if (advancedExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    AnimatedVisibility(visible = advancedExpanded) {
+                        Column(modifier = Modifier.padding(top = 6.dp)) {
+                            if (caps.supportedAlgorithms.size > 1) {
+                                ExposedDropdownMenuBox(
+                                    expanded = algorithmExpanded,
+                                    onExpandedChange = { algorithmExpanded = !algorithmExpanded }
+                                ) {
+                                    OutlinedTextField(
+                                        value = selectedAlgorithm.label,
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        label = { Text(stringResource(R.string.compress_algorithm)) },
+                                        trailingIcon = {
+                                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = algorithmExpanded)
+                                        },
+                                        modifier = Modifier
+                                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                            .fillMaxWidth()
+                                    )
+                                    ExposedDropdownMenu(
+                                        expanded = algorithmExpanded,
+                                        onDismissRequest = { algorithmExpanded = false }
+                                    ) {
+                                        caps.supportedAlgorithms.forEach { algo ->
+                                            DropdownMenuItem(
+                                                text = { Text(algo.label) },
+                                                onClick = {
+                                                    selectedAlgorithm = algo
+                                                    algorithmExpanded = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(10.dp))
+                            }
+
+                            if (caps.supportsPassword) {
+                                OutlinedTextField(
+                                    value = password,
+                                    onValueChange = { password = it },
+                                    label = { Text(stringResource(R.string.compress_password)) },
+                                    singleLine = true,
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                            }
+
+                            if (caps.supportsSplit) {
+                                OutlinedTextField(
+                                    value = splitSizeMb,
+                                    onValueChange = { input ->
+                                        if (input.all { it.isDigit() }) splitSizeMb = input
+                                    },
+                                    label = { Text(stringResource(R.string.compress_split_size_mb)) },
+                                    placeholder = { Text(stringResource(R.string.compress_split_hint)) },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val pwd = if (caps.supportsPassword && password.isNotEmpty()) password else null
+                    val splitBytes = if (caps.supportsSplit) {
+                        splitSizeMb.toLongOrNull()?.takeIf { it > 0L }?.times(1024L * 1024L)
+                    } else {
+                        null
+                    }
+                    onConfirm(selectedBackend, name, selectedAlgorithm, pwd, splitBytes)
+                },
+                enabled = name.isNotBlank()
+            ) {
+                Text(stringResource(R.string.action_compress))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
+}
+
+@Composable
+fun TaskProgressDialog(
+    task: ActiveTaskState,
+    onHide: () -> Unit,
+    onCancel: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onHide,
+        title = { Text(task.title) },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (task.currentItem.isNotEmpty()) {
+                    Text(
+                        text = task.currentItem,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+                if (task.isIndeterminate) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                } else {
+                    LinearProgressIndicator(
+                        progress = { task.progressFraction },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "${task.progressPercent}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onHide) {
+                Text(stringResource(R.string.action_hide))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
+}
+
+@Composable
+fun SortDialog(
+    current: SortMode,
+    onDismiss: () -> Unit,
+    onSelect: (SortMode) -> Unit
+) {
+    val items = listOf(
+        SortMode.NAME_ASC to stringResource(R.string.sort_name_asc),
+        SortMode.NAME_DESC to stringResource(R.string.sort_name_desc),
+        SortMode.SIZE_DESC to stringResource(R.string.sort_size_desc),
+        SortMode.DATE_DESC to stringResource(R.string.sort_date_desc)
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.dialog_sort_title)) },
+        text = {
+            Column {
+                items.forEach { (mode, label) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelect(mode) }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = current == mode, onClick = { onSelect(mode) })
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(text = label)
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
+}
+
+@Composable
+fun CreateEntryDialog(
+    existingEntries: List<VfsNode>,
+    onValidatePath: suspend (String) -> CreatePathCheck,
+    onDismiss: () -> Unit,
+    onCreate: (name: String, isDirectory: Boolean) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var asyncCheck by remember { mutableStateOf<CreatePathCheck?>(null) }
+
+    val trimmed = name.trim()
+    val hasTrailingSlash = trimmed.endsWith("/")
+
+    val localCheck = remember(trimmed, existingEntries) {
+        if (trimmed.isEmpty()) {
+            CreatePathCheck.Empty
+        } else if (trimmed.startsWith("/") || trimmed.contains('\\') || trimmed.contains('\u0000')) {
+            CreatePathCheck.InvalidPath
+        } else {
+            val withoutTrailing = trimmed.trimEnd('/')
+            val segments = if (withoutTrailing.isEmpty()) emptyList() else withoutTrailing.split('/')
+            if (segments.isEmpty() || segments.any { it.isEmpty() || it == "." || it == ".." }) {
+                CreatePathCheck.InvalidPath
+            } else {
+                val firstExisting = existingEntries.firstOrNull {
+                    !it.isParentEntry && it.name == segments.first()
+                }
+                when {
+                    segments.size == 1 && firstExisting != null -> {
+                        if (firstExisting.isDirectory) CreatePathCheck.TargetDirectoryExists
+                        else CreatePathCheck.TargetFileExists
+                    }
+                    segments.size > 1 && firstExisting != null && !firstExisting.isDirectory -> {
+                        CreatePathCheck.IntermediateIsFile(segments.first())
+                    }
+                    else -> null
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(trimmed, localCheck) {
+        if (localCheck != null) {
+            asyncCheck = localCheck
+            return@LaunchedEffect
+        }
+        asyncCheck = null
+        kotlinx.coroutines.delay(120L)
+        asyncCheck = onValidatePath(trimmed)
+    }
+
+    val effectiveCheck = localCheck ?: asyncCheck ?: CreatePathCheck.Available
+    val canCreateFile = !hasTrailingSlash && effectiveCheck == CreatePathCheck.Available
+    val canCreateFolder = effectiveCheck == CreatePathCheck.Available ||
+            effectiveCheck == CreatePathCheck.TargetDirectoryExists
+
+    val isError = effectiveCheck is CreatePathCheck.InvalidPath ||
+            effectiveCheck is CreatePathCheck.TargetFileExists ||
+            effectiveCheck is CreatePathCheck.IntermediateIsFile
+
+    val supportingMessage = when (effectiveCheck) {
+        CreatePathCheck.Empty, CreatePathCheck.Available -> null
+        CreatePathCheck.InvalidPath -> stringResource(R.string.create_error_invalid_path)
+        CreatePathCheck.TargetFileExists -> stringResource(R.string.create_error_file_exists)
+        CreatePathCheck.TargetDirectoryExists -> stringResource(R.string.create_error_folder_exists_for_file)
+        is CreatePathCheck.IntermediateIsFile -> stringResource(
+            R.string.create_error_intermediate_is_file,
+            effectiveCheck.segment
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.dialog_new_title)) },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text(stringResource(R.string.dialog_name_label)) },
+                placeholder = { Text(stringResource(R.string.create_path_hint)) },
+                singleLine = true,
+                isError = isError,
+                supportingText = supportingMessage?.let { msg -> { Text(msg) } },
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+                Row {
+                    TextButton(
+                        onClick = { onCreate(name, false) },
+                        enabled = canCreateFile
+                    ) {
+                        Text(stringResource(R.string.dialog_new_file))
+                    }
+                    TextButton(
+                        onClick = { onCreate(name, true) },
+                        enabled = canCreateFolder
+                    ) {
+                        Text(stringResource(R.string.dialog_new_folder))
+                    }
+                }
+            }
+        },
+        dismissButton = null
+    )
+}
