@@ -1249,10 +1249,14 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             password = password,
             splitSizeBytes = splitSizeBytes
         )
+        var createdArchiveUri: VfsUri? = null
         FileTaskManager.launchTask(
             context = app,
             title = app.getString(R.string.task_compressing),
-            onComplete = { refreshAll(showSpinner = false) },
+            onComplete = {
+                refreshPane(side, showSpinner = false, highlightUri = createdArchiveUri)
+                refreshPane(side.opposite(), showSpinner = false)
+            },
             onError = {
                 refreshAll(showSpinner = false)
                 emitMessage(it.message ?: "Error")
@@ -1262,10 +1266,9 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 emitString(R.string.task_cancelled)
             }
         ) { report ->
-            backend.compress(request, vfsManager, report)
+            createdArchiveUri = backend.compress(request, vfsManager, report)
         }
     }
-
     fun hideTaskDialog() = FileTaskManager.hideDialog()
     fun showTaskDialog() = FileTaskManager.showDialog()
     fun cancelCurrentTask() = FileTaskManager.cancelCurrentTask()

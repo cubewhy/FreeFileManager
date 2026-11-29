@@ -98,7 +98,7 @@ class TarCompressionBackend(private val cacheDir: File) : CompressionBackend {
                 }
             }
 
-            CompressionUtils.writeFileToVfsWithOptionalSplit(
+            return@withContext CompressionUtils.writeFileToVfsWithOptionalSplit(
                 sourceFile = tempFile,
                 targetDir = request.targetDir,
                 archiveFileName = archiveName,

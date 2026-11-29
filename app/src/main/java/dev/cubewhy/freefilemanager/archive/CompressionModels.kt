@@ -3,8 +3,10 @@ package dev.cubewhy.freefilemanager.archive
 import dev.cubewhy.freefilemanager.vfs.VfsManager
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import dev.cubewhy.freefilemanager.vfs.VfsUri
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 
@@ -51,7 +53,7 @@ interface CompressionBackend {
         request: CompressionRequest,
         vfsManager: VfsManager,
         onProgress: (OperationProgress) -> Unit
-    )
+    ): VfsUri
 }
 
 internal object CompressionUtils {
@@ -88,44 +90,51 @@ internal object CompressionUtils {
         archiveFileName: String,
         splitSizeBytes: Long?,
         vfsManager: VfsManager
-    ) {
+    ): VfsUri {
         if (splitSizeBytes == null || splitSizeBytes <= 0L || sourceFile.length() <= splitSizeBytes) {
             val targetUri = vfsManager.resolve(targetDir, archiveFileName)
-            FileInputStream(sourceFile).use { input ->
-                vfsManager.openOutputStream(targetUri).use { output ->
-                    copyStreamCancellable(input, output)
+            withContext(Dispatchers.IO) {
+                FileInputStream(sourceFile).use { input ->
+                    vfsManager.openOutputStream(targetUri).use { output ->
+                        copyStreamCancellable(input, output)
+                    }
                 }
             }
-            return
+            return targetUri
         }
 
         val buffer = ByteArray(64 * 1024)
         var partIndex = 1
-        FileInputStream(sourceFile).use { input ->
-            var remaining = sourceFile.length()
-            while (remaining > 0L) {
-                currentCoroutineContext().ensureActive()
-                val partName = "$archiveFileName.%03d".format(partIndex++)
-                val partUri = vfsManager.resolve(targetDir, partName)
-                var partWritten = 0L
-                vfsManager.openOutputStream(partUri).use { out ->
-                    while (partWritten < splitSizeBytes && remaining > 0L) {
-                        currentCoroutineContext().ensureActive()
-                        val toRead = minOf(buffer.size.toLong(), splitSizeBytes - partWritten).toInt()
-                        val read = input.read(buffer, 0, toRead)
-                        if (read == -1) {
-                            remaining = 0L
-                            break
+        var firstPartUri: VfsUri? = null
+        withContext(Dispatchers.IO) {
+            FileInputStream(sourceFile).use { input ->
+                var remaining = sourceFile.length()
+                while (remaining > 0L) {
+                    currentCoroutineContext().ensureActive()
+                    val partName = "$archiveFileName.%03d".format(partIndex++)
+                    val partUri = vfsManager.resolve(targetDir, partName)
+                    if (firstPartUri == null) firstPartUri = partUri
+                    var partWritten = 0L
+                    vfsManager.openOutputStream(partUri).use { out ->
+                        while (partWritten < splitSizeBytes && remaining > 0L) {
+                            currentCoroutineContext().ensureActive()
+                            val toRead =
+                                minOf(buffer.size.toLong(), splitSizeBytes - partWritten).toInt()
+                            val read = input.read(buffer, 0, toRead)
+                            if (read == -1) {
+                                remaining = 0L
+                                break
+                            }
+                            out.write(buffer, 0, read)
+                            partWritten += read
+                            remaining -= read
                         }
-                        out.write(buffer, 0, read)
-                        partWritten += read
-                        remaining -= read
                     }
                 }
             }
         }
+        return firstPartUri ?: vfsManager.resolve(targetDir, archiveFileName)
     }
-
     suspend fun copyStreamCancellable(
         input: java.io.InputStream,
         output: java.io.OutputStream,

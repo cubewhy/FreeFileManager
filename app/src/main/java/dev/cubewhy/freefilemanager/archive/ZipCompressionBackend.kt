@@ -1,6 +1,7 @@
 package dev.cubewhy.freefilemanager.archive
 
 import dev.cubewhy.freefilemanager.vfs.VfsManager
+import dev.cubewhy.freefilemanager.vfs.VfsUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -31,7 +32,7 @@ class ZipCompressionBackend(private val cacheDir: File) : CompressionBackend {
         request: CompressionRequest,
         vfsManager: VfsManager,
         onProgress: (OperationProgress) -> Unit
-    ) = withContext(Dispatchers.IO) {
+    ): VfsUri = withContext(Dispatchers.IO) {
         val ext = resolveExtension(request.algorithm)
         val archiveName = if (request.baseName.lowercase().endsWith(".$ext")) {
             request.baseName
@@ -109,6 +110,10 @@ class ZipCompressionBackend(private val cacheDir: File) : CompressionBackend {
                         }
                     }
                 }
+
+                val primaryName = generatedParts.firstOrNull { it.name == archiveName }?.name
+                     ?: generatedParts.first().name
+                 vfsManager.resolve(request.targetDir, primaryName)
             } else {
                 val zipFile = if (password != null) ZipFile(outZipFile, password.toCharArray()) else ZipFile(outZipFile)
                 for ((node, relPath) in items) {
@@ -150,6 +155,8 @@ class ZipCompressionBackend(private val cacheDir: File) : CompressionBackend {
                         CompressionUtils.copyStreamCancellable(input, output)
                     }
                 }
+
+                return@withContext destUri
             }
         } finally {
             workDir.deleteRecursively()
