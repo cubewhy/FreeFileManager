@@ -1,8 +1,11 @@
 package dev.cubewhy.freefilemanager.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -24,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.AudioFile
@@ -32,9 +36,12 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -66,21 +73,23 @@ import dev.cubewhy.freefilemanager.ui.state.PaneState
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import dev.cubewhy.freefilemanager.vfs.VfsUri
 import dev.cubewhy.freefilemanager.viewer.FileOpenerRegistry
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
 fun FilePane(
     modifier: Modifier = Modifier,
     state: PaneState,
     listState: LazyListState,
+    openerRegistry: FileOpenerRegistry,
     isActive: Boolean,
     isMultiSelectMode: Boolean,
-    openerRegistry: FileOpenerRegistry,
     onActivate: () -> Unit,
     onRefresh: () -> Unit,
     onItemClick: (VfsNode) -> Unit,
@@ -100,12 +109,24 @@ fun FilePane(
     var flashingUri by remember { mutableStateOf<VfsUri?>(null) }
     val flashAlpha = remember { Animatable(0f) }
 
+    val shouldShowLoading = state.isLoading && !state.isRefreshing
+    var showLoadingUi by remember { mutableStateOf(false) }
+
+    LaunchedEffect(shouldShowLoading) {
+        if (shouldShowLoading) {
+            delay(120L.milliseconds)
+            showLoadingUi = true
+        } else {
+            showLoadingUi = false
+        }
+    }
+
     val dragSelectModifier = Modifier.rememberDragSelectModifier(
         listState = listState,
         items = state.entries,
         keySelector = { it.uri },
         isSelectable = { !it.isParentEntry },
-        enabled = isMultiSelectMode && isActive,
+        enabled = isMultiSelectMode && isActive && !state.isNavigating,
         isMultiSelectMode = isMultiSelectMode && isActive,
         selectedKeys = state.selectedUris,
         onSelectionChange = onSelectionChange
@@ -160,71 +181,136 @@ fun FilePane(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(2.dp)
-                .background(
-                    if (isActive) MaterialTheme.colorScheme.primary
-                    else Color.Transparent
+        ) {
+            if (showLoadingUi) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxSize(),
+                    trackColor = Color.Transparent
                 )
-        )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            if (isActive) MaterialTheme.colorScheme.primary
+                            else Color.Transparent
+                        )
+                )
+            }
+        }
 
         PullToRefreshBox(
             isRefreshing = state.isRefreshing,
             onRefresh = onRefresh,
             modifier = Modifier.fillMaxSize()
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                if (state.error != null) {
-                    Text(
-                        text = state.error,
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f))
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
+            Box(modifier = Modifier.fillMaxSize()) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    if (state.error != null && !state.isLoading) {
+                        Text(
+                            text = state.error,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f))
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
 
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .then(dragSelectModifier)
-                        .pointerInput(listState) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Final)
-                                    if (event.type == PointerEventType.Scroll) {
-                                        val change = event.changes.firstOrNull()
-                                        if (change != null && !change.isConsumed && change.scrollDelta.y != 0f) {
-                                            scope.launch {
-                                                listState.scrollBy(change.scrollDelta.y * 64f)
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .then(dragSelectModifier)
+                            .pointerInput(listState) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Final)
+                                        if (event.type == PointerEventType.Scroll) {
+                                            val change = event.changes.firstOrNull()
+                                            if (change != null && !change.isConsumed && change.scrollDelta.y != 0f) {
+                                                scope.launch {
+                                                    listState.scrollBy(change.scrollDelta.y * 64f)
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
+                    ) {
+                        items(state.entries, key = { it.uri.toUriString() }) { node ->
+                            FileRowItem(
+                                node = node,
+                                openerRegistry = openerRegistry,
+                                isSelected = node.uri in state.selectedUris,
+                                showSelectionControl = isMultiSelectMode && isActive && !node.isParentEntry,
+                                allowContextMenu = !(isMultiSelectMode && isActive) && !state.isNavigating,
+                                highlightAlpha = if (node.uri == flashingUri) flashAlpha.value else 0f,
+                                onClick = { if (!state.isNavigating) onItemClick(node) },
+                                onContextMenu = { if (!state.isNavigating) onItemContextMenu(node) },
+                                onSwipeSelect = { if (!state.isNavigating) onSwipeSelect(node) }
+                            )
                         }
+                    }
+                }
+
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showLoadingUi && (state.isNavigating || state.entries.isEmpty()),
+                    enter = fadeIn(tween(150)),
+                    exit = fadeOut(tween(150)),
+                    modifier = Modifier.matchParentSize()
                 ) {
-                    items(state.entries, key = { it.uri.toUriString() }) { node ->
-                        FileRowItem(
-                            node = node,
-                            isSelected = node.uri in state.selectedUris,
-                            showSelectionControl = isMultiSelectMode && isActive && !node.isParentEntry,
-                            allowContextMenu = !(isMultiSelectMode && isActive),
-                            openerRegistry = openerRegistry,
-                            highlightAlpha = if (node.uri == flashingUri) flashAlpha.value else 0f,
-                            onClick = { onItemClick(node) },
-                            onContextMenu = { onItemContextMenu(node) },
-                            onSwipeSelect = { onSwipeSelect(node) }
-                        )
+                    val loadingLabel = if (state.uri.scheme == VfsUri.SCHEME_ARCHIVE) {
+                        stringResource(R.string.loading_archive)
+                    } else {
+                        stringResource(R.string.loading_directory)
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f))
+                            .pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            tonalElevation = 4.dp,
+                            shadowElevation = 2.dp
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(26.dp),
+                                    strokeWidth = 2.5.dp
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = loadingLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
     }
 }
-
 @Composable
 private fun FileRowItem(
     node: VfsNode,

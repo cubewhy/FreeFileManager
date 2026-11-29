@@ -218,4 +218,6 @@
     <string name="cd_forward_10">Forward 10 seconds</string>
     <string name="cd_repeat">Repeat</string>
     <string name="audio_speed">Playback speed</string>
+    <string name="loading_directory">Loading…</string>
+    <string name="loading_archive">Opening archive…</string>
 </resources>

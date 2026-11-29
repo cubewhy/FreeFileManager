@@ -76,6 +76,8 @@ data class PaneState(
     val fileCount: Int = 0,
     val diskUsage: DiskUsage? = null,
     val isRefreshing: Boolean = false,
+    val isLoading: Boolean = false,
+    val isNavigating: Boolean = false,
     val selectedUris: Set<VfsUri> = emptySet(),
     val highlightRequest: HighlightRequest? = null,
     val pendingScrollToTop: Boolean = false,
@@ -445,21 +447,27 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             return
         }
         updatePane(side) { pane ->
-            val nextBack =
-                if (recordHistory) (pane.backStack + current).takeLast(50) else pane.backStack
+            val nextBack = if (recordHistory) (pane.backStack + current).takeLast(50) else pane.backStack
             pane.copy(
                 uri = uri,
                 backStack = nextBack,
                 forwardStack = if (recordHistory) emptyList() else pane.forwardStack,
+                isLoading = true,
+                isNavigating = true,
                 selectedUris = emptySet(),
                 highlightRequest = null,
-                error = null,
-                pendingScrollToTop = (highlightUri == null)
+                pendingScrollToTop = highlightUri == null,
+                error = null
             )
         }
         _uiState.update { it.copy(activePane = side, isMultiSelectMode = false) }
-        refreshPane(side, showSpinner = false, highlightUri = highlightUri)
         recordNavigationHistory(uri)
+        refreshPane(
+            side = side,
+            showSpinner = false,
+            highlightUri = highlightUri,
+            isNavigation = true
+        )
     }
 
     fun navigateBack(side: PaneSide = _uiState.value.activePane) {
@@ -470,15 +478,17 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 uri = prev,
                 backStack = it.backStack.dropLast(1),
                 forwardStack = (it.forwardStack + it.uri).takeLast(50),
+                isLoading = true,
+                isNavigating = true,
                 selectedUris = emptySet(),
                 highlightRequest = null,
-                error = null,
-                pendingScrollToTop = true
+                pendingScrollToTop = true,
+                error = null
             )
         }
         _uiState.update { it.copy(isMultiSelectMode = false) }
-        refreshPane(side, showSpinner = false)
         recordNavigationHistory(prev)
+        refreshPane(side, showSpinner = false, isNavigation = true)
     }
 
     fun navigateForward(side: PaneSide = _uiState.value.activePane) {
@@ -489,15 +499,125 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 uri = next,
                 backStack = (it.backStack + it.uri).takeLast(50),
                 forwardStack = it.forwardStack.dropLast(1),
+                isLoading = true,
+                isNavigating = true,
                 selectedUris = emptySet(),
                 highlightRequest = null,
-                error = null,
-                pendingScrollToTop = true
+                pendingScrollToTop = true,
+                error = null
             )
         }
         _uiState.update { it.copy(isMultiSelectMode = false) }
-        refreshPane(side, showSpinner = false)
         recordNavigationHistory(next)
+        refreshPane(side, showSpinner = false, isNavigation = true)
+    }
+
+    fun swapPanes() {
+        _uiState.update { state ->
+            state.copy(
+                leftPane = state.rightPane.copy(
+                    selectedUris = emptySet(),
+                    pendingScrollToTop = false,
+                    isLoading = false,
+                    isNavigating = false
+                ),
+                rightPane = state.leftPane.copy(
+                    selectedUris = emptySet(),
+                    pendingScrollToTop = false,
+                    isLoading = false,
+                    isNavigating = false
+                ),
+                isMultiSelectMode = false
+            )
+        }
+        refreshAll(showSpinner = false)
+    }
+
+    fun refreshPane(
+        side: PaneSide,
+        showSpinner: Boolean = true,
+        highlightUri: VfsUri? = null,
+        isNavigation: Boolean = false
+    ) {
+        val targetUri = _uiState.value.paneState(side).uri
+        val nextToken = (refreshTokens[side] ?: 0L) + 1L
+        refreshTokens[side] = nextToken
+        refreshJobs[side]?.cancel()
+
+        updatePane(side) { pane ->
+            if (pane.uri != targetUri) return@updatePane pane
+            pane.copy(
+                isRefreshing = if (showSpinner) true else pane.isRefreshing,
+                isLoading = true,
+                isNavigating = isNavigation || pane.isNavigating
+            )
+        }
+
+        refreshJobs[side] = viewModelScope.launch {
+            runCatching {
+                val raw = vfsManager.list(targetUri)
+                val filtered = if (_uiState.value.showHidden) raw else raw.filterNot { it.name.startsWith(".") }
+                val folders = filtered.count { it.isDirectory }
+                val files = filtered.size - folders
+                val disk = runCatching { vfsManager.diskUsage(targetUri) }.getOrNull()
+                val sorted = sortEntries(filtered, _uiState.value.sortMode)
+                val parentUri = vfsManager.parentOf(targetUri)
+                val entries = if (parentUri != null) {
+                    listOf(VfsNode(uri = parentUri, name = "..", isDirectory = true, isParentEntry = true)) + sorted
+                } else {
+                    sorted
+                }
+                Triple(entries, folders to files, disk)
+            }.onSuccess { (entries, counts, disk) ->
+                if (refreshTokens[side] != nextToken) return@onSuccess
+                _uiState.update { state ->
+                    val pane = state.paneState(side)
+                    if (pane.uri != targetUri) return@update state
+                    val validUris = entries.map { it.uri }.toSet()
+                    val retained = pane.selectedUris.intersect(validUris)
+                    val updatedPane = pane.copy(
+                        entries = entries,
+                        folderCount = counts.first,
+                        fileCount = counts.second,
+                        diskUsage = disk,
+                        isRefreshing = false,
+                        isLoading = false,
+                        isNavigating = false,
+                        selectedUris = retained,
+                        highlightRequest = highlightUri?.let { HighlightRequest(it) } ?: pane.highlightRequest,
+                        error = null
+                    )
+                    val shouldExit = state.isMultiSelectMode && state.activePane == side && retained.isEmpty()
+                    state.copy(
+                        leftPane = if (side == PaneSide.LEFT) updatedPane else state.leftPane,
+                        rightPane = if (side == PaneSide.RIGHT) updatedPane else state.rightPane,
+                        isMultiSelectMode = if (shouldExit) false else state.isMultiSelectMode
+                    )
+                }
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+                if (refreshTokens[side] != nextToken) return@onFailure
+                val parentUri = vfsManager.parentOf(targetUri)
+                val fallbackEntries = if (parentUri != null) {
+                    listOf(VfsNode(uri = parentUri, name = "..", isDirectory = true, isParentEntry = true))
+                } else {
+                    emptyList()
+                }
+                updatePane(side) { pane ->
+                    if (pane.uri != targetUri) return@updatePane pane
+                    pane.copy(
+                        entries = fallbackEntries,
+                        folderCount = 0,
+                        fileCount = 0,
+                        isRefreshing = false,
+                        isLoading = false,
+                        isNavigating = false,
+                        selectedUris = emptySet(),
+                        error = err.message ?: "Error"
+                    )
+                }
+            }
+        }
     }
 
     private fun loadHomeUri(fallback: VfsUri): VfsUri {
@@ -538,23 +658,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             }
             _uiState.update { it.copy(backendAvailability = map) }
         }
-    }
-
-    fun swapPanes() {
-        _uiState.update { state ->
-            state.copy(
-                leftPane = state.rightPane.copy(
-                    selectedUris = emptySet(),
-                    pendingScrollToTop = false
-                ),
-                rightPane = state.leftPane.copy(
-                    selectedUris = emptySet(),
-                    pendingScrollToTop = false
-                ),
-                isMultiSelectMode = false
-            )
-        }
-        refreshAll(showSpinner = false)
     }
 
     val pendingConflict = FileTaskManager.pendingConflict
@@ -827,101 +930,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     fun removeSearchHistoryItem(query: String) {
         val updated = searchHistoryStore.remove(query)
         _uiState.update { it.copy(searchHistory = updated) }
-    }
-
-    fun refreshPane(
-        side: PaneSide,
-        showSpinner: Boolean = true,
-        highlightUri: VfsUri? = null
-    ) {
-        val targetUri = _uiState.value.paneState(side).uri
-        val nextToken = (refreshTokens[side] ?: 0L) + 1L
-        refreshTokens[side] = nextToken
-        refreshJobs[side]?.cancel()
-
-        refreshJobs[side] = viewModelScope.launch {
-            if (showSpinner) {
-                updatePane(side) { pane ->
-                    if (pane.uri == targetUri) pane.copy(isRefreshing = true) else pane
-                }
-            }
-            runCatching {
-                val raw = vfsManager.list(targetUri)
-                val filtered =
-                    if (_uiState.value.showHidden) raw else raw.filterNot { it.name.startsWith(".") }
-                val folders = filtered.count { it.isDirectory }
-                val files = filtered.size - folders
-                val disk = runCatching { vfsManager.diskUsage(targetUri) }.getOrNull()
-                val sorted = sortEntries(filtered, _uiState.value.sortMode)
-                val parentUri = vfsManager.parentOf(targetUri)
-                val entries = if (parentUri != null) {
-                    listOf(
-                        VfsNode(
-                            uri = parentUri,
-                            name = "..",
-                            isDirectory = true,
-                            isParentEntry = true
-                        )
-                    ) + sorted
-                } else {
-                    sorted
-                }
-                Triple(entries, folders to files, disk)
-            }.onSuccess { (entries, counts, disk) ->
-                if (refreshTokens[side] != nextToken) return@onSuccess
-                _uiState.update { state ->
-                    val pane = state.paneState(side)
-                    if (pane.uri != targetUri) return@update state
-                    val validUris = entries.map { it.uri }.toSet()
-                    val retained = pane.selectedUris.intersect(validUris)
-                    val updatedPane = pane.copy(
-                        entries = entries,
-                        folderCount = counts.first,
-                        fileCount = counts.second,
-                        diskUsage = disk,
-                        isRefreshing = false,
-                        selectedUris = retained,
-                        highlightRequest = highlightUri?.let { HighlightRequest(it) }
-                            ?: pane.highlightRequest,
-                        error = null
-                    )
-                    val shouldExit =
-                        state.isMultiSelectMode && state.activePane == side && retained.isEmpty()
-                    state.copy(
-                        leftPane = if (side == PaneSide.LEFT) updatedPane else state.leftPane,
-                        rightPane = if (side == PaneSide.RIGHT) updatedPane else state.rightPane,
-                        isMultiSelectMode = if (shouldExit) false else state.isMultiSelectMode
-                    )
-                }
-            }.onFailure { err ->
-                if (err is kotlinx.coroutines.CancellationException) throw err
-                if (refreshTokens[side] != nextToken) return@onFailure
-                val parentUri = vfsManager.parentOf(targetUri)
-                val fallbackEntries = if (parentUri != null) {
-                    listOf(
-                        VfsNode(
-                            uri = parentUri,
-                            name = "..",
-                            isDirectory = true,
-                            isParentEntry = true
-                        )
-                    )
-                } else {
-                    emptyList()
-                }
-                updatePane(side) { pane ->
-                    if (pane.uri != targetUri) return@updatePane pane
-                    pane.copy(
-                        entries = fallbackEntries,
-                        folderCount = 0,
-                        fileCount = 0,
-                        isRefreshing = false,
-                        selectedUris = emptySet(),
-                        error = err.message ?: "Error"
-                    )
-                }
-            }
-        }
     }
 
     fun handleIncomingShareIntent(intent: android.content.Intent?) {

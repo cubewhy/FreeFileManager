@@ -1,6 +1,8 @@
 package dev.cubewhy.freefilemanager.vfs
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
@@ -131,6 +133,7 @@ class ArchiveVfsProvider(
                     ZipFile.builder().setFile(file).get().use { zip ->
                         val enumeration = zip.entries
                         while (enumeration.hasMoreElements()) {
+                            currentCoroutineContext().ensureActive()
                             val e = enumeration.nextElement()
                             list.add(RawArchiveEntry(e.name, e.isDirectory, e.size.coerceAtLeast(0L), e.time))
                         }
@@ -140,6 +143,7 @@ class ArchiveVfsProvider(
                     TarArchiveInputStream(BufferedInputStream(FileInputStream(file))).use { tar ->
                         var e = tar.nextEntry
                         while (e != null) {
+                            currentCoroutineContext().ensureActive()
                             list.add(RawArchiveEntry(e.name, e.isDirectory, e.size.coerceAtLeast(0L), e.modTime.time))
                             e = tar.nextEntry
                         }
@@ -151,6 +155,7 @@ class ArchiveVfsProvider(
                     ).use { tar ->
                         var e = tar.nextEntry
                         while (e != null) {
+                            currentCoroutineContext().ensureActive()
                             list.add(RawArchiveEntry(e.name, e.isDirectory, e.size.coerceAtLeast(0L), e.modTime.time))
                             e = tar.nextEntry
                         }
@@ -159,6 +164,7 @@ class ArchiveVfsProvider(
                 ArchiveType.SEVEN_Z -> {
                     SevenZFile.builder().setFile(file).get().use { sevenZ ->
                         for (e in sevenZ.entries) {
+                            currentCoroutineContext().ensureActive()
                             val time = if (e.hasLastModifiedDate) e.lastModifiedDate.time else 0L
                             list.add(RawArchiveEntry(e.name, e.isDirectory, e.size.coerceAtLeast(0L), time))
                         }

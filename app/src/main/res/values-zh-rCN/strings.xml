@@ -218,4 +218,6 @@
     <string name="cd_forward_10">快进 10 秒</string>
     <string name="cd_repeat">循环播放</string>
     <string name="audio_speed">播放倍速</string>
+    <string name="loading_directory">正在加载…</string>
+    <string name="loading_archive">正在打开压缩包…</string>
 </resources>
