@@ -187,4 +187,18 @@ class ShizukuFsBackend(private val context: Context) : FsBackend {
                 totalBytes = pair[0]
             )
         }
+
+    suspend fun installApk(
+        pfd: android.os.ParcelFileDescriptor,
+        size: Long,
+        args: Array<String>
+    ): String = withContext(Dispatchers.IO) {
+        val service = requireService()
+        service.installApkFromFd(pfd, size, args)
+    }
+
+    suspend fun uninstallPackage(packageName: String): String = withContext(Dispatchers.IO) {
+        val service = requireService()
+        service.uninstallPackage(packageName)
+    }
 }

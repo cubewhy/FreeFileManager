@@ -1,0 +1,237 @@
+package dev.cubewhy.freefilemanager.viewer
+
+import android.content.Context
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.content.pm.Signature
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.os.Build
+import dev.cubewhy.freefilemanager.vfs.VfsManager
+import dev.cubewhy.freefilemanager.vfs.VfsNode
+import dev.cubewhy.freefilemanager.vfs.VfsUri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
+
+data class ApkSignatureInfo(
+    val sha256: String,
+    val sha1: String,
+    val subject: String
+)
+
+data class InstalledAppComparison(
+    val versionName: String,
+    val versionCode: Long,
+    val signatureSha256Set: Set<String>,
+    val isDowngrade: Boolean,
+    val isSignatureMismatch: Boolean
+)
+
+data class ParsedApkInfo(
+    val file: File,
+    val tempFile: File?,
+    val appLabel: String,
+    val icon: Bitmap?,
+    val packageName: String,
+    val versionName: String,
+    val versionCode: Long,
+    val fileSize: Long,
+    val minSdk: Int,
+    val targetSdk: Int,
+    val signatures: List<ApkSignatureInfo>,
+    val installedComparison: InstalledAppComparison?
+)
+
+object ApkMetadataParser {
+    suspend fun parse(
+        context: Context,
+        node: VfsNode,
+        vfsManager: VfsManager
+    ): ParsedApkInfo? = withContext(Dispatchers.IO) {
+        val statNode = runCatching { vfsManager.stat(node.uri) }.getOrNull() ?: node
+        var tempFile: File? = null
+        val apkFile = if (node.uri.scheme == VfsUri.SCHEME_LOCAL && File(node.uri.path).canRead()) {
+            File(node.uri.path)
+        } else {
+            val dir = File(context.cacheDir, "apk_preview").apply { mkdirs() }
+            val cached = File.createTempFile("preview_", ".apk", dir)
+            vfsManager.openInputStream(node.uri).use { input ->
+                FileOutputStream(cached).use { output -> input.copyTo(output) }
+            }
+            tempFile = cached
+            cached
+        }
+
+        val pm = context.packageManager
+        val pkgInfo = loadArchivePackageInfo(pm, apkFile.absolutePath)
+        if (pkgInfo == null) {
+            tempFile?.delete()
+            return@withContext null
+        }
+
+        val appInfo = pkgInfo.applicationInfo?.apply {
+            sourceDir = apkFile.absolutePath
+            publicSourceDir = apkFile.absolutePath
+        }
+
+        val label = appInfo?.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() }
+            ?: pkgInfo.packageName
+        val iconBitmap = appInfo?.let { runCatching { it.loadIcon(pm).toBitmapOrNull() }.getOrNull() }
+        val versionCode = extractVersionCode(pkgInfo)
+        val versionName = pkgInfo.versionName.orEmpty().ifEmpty { versionCode.toString() }
+        val minSdk = appInfo?.minSdkVersion ?: 0
+        val targetSdk = appInfo?.targetSdkVersion ?: 0
+        val signatures = extractSignatures(pkgInfo).map(::parseSignatureInfo)
+        val apkSha256Set = signatures.map { it.sha256 }.toSet()
+
+        val installedComparison = queryInstalledComparison(
+            pm = pm,
+            packageName = pkgInfo.packageName,
+            apkVersionCode = versionCode,
+            apkSha256Set = apkSha256Set
+        )
+
+        ParsedApkInfo(
+            file = apkFile,
+            tempFile = tempFile,
+            appLabel = label,
+            icon = iconBitmap,
+            packageName = pkgInfo.packageName,
+            versionName = versionName,
+            versionCode = versionCode,
+            fileSize = statNode.size.takeIf { it > 0L } ?: apkFile.length(),
+            minSdk = minSdk,
+            targetSdk = targetSdk,
+            signatures = signatures,
+            installedComparison = installedComparison
+        )
+    }
+
+    fun queryInstalledComparison(
+        pm: PackageManager,
+        packageName: String,
+        apkVersionCode: Long,
+        apkSha256Set: Set<String>
+    ): InstalledAppComparison? {
+        val installed = loadInstalledPackageInfo(pm, packageName) ?: return null
+        val installedCode = extractVersionCode(installed)
+        val installedName = installed.versionName.orEmpty().ifEmpty { installedCode.toString() }
+        val installedSha256 = extractSignatures(installed)
+            .map { digestHex(it.toByteArray(), "SHA-256") }
+            .toSet()
+
+        val isDowngrade = apkVersionCode < installedCode
+        val isSignatureMismatch = apkSha256Set.isNotEmpty() &&
+                installedSha256.isNotEmpty() &&
+                apkSha256Set != installedSha256
+
+        return InstalledAppComparison(
+            versionName = installedName,
+            versionCode = installedCode,
+            signatureSha256Set = installedSha256,
+            isDowngrade = isDowngrade,
+            isSignatureMismatch = isSignatureMismatch
+        )
+    }
+
+    @Suppress("DEPRECATION")
+    private fun loadArchivePackageInfo(pm: PackageManager, path: String): PackageInfo? {
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageArchiveInfo(path, PackageManager.PackageInfoFlags.of(flags.toLong()))
+        } else {
+            pm.getPackageArchiveInfo(path, flags)
+        }
+        if (info != null && extractSignatures(info).isNotEmpty()) return info
+
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageArchiveInfo(
+                path,
+                PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNATURES.toLong())
+            )
+        } else {
+            pm.getPackageArchiveInfo(path, PackageManager.GET_SIGNATURES)
+        } ?: info
+    }
+
+    @Suppress("DEPRECATION")
+    private fun loadInstalledPackageInfo(pm: PackageManager, packageName: String): PackageInfo? {
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
+            } else {
+                pm.getPackageInfo(packageName, flags)
+            }
+        }.getOrNull()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractVersionCode(info: PackageInfo): Long {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.longVersionCode
+        } else {
+            info.versionCode.toLong()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractSignatures(info: PackageInfo): List<Signature> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = info.signingInfo
+            if (signingInfo != null) {
+                val arr = if (signingInfo.hasMultipleSigners()) {
+                    signingInfo.apkContentsSigners
+                } else {
+                    signingInfo.signingCertificateHistory
+                }
+                if (!arr.isNullOrEmpty()) return arr.toList()
+            }
+        }
+        return info.signatures?.toList().orEmpty()
+    }
+
+    private fun parseSignatureInfo(sig: Signature): ApkSignatureInfo {
+        val bytes = sig.toByteArray()
+        val sha256 = digestHex(bytes, "SHA-256")
+        val sha1 = digestHex(bytes, "SHA-1")
+        val subject = runCatching {
+            val cf = CertificateFactory.getInstance("X.509")
+            val cert = cf.generateCertificate(ByteArrayInputStream(bytes)) as X509Certificate
+            cert.subjectX500Principal.name
+        }.getOrDefault("")
+        return ApkSignatureInfo(sha256 = sha256, sha1 = sha1, subject = subject)
+    }
+
+    private fun digestHex(bytes: ByteArray, algorithm: String): String {
+        val digest = MessageDigest.getInstance(algorithm).digest(bytes)
+        return digest.joinToString(":") { "%02X".format(it) }
+    }
+
+    private fun Drawable.toBitmapOrNull(): Bitmap? {
+        if (this is BitmapDrawable && bitmap != null) return bitmap
+        val w = intrinsicWidth.takeIf { it > 0 } ?: 128
+        val h = intrinsicHeight.takeIf { it > 0 } ?: 128
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        setBounds(0, 0, canvas.width, canvas.height)
+        draw(canvas)
+        return bmp
+    }
+}

@@ -106,4 +106,49 @@ class ShizukuFsUserService : IShizukuFsService.Stub() {
             longArrayOf(st.f_blocks * blockSize, st.f_bavail * blockSize)
         }.getOrNull()
     }
+
+    override fun installApkFromFd(
+        pfd: ParcelFileDescriptor,
+        size: Long,
+        args: Array<String>
+    ): String {
+        val cmd = buildList {
+            add("cmd")
+            add("package")
+            add("install")
+            addAll(args)
+            add("-S")
+            add(size.toString())
+        }
+        return runCatching {
+            val process = ProcessBuilder(cmd)
+                .redirectErrorStream(true)
+                .start()
+            ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input ->
+                process.outputStream.use { out ->
+                    input.copyTo(out, 64 * 1024)
+                    out.flush()
+                }
+            }
+            val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
+            val exitCode = process.waitFor()
+            "$exitCode\n$output"
+        }.getOrElse { err ->
+            runCatching { pfd.close() }
+            "-1\n${err.message ?: "Shizuku install failed"}"
+        }
+    }
+
+    override fun uninstallPackage(packageName: String): String {
+        return runCatching {
+            val process = ProcessBuilder("cmd", "package", "uninstall", packageName)
+                .redirectErrorStream(true)
+                .start()
+            val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
+            val exitCode = process.waitFor()
+            "$exitCode\n$output"
+        }.getOrElse { err ->
+            "-1\n${err.message ?: "Shizuku uninstall failed"}"
+        }
+    }
 }

@@ -36,6 +36,18 @@ class BackendManager(context: Context) {
 
     fun backendFor(mode: BackendMode): FsBackend = backends.getValue(mode)
 
+    suspend fun installApkViaShizuku(
+        pfd: android.os.ParcelFileDescriptor,
+        size: Long,
+        args: Array<String>
+    ): String {
+        return shizukuBackend.installApk(pfd, size, args)
+    }
+
+    suspend fun uninstallViaShizuku(packageName: String): String {
+        return shizukuBackend.uninstallPackage(packageName)
+    }
+
     private fun loadMode(): BackendMode {
         val saved = prefs.getString(KEY_BACKEND_MODE, BackendMode.NO_ROOT.name)
         return runCatching { BackendMode.valueOf(saved ?: BackendMode.NO_ROOT.name) }

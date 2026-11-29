@@ -37,6 +37,7 @@ import dev.cubewhy.freefilemanager.vfs.SafVfsProvider
 import dev.cubewhy.freefilemanager.vfs.VfsManager
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import dev.cubewhy.freefilemanager.vfs.VfsUri
+import dev.cubewhy.freefilemanager.viewer.ApkViewerOpener
 import dev.cubewhy.freefilemanager.viewer.ArchiveOpener
 import dev.cubewhy.freefilemanager.viewer.AudioPlayerOpener
 import dev.cubewhy.freefilemanager.viewer.FileOpener
@@ -213,6 +214,17 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         fileOpenerRegistry.register(ImageViewerOpener)
         fileOpenerRegistry.register(AudioPlayerOpener)
         fileOpenerRegistry.register(ArchiveOpener(archiveRegistry))
+        fileOpenerRegistry.register(
+            ApkViewerOpener(
+                backendManager = backendManager,
+                isRootAvailable = { _uiState.value.backendAvailability[BackendMode.ROOT] == true },
+                isShizukuAvailable = { _uiState.value.backendAvailability[BackendMode.SHIZUKU] == true },
+                onOpenAsArchive = { apkNode ->
+                    closeViewer()
+                    navigate(_uiState.value.activePane, VfsUri.archive(apkNode.uri))
+                }
+            )
+        )
 
         val storageRoot = Environment.getExternalStorageDirectory().absolutePath
         val downloadDir = Environment.getExternalStoragePublicDirectory(
