@@ -41,7 +41,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
-import androidx.compose.material.icons.automirrored.filled.MenuOpen
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.BookmarkAdd
@@ -387,12 +386,6 @@ fun FreeFileManagerScreen(
                                 .padding(horizontal = 8.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            IconButton(onClick = { scope.launch { drawerState.close() } }) {
-                                Icon(
-                                    Icons.AutoMirrored.Filled.MenuOpen,
-                                    contentDescription = stringResource(R.string.cd_close_drawer)
-                                )
-                            }
                             Text(
                                 text = stringResource(R.string.drawer_title),
                                 style = MaterialTheme.typography.titleMedium,
