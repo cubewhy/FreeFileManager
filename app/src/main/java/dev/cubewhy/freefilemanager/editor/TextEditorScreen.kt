@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.FindReplace
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
@@ -347,7 +348,7 @@ fun TextEditorScreen(
                             drawerMenuExpanded = true
                         }) {
                             Icon(
-                                Icons.Default.Menu,
+                                Icons.Default.MoreVert,
                                 contentDescription = stringResource(R.string.cd_drawer_menu)
                             )
                         }
