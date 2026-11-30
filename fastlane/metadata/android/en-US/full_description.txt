@@ -1,0 +1,14 @@
+<p>Duel panel file manager for android</p>
+
+<h3>Features</h3>
+
+<ul>
+<li>Completely free</li>
+<li>Everything basic of a file manager</li>
+<li>Powerful duel panel file manager</li>
+<li>Hex editor</li>
+<li>Built-in image viewer</li>
+<li>Root/Shizuku support</li>
+<li>Bookmarks</li>
+<li>External mounts support</li>
+</ul>

@@ -1,0 +1,1 @@
+A duel panel file manager for Android
