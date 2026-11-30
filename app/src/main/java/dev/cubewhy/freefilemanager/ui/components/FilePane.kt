@@ -1,12 +1,11 @@
 package dev.cubewhy.freefilemanager.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -20,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,14 +28,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
-import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.FolderZip
-import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -54,8 +48,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -65,7 +61,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.cubewhy.freefilemanager.R
@@ -79,7 +74,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
-import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
@@ -311,14 +305,15 @@ fun FilePane(
         }
     }
 }
+
 @Composable
 private fun FileRowItem(
     node: VfsNode,
+    openerRegistry: FileOpenerRegistry,
     isSelected: Boolean,
     showSelectionControl: Boolean,
     allowContextMenu: Boolean,
     highlightAlpha: Float,
-    openerRegistry: FileOpenerRegistry,
     onClick: () -> Unit,
     onContextMenu: () -> Unit,
     onSwipeSelect: () -> Unit
@@ -359,7 +354,84 @@ private fun FileRowItem(
         matchedOpener?.fileIconTint ?: MaterialTheme.colorScheme.onSurfaceVariant
     }
 
-    Box(modifier = Modifier.fillMaxWidth()) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clipToBounds()
+            .pointerInput(node.uri, node.isParentEntry) {
+                if (node.isParentEntry) return@pointerInput
+                val touchSlop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    val down = awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Initial
+                    )
+                    val startPos = down.position
+                    var isSwipingLeft = false
+                    var thresholdCrossed = false
+                    var currentOffset = 0f
+
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                if (isSwipingLeft) change.consume()
+                                break
+                            }
+
+                            val dx = change.position.x - startPos.x
+                            val dy = change.position.y - startPos.y
+
+                            if (!isSwipingLeft) {
+                                if (abs(dy) > touchSlop || dx > touchSlop) {
+                                    break
+                                }
+                                if (dx < -touchSlop && abs(dx) > abs(dy) * 1.5f) {
+                                    isSwipingLeft = true
+                                }
+                            }
+
+                            if (isSwipingLeft) {
+                                change.consume()
+                                val rawDrag = (dx + touchSlop).coerceAtMost(0f)
+                                currentOffset = if (rawDrag >= -triggerThresholdPx) {
+                                    rawDrag
+                                } else {
+                                    val overshoot = rawDrag + triggerThresholdPx
+                                    (-triggerThresholdPx + overshoot * 0.35f).coerceAtLeast(-maxSwipePx)
+                                }
+                                scope.launch { swipeOffsetX.snapTo(currentOffset) }
+
+                                val nowCrossed = currentOffset <= -triggerThresholdPx
+                                if (nowCrossed && !thresholdCrossed) {
+                                    thresholdCrossed = true
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                } else if (!nowCrossed) {
+                                    thresholdCrossed = false
+                                }
+                            }
+                        }
+                    } finally {
+                        if (isSwipingLeft) {
+                            val shouldToggle = currentOffset <= -triggerThresholdPx
+                            scope.launch {
+                                swipeOffsetX.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMedium
+                                    )
+                                )
+                            }
+                            if (shouldToggle) {
+                                latestOnSwipeSelect()
+                            }
+                        }
+                    }
+                }
+            }
+    ) {
         if (swipeOffsetX.value < -4f) {
             val progress = (-swipeOffsetX.value / triggerThresholdPx).coerceIn(0f, 1f)
             Box(
@@ -381,67 +453,8 @@ private fun FileRowItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .offset { IntOffset(swipeOffsetX.value.roundToInt(), 0) }
+                .graphicsLayer { translationX = swipeOffsetX.value }
                 .background(rowBackground)
-                .pointerInput(node.uri, node.isParentEntry) {
-                    if (node.isParentEntry) return@pointerInput
-                    val touchSlop = viewConfiguration.touchSlop
-                    awaitEachGesture {
-                        val down = awaitFirstDown(
-                            requireUnconsumed = false,
-                            pass = PointerEventPass.Initial
-                        )
-                        val startPos = down.position
-                        var isSwipingLeft = false
-                        var thresholdCrossed = false
-
-                        try {
-                            while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Initial)
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!change.pressed) {
-                                    if (isSwipingLeft) change.consume()
-                                    break
-                                }
-
-                                val dx = change.position.x - startPos.x
-                                val dy = change.position.y - startPos.y
-
-                                if (!isSwipingLeft) {
-                                    if (abs(dy) > touchSlop || dx > touchSlop) {
-                                        break
-                                    }
-                                    if (dx < -touchSlop && abs(dx) > abs(dy) * 1.5f) {
-                                        isSwipingLeft = true
-                                    }
-                                }
-
-                                if (isSwipingLeft) {
-                                    change.consume()
-                                    val clamped = (dx + touchSlop).coerceIn(-maxSwipePx, 0f)
-                                    scope.launch { swipeOffsetX.snapTo(clamped) }
-                                    val nowCrossed = clamped <= -triggerThresholdPx
-                                    if (nowCrossed && !thresholdCrossed) {
-                                        thresholdCrossed = true
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    } else if (!nowCrossed) {
-                                        thresholdCrossed = false
-                                    }
-                                }
-                            }
-                        } finally {
-                            if (isSwipingLeft) {
-                                val shouldToggle = swipeOffsetX.value <= -triggerThresholdPx
-                                scope.launch {
-                                    swipeOffsetX.animateTo(0f, animationSpec = spring())
-                                }
-                                if (shouldToggle) {
-                                    latestOnSwipeSelect()
-                                }
-                            }
-                        }
-                    }
-                }
                 .pointerInput(node.uri, node.isParentEntry, allowContextMenu) {
                     awaitPointerEventScope {
                         while (true) {
@@ -505,7 +518,6 @@ private fun FileRowItem(
         }
     }
 }
-
 @Composable
 private fun formatMeta(node: VfsNode): String {
     if (node.isParentEntry) return stringResource(R.string.parent_directory)
