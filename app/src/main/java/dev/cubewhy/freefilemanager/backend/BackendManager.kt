@@ -7,7 +7,7 @@ class BackendManager(context: Context) {
     private val prefs = context.getSharedPreferences("ffm_settings", Context.MODE_PRIVATE)
 
     val standardBackend = StandardFsBackend()
-    val rootBackend = RootFsBackend()
+    val rootBackend = RootFsBackend(context.applicationContext)
     val shizukuBackend = ShizukuFsBackend(context.applicationContext)
 
     private val backends: Map<BackendMode, FsBackend> = mapOf(

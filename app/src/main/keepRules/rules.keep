@@ -32,3 +32,8 @@
 -keepclassmembers class * implements android.os.Parcelable {
     public static final ** CREATOR;
 }
+
+-keep class dev.cubewhy.freefilemanager.backend.RootFileSystemService { *; }
+-keep class dev.cubewhy.freefilemanager.backend.IRootFsService** { *; }
+-keep class dev.cubewhy.freefilemanager.backend.IRootSearchCallback** { *; }
+-keep class dev.cubewhy.freefilemanager.backend.IRootSearchCancellation** { *; }

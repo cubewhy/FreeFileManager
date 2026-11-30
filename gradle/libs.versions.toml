@@ -2,7 +2,7 @@
 agp = "9.5.3"
 androidsvg = "1.4"
 coil = "3.6.3"
-libsu = "6.0.0"
+libsu = "9f7d438ece"
 coreKtx = "1.19.1"
 brotli = "0.1.2"
 sora-editor = "0.23.6"
@@ -30,7 +30,9 @@ coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" 
 coil-svg = { module = "io.coil-kt.coil3:coil-svg", version.ref = "coil" }
 coil-gif = { module = "io.coil-kt.coil3:coil-gif", version.ref = "coil" }
 brotli = { module = "org.brotli:dec", version.ref = "brotli" }
-libsu-core = { module = "com.github.topjohnwu.libsu:core", version.ref = "libsu" }
+libsu-core = { module = "com.github.cubewhy.libsu:core", version.ref = "libsu" }
+libsu-nio = { module = "com.github.cubewhy.libsu:nio", version.ref = "libsu" }
+libsu-service = { module = "com.github.cubewhy.libsu:service", version.ref = "libsu" }
 sora-editor = { module = "io.github.Rosemoe.sora-editor:editor", version.ref = "sora-editor" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junitVersion" }
