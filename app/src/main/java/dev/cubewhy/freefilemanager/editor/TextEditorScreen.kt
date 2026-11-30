@@ -31,7 +31,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatIndentIncrease
-import androidx.compose.material.icons.automirrored.filled.MenuOpen
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.automirrored.filled.WrapText
@@ -338,12 +337,6 @@ fun TextEditorScreen(
                         .padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = { scope.launch { drawerState.close() } }) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.MenuOpen,
-                            contentDescription = stringResource(R.string.cd_close_drawer)
-                        )
-                    }
                     Text(
                         text = stringResource(R.string.editor_buffers_title),
                         style = MaterialTheme.typography.titleMedium,
