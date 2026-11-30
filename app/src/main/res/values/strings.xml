@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">FreeFileManager</string>
+    <string name="app_name">FFM</string>
     <string name="drawer_title">FFM</string>
     <string name="bookmark_internal_storage">Internal Storage (/sdcard)</string>
     <string name="bookmark_root">Root (/)</string>
