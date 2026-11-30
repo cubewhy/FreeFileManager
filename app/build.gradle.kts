@@ -1,7 +1,19 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
+
+val localProps = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) {
+        file.inputStream().use { load(it) }
+    }
+}
+
+fun getSecret(key: String): String? =
+    System.getenv(key) ?: localProps.getProperty(key)
 
 android {
     namespace = "dev.cubewhy.freefilemanager"
@@ -21,8 +33,29 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        create("release") {
+            val keystorePath = getSecret("KEYSTORE_PATH") ?: "release.jks"
+            val keystoreFile = file(keystorePath)
+            val sPassword = getSecret("KEYSTORE_PASSWORD")
+            val kAlias = getSecret("KEY_ALIAS")
+            val kPassword = getSecret("KEY_PASSWORD")
+
+            if (keystoreFile.exists() && sPassword != null && kAlias != null && kPassword != null) {
+                storeFile = keystoreFile
+                storePassword = sPassword
+                keyAlias = kAlias
+                keyPassword = kPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
+            val releaseSigning = signingConfigs.getByName("release")
+            if (releaseSigning.storeFile != null) {
+                signingConfig = releaseSigning
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             optimization {
