@@ -1,2 +1,0 @@
--keep class kotlin.text.** { *; }
--dontwarn kotlin.text.**
