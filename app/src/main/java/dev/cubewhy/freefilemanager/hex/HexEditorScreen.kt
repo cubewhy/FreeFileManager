@@ -685,7 +685,7 @@ fun HexEditorScreen(
         if (shouldShowSystemIme) {
             bridge.requestFocus()
             bridge.post {
-                imm?.showSoftInput(bridge, InputMethodManager.SHOW_IMPLICIT)
+                imm?.showSoftInput(bridge, 0)
             }
         } else if (dialogState == HexDialogState.None) {
             imm?.hideSoftInputFromWindow(bridge.windowToken, 0)
