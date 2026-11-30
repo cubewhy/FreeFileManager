@@ -40,16 +40,22 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.cubewhy.freefilemanager.R
@@ -81,9 +87,13 @@ fun FileContextBottomSheet(
     onGoToTarget: () -> Unit,
     onCreateSymlink: () -> Unit
 ) {
-
-    val maxSheetHeight = LocalWindowInfo.current.containerSize.height.dp * 0.75f
+    val density = LocalDensity.current
+    val maxSheetHeight = with(density) {
+        (LocalWindowInfo.current.containerSize.height * 0.80f).toDp()
+    }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scrollState = rememberScrollState()
+
     val directionIcon = if (pane == PaneSide.LEFT) {
         Icons.AutoMirrored.Filled.ArrowForward
     } else {
@@ -103,11 +113,11 @@ fun FileContextBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        modifier = Modifier.heightIn(max = maxSheetHeight)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(max = maxSheetHeight)
                 .navigationBarsPadding()
         ) {
             Row(
@@ -153,7 +163,7 @@ fun FileContextBottomSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(scrollState)
             ) {
                 if (node.isSymlink) {
                     val targetDisplay = when {
@@ -200,97 +210,85 @@ fun FileContextBottomSheet(
                     label = stringResource(R.string.meta_modified),
                     value = if (node.lastModified > 0L) formatDateTime(node.lastModified) else "-"
                 )
-            }
 
-            Spacer(modifier = Modifier.height(6.dp))
-            HorizontalDivider()
-            Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(6.dp))
+                HorizontalDivider()
+                Spacer(modifier = Modifier.height(4.dp))
 
-            SheetActionItem(
-                icon = Icons.Default.ContentCopy,
-                trailingIcon = directionIcon,
-                label = copyLabel,
-                onClick = onCopy
-            )
-            SheetActionItem(
-                icon = Icons.AutoMirrored.Filled.DriveFileMove,
-                trailingIcon = directionIcon,
-                label = moveLabel,
-                onClick = onMove
-            )
-            SheetActionItem(
-                icon = Icons.Default.DriveFileRenameOutline,
-                label = stringResource(R.string.action_rename),
-                onClick = onRename
-            )
-            SheetActionItem(
-                icon = Icons.Default.Checklist,
-                label = stringResource(R.string.action_multi_select),
-                onClick = onMultiSelect
-            )
-            if (!node.isDirectory) {
                 SheetActionItem(
-                    icon = Icons.AutoMirrored.Filled.OpenInNew,
-                    label = stringResource(R.string.action_open_with),
-                    onClick = onOpenWith
+                    icon = Icons.Default.ContentCopy,
+                    trailingIcon = directionIcon,
+                    label = copyLabel,
+                    onClick = onCopy
                 )
                 SheetActionItem(
-                    icon = Icons.Default.Share,
-                    label = stringResource(R.string.action_share),
-                    onClick = onShare
+                    icon = Icons.AutoMirrored.Filled.DriveFileMove,
+                    trailingIcon = directionIcon,
+                    label = moveLabel,
+                    onClick = onMove
+                )
+                SheetActionItem(
+                    icon = Icons.Default.DriveFileRenameOutline,
+                    label = stringResource(R.string.action_rename),
+                    onClick = onRename
+                )
+                SheetActionItem(
+                    icon = Icons.Default.Checklist,
+                    label = stringResource(R.string.action_multi_select),
+                    onClick = onMultiSelect
+                )
+                if (!node.isDirectory && !node.isBrokenSymlink) {
+                    SheetActionItem(
+                        icon = Icons.AutoMirrored.Filled.OpenInNew,
+                        label = stringResource(R.string.action_open_with),
+                        onClick = onOpenWith
+                    )
+                    SheetActionItem(
+                        icon = Icons.Default.Share,
+                        label = stringResource(R.string.action_share),
+                        onClick = onShare
+                    )
+                }
+                if (node.isSymlink && !node.isBrokenSymlink) {
+                    SheetActionItem(
+                        icon = Icons.AutoMirrored.Filled.Shortcut,
+                        label = stringResource(R.string.action_go_to_target),
+                        onClick = onGoToTarget
+                    )
+                }
+                if (canCreateSymlink) {
+                    SheetActionItem(
+                        icon = Icons.Default.Link,
+                        label = stringResource(R.string.action_create_symlink),
+                        onClick = onCreateSymlink
+                    )
+                }
+                SheetActionItem(
+                    icon = Icons.Default.FolderZip,
+                    label = stringResource(R.string.action_compress),
+                    onClick = onCompress
+                )
+                if (canChangePermissions) {
+                    SheetActionItem(
+                        icon = Icons.Default.AdminPanelSettings,
+                        label = stringResource(R.string.action_permissions),
+                        onClick = onPermissions
+                    )
+                }
+                SheetActionItem(
+                    icon = if (isBookmarked) Icons.Default.BookmarkRemove else Icons.Default.BookmarkAdd,
+                    label = stringResource(
+                        if (isBookmarked) R.string.action_remove_bookmark else R.string.action_add_bookmark
+                    ),
+                    onClick = onToggleBookmark
+                )
+                SheetActionItem(
+                    icon = Icons.Default.Delete,
+                    label = stringResource(R.string.action_delete),
+                    tint = MaterialTheme.colorScheme.error,
+                    onClick = onDelete
                 )
             }
-            if (node.isSymlink && !node.isBrokenSymlink) {
-                SheetActionItem(
-                    icon = Icons.AutoMirrored.Filled.Shortcut,
-                    label = stringResource(R.string.action_go_to_target),
-                    onClick = onGoToTarget
-                )
-            }
-            if (canCreateSymlink) {
-                SheetActionItem(
-                    icon = Icons.Default.Link,
-                    label = stringResource(R.string.action_create_symlink),
-                    onClick = onCreateSymlink
-                )
-            }
-            if (!node.isDirectory && !node.isBrokenSymlink) {
-                SheetActionItem(
-                    icon = Icons.AutoMirrored.Filled.OpenInNew,
-                    label = stringResource(R.string.action_open_with),
-                    onClick = onOpenWith
-                )
-                SheetActionItem(
-                    icon = Icons.Default.Share,
-                    label = stringResource(R.string.action_share),
-                    onClick = onShare
-                )
-            }
-            SheetActionItem(
-                icon = Icons.Default.FolderZip,
-                label = stringResource(R.string.action_compress),
-                onClick = onCompress
-            )
-            if (canChangePermissions) {
-                SheetActionItem(
-                    icon = Icons.Default.AdminPanelSettings,
-                    label = stringResource(R.string.action_permissions),
-                    onClick = onPermissions
-                )
-            }
-            SheetActionItem(
-                icon = if (isBookmarked) Icons.Default.BookmarkRemove else Icons.Default.BookmarkAdd,
-                label = stringResource(
-                    if (isBookmarked) R.string.action_remove_bookmark else R.string.action_add_bookmark
-                ),
-                onClick = onToggleBookmark
-            )
-            SheetActionItem(
-                icon = Icons.Default.Delete,
-                label = stringResource(R.string.action_delete),
-                tint = MaterialTheme.colorScheme.error,
-                onClick = onDelete
-            )
         }
     }
 }
