@@ -16,6 +16,7 @@ import rikka.shizuku.Shizuku
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import kotlin.time.Duration.Companion.milliseconds
 
 class ShizukuFsBackend(private val context: Context) : FsBackend {
     override val mode: BackendMode = BackendMode.SHIZUKU
@@ -50,7 +51,7 @@ class ShizukuFsBackend(private val context: Context) : FsBackend {
                     if (code == requestCode) {
                         Shizuku.removeRequestPermissionResultListener(this)
                         if (cont.isActive) {
-                            cont.resume(grantResult == PackageManager.PERMISSION_GRANTED) {}
+                            cont.resume(grantResult == PackageManager.PERMISSION_GRANTED) { cause, _, _ -> }
                         }
                     }
                 }
@@ -90,7 +91,7 @@ class ShizukuFsBackend(private val context: Context) : FsBackend {
             }
         }
         Shizuku.bindUserService(userServiceArgs(), connection)
-        withTimeout(5000L) { deferred.await() }
+        withTimeout(5000L.milliseconds) { deferred.await() }
     }
 
     override suspend fun list(path: String): List<FsEntry> = withContext(Dispatchers.IO) {
@@ -189,7 +190,7 @@ class ShizukuFsBackend(private val context: Context) : FsBackend {
         }
 
     suspend fun installApk(
-        pfd: android.os.ParcelFileDescriptor,
+        pfd: ParcelFileDescriptor,
         size: Long,
         args: Array<String>
     ): String = withContext(Dispatchers.IO) {
