@@ -321,4 +321,7 @@
     <string name="msg_opening_external_archive">正在打开外部压缩包…</string>
     <string name="msg_unsupported_archive">不支持的压缩包格式</string>
     <string name="msg_external_archive_failed">无法打开压缩包</string>
+    <string name="msg_external_storage_connected">已检测到外接存储：%1$s</string>
+    <string name="msg_external_storage_removed">外接存储已移除：%1$s</string>
+    <string name="drawer_external_needs_grant">点击授权访问</string>
 </resources>

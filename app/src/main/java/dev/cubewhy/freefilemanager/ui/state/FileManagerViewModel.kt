@@ -30,7 +30,9 @@ import dev.cubewhy.freefilemanager.util.SystemFileActions
 import dev.cubewhy.freefilemanager.vfs.ArchiveVfsProvider
 import dev.cubewhy.freefilemanager.vfs.Bookmark
 import dev.cubewhy.freefilemanager.vfs.CreatePathCheck
+import dev.cubewhy.freefilemanager.vfs.DetectedExternalStorage
 import dev.cubewhy.freefilemanager.vfs.DiskUsage
+import dev.cubewhy.freefilemanager.vfs.ExternalStorageMonitor
 import dev.cubewhy.freefilemanager.vfs.LocalVfsProvider
 import dev.cubewhy.freefilemanager.vfs.MountedStorage
 import dev.cubewhy.freefilemanager.vfs.MountedStorageStore
@@ -144,6 +146,7 @@ data class FileManagerUiState(
         QuickSheetTab.HISTORY,
     val quickSheetPreselectedBookmark: VfsUri? = null,
     val lastQuickSheetTab: QuickSheetTab = QuickSheetTab.HISTORY,
+    val detectedExternalStorages: List<DetectedExternalStorage> = emptyList(),
 ) {
     fun paneState(side: PaneSide): PaneState = if (side == PaneSide.LEFT) leftPane else rightPane
     val activePaneState: PaneState get() = paneState(activePane)
@@ -175,6 +178,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         onFilesChanged = { refreshAll(showSpinner = false) },
         store = EditorSessionStore(application),
     )
+    private val externalStorageMonitor = ExternalStorageMonitor(application)
     private val bookmarkPrefs =
         application.getSharedPreferences("ffm_bookmarks", Context.MODE_PRIVATE)
 
@@ -252,6 +256,13 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             )
         )
         uiState = _uiState.asStateFlow()
+
+        // enable external storage listener
+        externalStorageMonitor.startObserving {
+            refreshExternalStorages(notifyChanges = true)
+        }
+        refreshExternalStorages(notifyChanges = false)
+
         pruneDeadExternalStorages()
         refreshBackendAvailability()
         refreshAll()
@@ -324,8 +335,9 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     fun refreshDrawerDiskUsages() {
         val storageRoot = VfsUri.local(Environment.getExternalStorageDirectory().absolutePath)
         val rootFs = VfsUri.local("/")
+        val detectedUris = _uiState.value.detectedExternalStorages.map { it.vfsUri }
         val mountUris = _uiState.value.mountedStorages.map { it.rootVfsUri }
-        val targets = (listOf(storageRoot, rootFs) + mountUris).distinct()
+        val targets = (listOf(storageRoot, rootFs) + detectedUris + mountUris).distinct()
 
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val usages = linkedMapOf<VfsUri, DiskUsage>()
@@ -786,6 +798,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             if (!granted && mode != BackendMode.NO_ROOT) {
                 emitString(R.string.backend_permission_denied)
             }
+            refreshExternalStorages(notifyChanges = false)
             refreshAll(showSpinner = false)
         }
     }
@@ -797,6 +810,82 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             }
             _uiState.update { it.copy(backendAvailability = map) }
         }
+    }
+
+    fun refreshExternalStorages(notifyChanges: Boolean = false) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val previousDetected = _uiState.value.detectedExternalStorages
+            val isPrivileged = backendManager.currentMode != BackendMode.NO_ROOT
+            val currentDetected = externalStorageMonitor.scan(isPrivileged)
+            val aliveSafMounts = mountedStorageStore.pruneDeadMounts()
+
+            val prevById = previousDetected.associateBy { it.id }
+            val currById = currentDetected.associateBy { it.id }
+            val added = currentDetected.filter { it.id !in prevById }
+            val removed = previousDetected.filter { it.id !in currById }
+            val removedPaths = removed.map { it.path }
+            val aliveSafUris = aliveSafMounts.map { it.treeUri }.toSet()
+
+            val home = _uiState.value.homeUri
+            val leftLost = isUriUnderRemovedStorage(_uiState.value.leftPane.uri, aliveSafUris, removedPaths)
+            val rightLost = isUriUnderRemovedStorage(_uiState.value.rightPane.uri, aliveSafUris, removedPaths)
+
+            _uiState.update { state ->
+                state.copy(
+                    detectedExternalStorages = currentDetected,
+                    mountedStorages = aliveSafMounts,
+                    leftPane = if (leftLost) {
+                        state.leftPane.copy(uri = home, backStack = emptyList(), forwardStack = emptyList())
+                    } else state.leftPane,
+                    rightPane = if (rightLost) {
+                        state.rightPane.copy(uri = home, backStack = emptyList(), forwardStack = emptyList())
+                    } else state.rightPane
+                )
+            }
+
+            if (leftLost) refreshPane(PaneSide.LEFT, showSpinner = false)
+            if (rightLost) refreshPane(PaneSide.RIGHT, showSpinner = false)
+            refreshDrawerDiskUsages()
+
+            if (notifyChanges) {
+                val app = getApplication<Application>()
+                added.forEach { vol ->
+                    emitMessage(app.getString(R.string.msg_external_storage_connected, vol.label))
+                }
+                removed.forEach { vol ->
+                    emitMessage(app.getString(R.string.msg_external_storage_removed, vol.label))
+                }
+            }
+        }
+    }
+
+    fun openDetectedExternalStorage(storage: DetectedExternalStorage): android.content.Intent? {
+        if (storage.canAccessDirectly) {
+            navigate(_uiState.value.activePane, storage.vfsUri)
+            return null
+        }
+        val boundSaf = _uiState.value.mountedStorages.firstOrNull { mount ->
+            ExternalStorageMonitor.isSafMountForVolumeRoot(storage, mount)
+        }
+        if (boundSaf != null) {
+            navigate(_uiState.value.activePane, boundSaf.rootVfsUri)
+            return null
+        }
+        return externalStorageMonitor.createSafGrantIntent(storage)
+    }
+
+    private fun isUriUnderRemovedStorage(
+        uri: VfsUri,
+        aliveSafTreeUris: Set<String>,
+        removedLocalPaths: List<String>
+    ): Boolean {
+        if (isUriUnderRemovedMount(uri, aliveSafTreeUris)) return true
+        if (uri.scheme == VfsUri.SCHEME_LOCAL) {
+            return removedLocalPaths.any { root ->
+                uri.path == root || uri.path.startsWith("$root/")
+            }
+        }
+        return false
     }
 
     val pendingConflict = FileTaskManager.pendingConflict
@@ -1597,11 +1686,11 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     override fun onCleared() {
+        externalStorageMonitor.stopObserving()
         stopSearch()
         textEditorSession.persistNow()
         ArchivePasswordManager.clearSession()
         backendManager.close()
-        super.onCleared()
     }
 
     companion object {

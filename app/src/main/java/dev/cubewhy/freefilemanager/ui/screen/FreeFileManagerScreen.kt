@@ -165,6 +165,17 @@ fun FreeFileManagerScreen(
 
     val pendingArchivePassword by viewModel.pendingArchivePassword.collectAsState()
 
+    val grantExternalVolumeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            val treeUri = result.data?.data
+            if (treeUri != null) {
+                viewModel.mountExternalStorage(treeUri)
+            }
+        }
+    }
+
     val mountExternalLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { treeUri ->
@@ -183,6 +194,7 @@ fun FreeFileManagerScreen(
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshBackendAvailability()
         viewModel.textEditorSession.pruneDeletedBuffers()
         viewModel.refreshBackendAvailability()
         viewModel.refreshAll(showSpinner = false)
@@ -196,7 +208,7 @@ fun FreeFileManagerScreen(
 
     LaunchedEffect(drawerState.isOpen) {
         if (drawerState.isOpen) {
-            viewModel.refreshDrawerDiskUsages()
+            viewModel.refreshExternalStorages(notifyChanges = false)
         }
     }
 
@@ -386,7 +398,19 @@ fun FreeFileManagerScreen(
                             }
                         )
 
-                        if (uiState.mountedStorages.isNotEmpty()) {
+                        val manualOnlySafMounts = remember(
+                            uiState.detectedExternalStorages,
+                            uiState.mountedStorages
+                        ) {
+                            uiState.mountedStorages.filterNot { mount ->
+                                uiState.detectedExternalStorages.any { detected ->
+                                    dev.cubewhy.freefilemanager.vfs.ExternalStorageMonitor
+                                        .isSafMountForVolumeRoot(detected, mount)
+                                }
+                            }
+                        }
+
+                        if (uiState.detectedExternalStorages.isNotEmpty() || manualOnlySafMounts.isNotEmpty()) {
                             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
                             Text(
                                 text = stringResource(R.string.drawer_external_storage_section),
@@ -394,14 +418,68 @@ fun FreeFileManagerScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                             )
-                            uiState.mountedStorages.forEach { storage ->
+
+                            uiState.detectedExternalStorages.forEach { storage ->
+                                val boundSaf = uiState.mountedStorages.firstOrNull { mount ->
+                                    dev.cubewhy.freefilemanager.vfs.ExternalStorageMonitor
+                                        .isSafMountForVolumeRoot(storage, mount)
+                                }
+                                val needsGrant = !storage.canAccessDirectly && boundSaf == null
+                                val usage = uiState.partitionUsages[storage.vfsUri]
+                                    ?: boundSaf?.let { uiState.partitionUsages[it.rootVfsUri] }
+
                                 NavigationDrawerItem(
                                     icon = {
                                         Icon(
-                                            Icons.Default.SdStorage,
+                                            imageVector = if (
+                                                storage.kind == dev.cubewhy.freefilemanager.vfs.ExternalStorageKind.USB
+                                            ) {
+                                                Icons.Default.Usb
+                                            } else {
+                                                Icons.Default.SdStorage
+                                            },
                                             contentDescription = null
                                         )
                                     },
+                                    label = {
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            Text(
+                                                text = storage.label,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = if (needsGrant) {
+                                                    stringResource(R.string.drawer_external_needs_grant)
+                                                } else {
+                                                    storage.path
+                                                },
+                                                fontSize = 10.sp,
+                                                color = if (needsGrant) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            usage?.let { PartitionUsageBar(usage = it) }
+                                        }
+                                    },
+                                    selected = false,
+                                    onClick = {
+                                        val grantIntent = viewModel.openDetectedExternalStorage(storage)
+                                        scope.launch { drawerState.close() }
+                                        if (grantIntent != null) {
+                                            grantExternalVolumeLauncher.launch(grantIntent)
+                                        }
+                                    }
+                                )
+                            }
+
+                            manualOnlySafMounts.forEach { storage ->
+                                NavigationDrawerItem(
+                                    icon = { Icon(Icons.Default.SdStorage, contentDescription = null) },
                                     label = {
                                         Column(modifier = Modifier.fillMaxWidth()) {
                                             Text(

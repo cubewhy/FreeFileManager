@@ -321,4 +321,7 @@
     <string name="msg_opening_external_archive">Opening external archive…</string>
     <string name="msg_unsupported_archive">Unsupported archive format</string>
     <string name="msg_external_archive_failed">Failed to open archive</string>
+    <string name="msg_external_storage_connected">External storage connected: %1$s</string>
+    <string name="msg_external_storage_removed">External storage removed: %1$s</string>
+    <string name="drawer_external_needs_grant">Tap to grant access</string>
 </resources>
