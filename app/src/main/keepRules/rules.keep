@@ -13,3 +13,22 @@
 
 -keep class kotlin.text.** { *; }
 -dontwarn kotlin.text.**
+
+-keep class rikka.shizuku.** { *; }
+-dontwarn rikka.shizuku.**
+
+-keep class dev.cubewhy.freefilemanager.**.*Shizuku* {
+    public <init>(...);
+    *;
+}
+-keepclassmembers class * extends android.os.Binder {
+    *;
+}
+
+-keep interface dev.cubewhy.freefilemanager.**.*Service { *; }
+-keep class dev.cubewhy.freefilemanager.**.*$Stub { *; }
+-keep class dev.cubewhy.freefilemanager.**.*$Stub$Proxy { *; }
+
+-keepclassmembers class * implements android.os.Parcelable {
+    public static final ** CREATOR;
+}
