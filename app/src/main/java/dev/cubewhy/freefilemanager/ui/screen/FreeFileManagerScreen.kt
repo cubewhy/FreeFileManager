@@ -1193,7 +1193,11 @@ fun FreeFileManagerScreen(
                                     ) { viewModel.navigateForward() }
                                     BottomActionItem(
                                         icon = Icons.Default.CreateNewFolder,
-                                        contentDescription = stringResource(R.string.action_new)
+                                        contentDescription = stringResource(R.string.action_new),
+                                        onLongClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            viewModel.openQuickSheet()
+                                        }
                                     ) { viewModel.openDialog(FileDialogState.Create(uiState.activePane)) }
                                     BottomActionItem(
                                         icon = Icons.Default.SwapHoriz,
