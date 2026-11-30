@@ -11,7 +11,6 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -229,7 +228,6 @@ private class AsciiImeBridgeView(context: Context) : View(context) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HexEditorScreen(
     node: VfsNode,
@@ -439,7 +437,8 @@ fun HexEditorScreen(
         } else {
             val start = cursorOffset
             doc.overwriteBytes(start, bytes)
-            cursorOffset = (start + bytes.size.toLong()).coerceAtMost((doc.size - 1L).coerceAtLeast(0L))
+            cursorOffset =
+                (start + bytes.size.toLong()).coerceAtMost((doc.size - 1L).coerceAtLeast(0L))
             ensureVisible(cursorOffset)
         }
         activeNibble = 0
@@ -569,7 +568,8 @@ fun HexEditorScreen(
                 cursorOffset = hit
                 activeNibble = 0
                 selectionAnchor = hit
-                selectionEnd = (hit + state.pattern.length - 1L).coerceAtMost((doc.size - 1L).coerceAtLeast(0L))
+                selectionEnd =
+                    (hit + state.pattern.length - 1L).coerceAtMost((doc.size - 1L).coerceAtLeast(0L))
                 ensureVisible(hit)
             } else {
                 activeSearch = state.copy(matchStart = null)
@@ -642,6 +642,7 @@ fun HexEditorScreen(
                 inlineSelectionMenuExpanded = false
                 bottomSelectionMenuExpanded = false
             }
+
             hasSelection -> clearSelection()
             isDirty -> dialogState = HexDialogState.UnsavedClose
             else -> onClose()
@@ -664,40 +665,70 @@ fun HexEditorScreen(
                 val bpr = bytesPerRowState.toLong()
 
                 when {
-                    ctrl && event.key == Key.Z && shift -> { performRedo(); true }
-                    ctrl && event.key == Key.Z -> { performUndo(); true }
-                    ctrl && event.key == Key.Y -> { performRedo(); true }
-                    ctrl && event.key == Key.S -> { performSave(); true }
-                    ctrl && event.key == Key.F -> { dialogState = HexDialogState.Search; true }
-                    ctrl && event.key == Key.G -> { dialogState = HexDialogState.Goto; true }
+                    ctrl && event.key == Key.Z && shift -> {
+                        performRedo(); true
+                    }
+
+                    ctrl && event.key == Key.Z -> {
+                        performUndo(); true
+                    }
+
+                    ctrl && event.key == Key.Y -> {
+                        performRedo(); true
+                    }
+
+                    ctrl && event.key == Key.S -> {
+                        performSave(); true
+                    }
+
+                    ctrl && event.key == Key.F -> {
+                        dialogState = HexDialogState.Search; true
+                    }
+
+                    ctrl && event.key == Key.G -> {
+                        dialogState = HexDialogState.Goto; true
+                    }
+
                     ctrl && event.key == Key.C -> {
                         readTargetBytesForCopy()?.let {
-                            copyToClipboard("hex", HexFormatCodec.formatBytes(it, CopyAsFormat.HEX_SPACED))
+                            copyToClipboard(
+                                "hex",
+                                HexFormatCodec.formatBytes(it, CopyAsFormat.HEX_SPACED)
+                            )
                         }
                         true
                     }
+
                     ctrl && event.key == Key.V -> {
                         dialogState = HexDialogState.PasteFrom(PasteFormat.HEX, readClipboardText())
                         true
                     }
+
                     ctrl && event.key == Key.A -> {
                         dialogState = HexDialogState.SelectRange
                         true
                     }
+
                     event.key == Key.F3 -> {
                         activeSearch?.let { st ->
                             if (shift) {
                                 executeSearch(st, forward = false, startOffset = cursorOffset)
                             } else {
-                                executeSearch(st, forward = true, startOffset = (cursorOffset + 1L).coerceAtMost(fileSize))
+                                executeSearch(
+                                    st,
+                                    forward = true,
+                                    startOffset = (cursorOffset + 1L).coerceAtMost(fileSize)
+                                )
                             }
                         } ?: run { dialogState = HexDialogState.Search }
                         true
                     }
+
                     event.key == Key.Escape -> {
                         if (hasSelection) clearSelection() else activeSearch = null
                         true
                     }
+
                     event.key == Key.Tab -> {
                         switchPaneFocus(
                             if (paneFocus == HexPaneFocus.HEX) HexPaneFocus.ASCII else HexPaneFocus.HEX,
@@ -705,24 +736,53 @@ fun HexEditorScreen(
                         )
                         true
                     }
-                    event.key == Key.DirectionLeft -> { moveCursor(cursorOffset - 1L, shift); true }
-                    event.key == Key.DirectionRight -> { moveCursor(cursorOffset + 1L, shift); true }
-                    event.key == Key.DirectionUp -> { moveCursor(cursorOffset - bpr, shift); true }
-                    event.key == Key.DirectionDown -> { moveCursor(cursorOffset + bpr, shift); true }
-                    event.key == Key.PageUp -> { moveCursor(cursorOffset - bpr * 16L, shift); true }
-                    event.key == Key.PageDown -> { moveCursor(cursorOffset + bpr * 16L, shift); true }
+
+                    event.key == Key.DirectionLeft -> {
+                        moveCursor(cursorOffset - 1L, shift); true
+                    }
+
+                    event.key == Key.DirectionRight -> {
+                        moveCursor(cursorOffset + 1L, shift); true
+                    }
+
+                    event.key == Key.DirectionUp -> {
+                        moveCursor(cursorOffset - bpr, shift); true
+                    }
+
+                    event.key == Key.DirectionDown -> {
+                        moveCursor(cursorOffset + bpr, shift); true
+                    }
+
+                    event.key == Key.PageUp -> {
+                        moveCursor(cursorOffset - bpr * 16L, shift); true
+                    }
+
+                    event.key == Key.PageDown -> {
+                        moveCursor(cursorOffset + bpr * 16L, shift); true
+                    }
+
                     event.key == Key.MoveHome -> {
                         val rowStart = (cursorOffset / bpr) * bpr
                         moveCursor(if (ctrl) 0L else rowStart, shift)
                         true
                     }
+
                     event.key == Key.MoveEnd -> {
-                        val rowEnd = ((cursorOffset / bpr) * bpr + bpr - 1L).coerceAtMost((fileSize - 1L).coerceAtLeast(0L))
+                        val rowEnd = ((cursorOffset / bpr) * bpr + bpr - 1L).coerceAtMost(
+                            (fileSize - 1L).coerceAtLeast(0L)
+                        )
                         moveCursor(if (ctrl) (fileSize - 1L).coerceAtLeast(0L) else rowEnd, shift)
                         true
                     }
-                    event.key == Key.Backspace -> { performDelete(backspace = true); true }
-                    event.key == Key.Delete -> { performDelete(backspace = false); true }
+
+                    event.key == Key.Backspace -> {
+                        performDelete(backspace = true); true
+                    }
+
+                    event.key == Key.Delete -> {
+                        performDelete(backspace = false); true
+                    }
+
                     !ctrl -> {
                         val cp = event.utf16CodePoint
                         if (paneFocus == HexPaneFocus.HEX) {
@@ -743,6 +803,7 @@ fun HexEditorScreen(
                             } else false
                         }
                     }
+
                     else -> false
                 }
             },
@@ -830,7 +891,12 @@ fun HexEditorScreen(
                                 }
                             ) {
                                 DropdownMenuItem(
-                                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.Search,
+                                            contentDescription = null
+                                        )
+                                    },
                                     text = { Text(stringResource(R.string.hex_menu_search)) },
                                     onClick = {
                                         toolbarMenuExpanded = false
@@ -838,7 +904,12 @@ fun HexEditorScreen(
                                     }
                                 )
                                 DropdownMenuItem(
-                                    leadingIcon = { Icon(Icons.Default.MyLocation, contentDescription = null) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.MyLocation,
+                                            contentDescription = null
+                                        )
+                                    },
                                     text = { Text(stringResource(R.string.hex_menu_goto)) },
                                     onClick = {
                                         toolbarMenuExpanded = false
@@ -847,8 +918,18 @@ fun HexEditorScreen(
                                 )
                                 HorizontalDivider()
                                 DropdownMenuItem(
-                                    leadingIcon = { Icon(Icons.Default.ContentPaste, contentDescription = null) },
-                                    trailingIcon = { Icon(Icons.Default.ExpandMore, contentDescription = null) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.ContentPaste,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        Icon(
+                                            Icons.Default.ExpandMore,
+                                            contentDescription = null
+                                        )
+                                    },
                                     text = { Text(stringResource(R.string.hex_menu_paste_from)) },
                                     enabled = isWritable,
                                     onClick = { pasteSubmenuExpanded = !pasteSubmenuExpanded }
@@ -873,7 +954,10 @@ fun HexEditorScreen(
                                             onClick = {
                                                 toolbarMenuExpanded = false
                                                 pasteSubmenuExpanded = false
-                                                dialogState = HexDialogState.PasteFrom(fmt, readClipboardText())
+                                                dialogState = HexDialogState.PasteFrom(
+                                                    fmt,
+                                                    readClipboardText()
+                                                )
                                             }
                                         )
                                     }
@@ -911,24 +995,42 @@ fun HexEditorScreen(
                                 IconButton(
                                     onClick = {
                                         st?.let {
-                                            executeSearch(it, forward = false, startOffset = cursorOffset)
+                                            executeSearch(
+                                                it,
+                                                forward = false,
+                                                startOffset = cursorOffset
+                                            )
                                         }
                                     },
                                     enabled = st != null && searchProgress == null,
                                     modifier = Modifier.size(32.dp)
                                 ) {
-                                    Icon(Icons.Default.KeyboardArrowUp, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(
+                                        Icons.Default.KeyboardArrowUp,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                                 IconButton(
                                     onClick = {
                                         st?.let {
-                                            executeSearch(it, forward = true, startOffset = (cursorOffset + 1L).coerceAtMost(fileSize))
+                                            executeSearch(
+                                                it,
+                                                forward = true,
+                                                startOffset = (cursorOffset + 1L).coerceAtMost(
+                                                    fileSize
+                                                )
+                                            )
                                         }
                                     },
                                     enabled = st != null && searchProgress == null,
                                     modifier = Modifier.size(32.dp)
                                 ) {
-                                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(
+                                        Icons.Default.KeyboardArrowDown,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                                 IconButton(
                                     onClick = {
@@ -938,13 +1040,19 @@ fun HexEditorScreen(
                                     },
                                     modifier = Modifier.size(32.dp)
                                 ) {
-                                    Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
                                 }
                             }
                             searchProgress?.let { p ->
                                 LinearProgressIndicator(
                                     progress = { p },
-                                    modifier = Modifier.fillMaxWidth().height(2.dp)
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(2.dp)
                                 )
                             }
                         }
@@ -1003,6 +1111,9 @@ fun HexEditorScreen(
                             addressFormat.format(cursorOffset, fileSize)
                         }
 
+                        val copiedToastMessage =
+                            stringResource(R.string.hex_address_copied, formattedAddress)
+
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
@@ -1012,7 +1123,7 @@ fun HexEditorScreen(
                                         copyToClipboard(
                                             label = "hex_address",
                                             text = formattedAddress,
-                                            toast = context.getString(R.string.hex_address_copied, formattedAddress)
+                                            toast = copiedToastMessage
                                         )
                                     }
                                 )
@@ -1052,7 +1163,13 @@ fun HexEditorScreen(
                                     onCopy = {
                                         bottomSelectionMenuExpanded = false
                                         readTargetBytesForCopy()?.let {
-                                            copyToClipboard("hex", HexFormatCodec.formatBytes(it, CopyAsFormat.HEX_SPACED))
+                                            copyToClipboard(
+                                                "hex",
+                                                HexFormatCodec.formatBytes(
+                                                    it,
+                                                    CopyAsFormat.HEX_SPACED
+                                                )
+                                            )
                                         }
                                     },
                                     onCopyAs = {
@@ -1190,8 +1307,9 @@ fun HexEditorScreen(
                     if (visible.isEmpty()) return null
 
                     val y = pos.y
-                    val matchedItem = visible.firstOrNull { y >= it.offset && y < it.offset + it.size }
-                        ?: if (y < visible.first().offset) visible.first() else visible.last()
+                    val matchedItem =
+                        visible.firstOrNull { y >= it.offset && y < it.offset + it.size }
+                            ?: if (y < visible.first().offset) visible.first() else visible.last()
 
                     val m = latestMetrics
                     val bpr = m.bytesPerRow
@@ -1205,7 +1323,8 @@ fun HexEditorScreen(
 
                     val hexStartPx = outerPx + addrPx + paneGapPx
                     val groupsCount = (bpr - 1) / 4
-                    val hexTotalPx = hexCellPx * bpr + hexGapPx * (bpr - 1) + groupGapPx * groupsCount
+                    val hexTotalPx =
+                        hexCellPx * bpr + hexGapPx * (bpr - 1) + groupGapPx * groupsCount
                     val asciiStartPx = hexStartPx + hexTotalPx + paneGapPx
 
                     val targetPane = lockedPane ?: when {
@@ -1234,6 +1353,7 @@ fun HexEditorScreen(
                             }
                             bestCol
                         }
+
                         HexPaneFocus.ASCII -> {
                             ((pos.x - asciiStartPx) / asciiCellPx).toInt().coerceIn(0, bpr - 1)
                         }
@@ -1255,13 +1375,20 @@ fun HexEditorScreen(
                         if (height > 0f) {
                             val delta = when {
                                 pos.y < edgeZonePx -> {
-                                    val ratio = ((edgeZonePx - pos.y) / edgeZonePx).coerceIn(0.15f, 1f)
+                                    val ratio =
+                                        ((edgeZonePx - pos.y) / edgeZonePx).coerceIn(0.15f, 1f)
                                     -maxStepPx * ratio
                                 }
+
                                 pos.y > height - edgeZonePx -> {
-                                    val ratio = ((pos.y - (height - edgeZonePx)) / edgeZonePx).coerceIn(0.15f, 1f)
+                                    val ratio =
+                                        ((pos.y - (height - edgeZonePx)) / edgeZonePx).coerceIn(
+                                            0.15f,
+                                            1f
+                                        )
                                     maxStepPx * ratio
                                 }
+
                                 else -> 0f
                             }
                             if (delta != 0f) {
@@ -1284,7 +1411,8 @@ fun HexEditorScreen(
                         .pointerInput(Unit) {
                             detectTapGestures(
                                 onTap = { tapPos ->
-                                    val hit = hitTestPointer(tapPos, lockedPane = null) ?: return@detectTapGestures
+                                    val hit = hitTestPointer(tapPos, lockedPane = null)
+                                        ?: return@detectTapGestures
                                     if (latestSelectionRange != null) {
                                         clearSelection()
                                     }
@@ -1305,7 +1433,8 @@ fun HexEditorScreen(
                         .pointerInput(Unit) {
                             detectDragGesturesAfterLongPress(
                                 onDragStart = { startOffset ->
-                                    val hit = hitTestPointer(startOffset, lockedPane = null) ?: return@detectDragGesturesAfterLongPress
+                                    val hit = hitTestPointer(startOffset, lockedPane = null)
+                                        ?: return@detectDragGesturesAfterLongPress
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     inlineSelectionMenuExpanded = false
                                     bottomSelectionMenuExpanded = false
@@ -1318,7 +1447,8 @@ fun HexEditorScreen(
                                     activeDragPos = startOffset
                                 },
                                 onDrag = { change, _ ->
-                                    val locked = activeDragPane ?: return@detectDragGesturesAfterLongPress
+                                    val locked =
+                                        activeDragPane ?: return@detectDragGesturesAfterLongPress
                                     change.consume()
                                     activeDragPos = change.position
                                     hitTestPointer(change.position, locked)?.let { hit ->
@@ -1349,6 +1479,7 @@ fun HexEditorScreen(
                         isLoading -> {
                             CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
                         }
+
                         loadError != null -> {
                             Text(
                                 text = loadError!!,
@@ -1358,6 +1489,7 @@ fun HexEditorScreen(
                                     .padding(16.dp)
                             )
                         }
+
                         doc == null || fileSize == 0L -> {
                             Text(
                                 text = stringResource(R.string.hex_empty_file),
@@ -1365,6 +1497,7 @@ fun HexEditorScreen(
                                 modifier = Modifier.align(Alignment.Center)
                             )
                         }
+
                         else -> {
                             val bpr = metrics.bytesPerRow
                             val rowCount = ((fileSize + bpr - 1L) / bpr)
@@ -1406,8 +1539,10 @@ fun HexEditorScreen(
                         Box(
                             modifier = Modifier.offset {
                                 IntOffset(
-                                    menuAnchor.x.roundToInt().coerceIn(0, viewportSize.width.coerceAtLeast(1)),
-                                    menuAnchor.y.roundToInt().coerceIn(0, viewportSize.height.coerceAtLeast(1))
+                                    menuAnchor.x.roundToInt()
+                                        .coerceIn(0, viewportSize.width.coerceAtLeast(1)),
+                                    menuAnchor.y.roundToInt()
+                                        .coerceIn(0, viewportSize.height.coerceAtLeast(1))
                                 )
                             }
                         ) {
@@ -1422,7 +1557,10 @@ fun HexEditorScreen(
                                 onCopy = {
                                     inlineSelectionMenuExpanded = false
                                     readTargetBytesForCopy()?.let {
-                                        copyToClipboard("hex", HexFormatCodec.formatBytes(it, CopyAsFormat.HEX_SPACED))
+                                        copyToClipboard(
+                                            "hex",
+                                            HexFormatCodec.formatBytes(it, CopyAsFormat.HEX_SPACED)
+                                        )
                                     }
                                 },
                                 onCopyAs = {
@@ -1459,6 +1597,7 @@ fun HexEditorScreen(
                 moveCursor(target)
             }
         )
+
         HexDialogState.SelectRange -> HexSelectRangeDialog(
             initialStart = selectionRange?.first ?: cursorOffset,
             initialEnd = selectionRange?.last ?: cursorOffset,
@@ -1473,6 +1612,7 @@ fun HexEditorScreen(
                 ensureVisible(start)
             }
         )
+
         HexDialogState.Search -> HexSearchDialog(
             initialQuery = lastSearchQuery,
             initialFormat = lastSearchFormat,
@@ -1485,7 +1625,8 @@ fun HexEditorScreen(
                 lastSearchFormat = format
                 lastSearchEndian = endian
                 lastSearchIgnoreCase = ignoreCase
-                val compiled = HexFormatCodec.compileSearchPattern(query, format, endian, ignoreCase)
+                val compiled =
+                    HexFormatCodec.compileSearchPattern(query, format, endian, ignoreCase)
                 if (compiled != null) {
                     val state = ActiveSearchState(query, format, endian, ignoreCase, compiled)
                     activeSearch = state
@@ -1493,6 +1634,7 @@ fun HexEditorScreen(
                 }
             }
         )
+
         is HexDialogState.PasteFrom -> HexPasteFromDialog(
             format = dlg.format,
             initialText = dlg.initialText,
@@ -1507,12 +1649,14 @@ fun HexEditorScreen(
                     doc.overwriteBytes(start, bytes)
                 }
                 clearSelection()
-                cursorOffset = (start + bytes.size - 1L).coerceIn(0L, (doc.size - 1L).coerceAtLeast(0L))
+                cursorOffset =
+                    (start + bytes.size - 1L).coerceIn(0L, (doc.size - 1L).coerceAtLeast(0L))
                 activeNibble = 0
                 syncDocMeta(doc)
                 ensureVisible(cursorOffset)
             }
         )
+
         is HexDialogState.CopyAs -> HexCopyAsDialog(
             bytes = dlg.bytes,
             onDismiss = { dialogState = HexDialogState.None },
@@ -1521,6 +1665,7 @@ fun HexEditorScreen(
                 copyToClipboard("hex_copy_as", formatted)
             }
         )
+
         HexDialogState.UnsavedClose -> HexUnsavedDialog(
             fileName = node.name,
             onSave = {
@@ -1742,7 +1887,9 @@ private fun HexEditorRow(
                     val borderMod = if (isCur) {
                         Modifier.border(
                             width = if (paneFocus == HexPaneFocus.HEX) 1.5.dp else 1.dp,
-                            color = if (paneFocus == HexPaneFocus.HEX) cursorColor else cursorColor.copy(alpha = 0.45f),
+                            color = if (paneFocus == HexPaneFocus.HEX) cursorColor else cursorColor.copy(
+                                alpha = 0.45f
+                            ),
                             shape = RoundedCornerShape(4.dp)
                         )
                     } else Modifier
@@ -1820,14 +1967,19 @@ private fun HexEditorRow(
                     val cellFg = when {
                         isSel -> selectionFg
                         isMod -> modifiedFg
-                        value !in 0x20..0x7E -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                        value !in 0x20..0x7E -> MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                            alpha = 0.45f
+                        )
+
                         else -> MaterialTheme.colorScheme.onSurface
                     }
 
                     val borderMod = if (isCur) {
                         Modifier.border(
                             width = if (paneFocus == HexPaneFocus.ASCII) 1.5.dp else 1.dp,
-                            color = if (paneFocus == HexPaneFocus.ASCII) cursorColor else cursorColor.copy(alpha = 0.45f),
+                            color = if (paneFocus == HexPaneFocus.ASCII) cursorColor else cursorColor.copy(
+                                alpha = 0.45f
+                            ),
                             shape = RoundedCornerShape(3.dp)
                         )
                     } else Modifier
