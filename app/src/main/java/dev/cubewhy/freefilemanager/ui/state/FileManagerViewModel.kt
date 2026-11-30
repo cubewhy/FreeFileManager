@@ -3,7 +3,6 @@ package dev.cubewhy.freefilemanager.ui.state
 import android.app.Application
 import android.content.Context
 import android.os.Environment
-import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.cubewhy.freefilemanager.R
@@ -18,7 +17,9 @@ import dev.cubewhy.freefilemanager.archive.OperationProgress
 import dev.cubewhy.freefilemanager.backend.BackendManager
 import dev.cubewhy.freefilemanager.backend.BackendMode
 import dev.cubewhy.freefilemanager.editor.EditorSessionStore
+import dev.cubewhy.freefilemanager.editor.TextEditorOpener
 import dev.cubewhy.freefilemanager.editor.TextEditorSession
+import dev.cubewhy.freefilemanager.hex.HexViewerOpener
 import dev.cubewhy.freefilemanager.search.SearchHistoryStore
 import dev.cubewhy.freefilemanager.search.SearchHit
 import dev.cubewhy.freefilemanager.search.SearchProgressState
@@ -29,6 +30,7 @@ import dev.cubewhy.freefilemanager.task.FileTaskManager
 import dev.cubewhy.freefilemanager.ui.components.QuickSheetTab
 import dev.cubewhy.freefilemanager.util.SharedUriPathResolver
 import dev.cubewhy.freefilemanager.util.SystemFileActions
+import dev.cubewhy.freefilemanager.util.UriLocateResult
 import dev.cubewhy.freefilemanager.vfs.ArchiveVfsProvider
 import dev.cubewhy.freefilemanager.vfs.Bookmark
 import dev.cubewhy.freefilemanager.vfs.CreatePathCheck
@@ -47,11 +49,9 @@ import dev.cubewhy.freefilemanager.viewer.ArchiveOpener
 import dev.cubewhy.freefilemanager.viewer.AudioPlayerOpener
 import dev.cubewhy.freefilemanager.viewer.FileOpener
 import dev.cubewhy.freefilemanager.viewer.FileOpenerRegistry
-import dev.cubewhy.freefilemanager.hex.HexViewerOpener
 import dev.cubewhy.freefilemanager.viewer.ImageViewerOpener
 import dev.cubewhy.freefilemanager.viewer.NavigationOpener
 import dev.cubewhy.freefilemanager.viewer.TextEditorFileOpener
-import dev.cubewhy.freefilemanager.editor.TextEditorOpener
 import dev.cubewhy.freefilemanager.viewer.ViewerOpener
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,6 +61,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import androidx.core.content.edit
 
 enum class PaneSide {
     LEFT, RIGHT;
@@ -73,7 +74,7 @@ enum class SortMode {
 }
 
 data class HighlightRequest(
-    val uri: VfsUri,
+    val uris: Set<VfsUri>,
     val token: Long = System.nanoTime()
 )
 
@@ -144,11 +145,10 @@ data class FileManagerUiState(
     val partitionUsages: Map<VfsUri, DiskUsage> = emptyMap(),
     val navigationHistory: List<VfsUri> = emptyList(),
     val showQuickSheet: Boolean = false,
-    val quickSheetInitialTab: QuickSheetTab =
-        QuickSheetTab.HISTORY,
+    val quickSheetInitialTab: QuickSheetTab = QuickSheetTab.HISTORY,
     val quickSheetPreselectedBookmark: VfsUri? = null,
     val lastQuickSheetTab: QuickSheetTab = QuickSheetTab.HISTORY,
-    val detectedExternalStorages: List<DetectedExternalStorage> = emptyList(),
+    val detectedExternalStorages: List<DetectedExternalStorage> = emptyList()
 ) {
     fun paneState(side: PaneSide): PaneState = if (side == PaneSide.LEFT) leftPane else rightPane
     val activePaneState: PaneState get() = paneState(activePane)
@@ -159,10 +159,7 @@ data class FileManagerUiState(
         val q = filterQuery.trim()
         return raw.copy(
             entries = raw.entries.filter {
-                it.isParentEntry || it.name.contains(
-                    q,
-                    ignoreCase = true
-                )
+                it.isParentEntry || it.name.contains(q, ignoreCase = true)
             }
         )
     }
@@ -178,7 +175,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         scope = viewModelScope,
         onMessage = { emitMessage(it) },
         onFilesChanged = { refreshAll(showSpinner = false) },
-        store = EditorSessionStore(application),
+        store = EditorSessionStore(application)
     )
     private val externalStorageMonitor = ExternalStorageMonitor(application)
     private val bookmarkPrefs =
@@ -208,7 +205,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         vfsManager.register(ArchiveVfsProvider(vfsManager, archiveRegistry, application.cacheDir))
         vfsManager.register(SafVfsProvider(application))
 
-        // register supported file types
         fileOpenerRegistry.register(TextEditorOpener)
         fileOpenerRegistry.register(HexViewerOpener)
         fileOpenerRegistry.register(ImageViewerOpener)
@@ -227,12 +223,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         )
 
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            ExternalArchiveResolver.cleanupStaleCache(
-                application.cacheDir
-            )
-            SharedUriPathResolver.cleanupTempDir(
-                application.cacheDir
-            )
+            ExternalArchiveResolver.cleanupStaleCache(application.cacheDir)
+            SharedUriPathResolver.cleanupTempDir(application.cacheDir)
         }
 
         val storageRoot = Environment.getExternalStorageDirectory().absolutePath
@@ -255,7 +247,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         )
         uiState = _uiState.asStateFlow()
 
-        // enable external storage listener
         externalStorageMonitor.startObserving {
             refreshExternalStorages(notifyChanges = true)
         }
@@ -391,7 +382,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     private fun saveNavigationHistory(items: List<VfsUri>) {
         val arr = org.json.JSONArray()
         items.forEach { arr.put(it.toUriString()) }
-        settingsPrefs.edit().putString(KEY_NAV_HISTORY, arr.toString()).apply()
+        settingsPrefs.edit { putString(KEY_NAV_HISTORY, arr.toString()) }
     }
 
     fun goToPath(side: PaneSide, rawInput: String) {
@@ -544,9 +535,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         recordHistory: Boolean = true,
         highlightUri: VfsUri? = null
     ) {
+        val highlights = setOfNotNull(highlightUri)
         val current = _uiState.value.paneState(side).uri
         if (current == uri) {
-            refreshPane(side, showSpinner = false, highlightUri = highlightUri)
+            refreshPane(side, showSpinner = false, highlightUris = highlights)
             return
         }
         updatePane(side) { pane ->
@@ -569,8 +561,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         refreshPane(
             side = side,
             showSpinner = false,
-            highlightUri = highlightUri,
-            isNavigation = true
+            isNavigation = true,
+            highlightUris = highlights
         )
     }
 
@@ -640,8 +632,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     fun refreshPane(
         side: PaneSide,
         showSpinner: Boolean = true,
-        highlightUri: VfsUri? = null,
-        isNavigation: Boolean = false
+        isNavigation: Boolean = false,
+        highlightUris: Set<VfsUri> = emptySet()
     ) {
         val targetUri = _uiState.value.paneState(side).uri
         val nextToken = (refreshTokens[side] ?: 0L) + 1L
@@ -687,6 +679,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     if (pane.uri != targetUri) return@update state
                     val validUris = entries.map { it.uri }.toSet()
                     val retained = pane.selectedUris.intersect(validUris)
+                    val matchedHighlights = highlightUris.intersect(validUris)
                     val updatedPane = pane.copy(
                         entries = entries,
                         folderCount = counts.first,
@@ -696,8 +689,11 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                         isLoading = false,
                         isNavigating = false,
                         selectedUris = retained,
-                        highlightRequest = highlightUri?.let { HighlightRequest(it) }
-                            ?: pane.highlightRequest,
+                        highlightRequest = if (matchedHighlights.isNotEmpty()) {
+                            HighlightRequest(matchedHighlights)
+                        } else {
+                            pane.highlightRequest
+                        },
                         error = null
                     )
                     val shouldExit =
@@ -936,7 +932,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun setQuickSheetTab(tab: QuickSheetTab) {
-        settingsPrefs.edit().putString(KEY_QUICK_SHEET_TAB, tab.name).apply()
+        settingsPrefs.edit { putString(KEY_QUICK_SHEET_TAB, tab.name) }
         _uiState.update {
             it.copy(
                 lastQuickSheetTab = tab,
@@ -951,7 +947,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     ) {
         val resolvedTab = tab ?: _uiState.value.lastQuickSheetTab
         if (tab != null) {
-            settingsPrefs.edit().putString(KEY_QUICK_SHEET_TAB, tab.name).apply()
+            settingsPrefs.edit { putString(KEY_QUICK_SHEET_TAB, tab.name)}
         }
         _uiState.update {
             it.copy(
@@ -961,12 +957,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 quickSheetPreselectedBookmark = preselectedBookmark
             )
         }
-    }
-
-    private fun loadQuickSheetTab(): QuickSheetTab {
-        val raw = settingsPrefs.getString(KEY_QUICK_SHEET_TAB, QuickSheetTab.HISTORY.name)
-        return runCatching { QuickSheetTab.valueOf(raw ?: QuickSheetTab.HISTORY.name) }
-            .getOrDefault(QuickSheetTab.HISTORY)
     }
 
     fun renameEntry(side: PaneSide, node: VfsNode, newName: String) {
@@ -983,7 +973,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             context = app,
             title = app.getString(R.string.task_renaming),
             onComplete = {
-                refreshPane(side, showSpinner = false, highlightUri = renamedUri)
+                refreshPane(side, showSpinner = false, highlightUris = setOfNotNull(renamedUri))
                 refreshPane(side.opposite(), showSpinner = false)
             },
             onError = { err ->
@@ -1080,7 +1070,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             val dirFlag = if (it.isDirectory) "1" else "0"
             "${it.label}|$dirFlag|${it.uri.toUriString()}"
         }.toSet()
-        bookmarkPrefs.edit().putStringSet(KEY_BOOKMARKS, encoded).apply()
+        bookmarkPrefs.edit { putStringSet(KEY_BOOKMARKS, encoded) }
     }
 
     fun showContextSheet(pane: PaneSide, node: VfsNode) {
@@ -1182,7 +1172,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
         viewModelScope.launch {
             val app = getApplication<Application>()
-            val result = dev.cubewhy.freefilemanager.util.SharedUriPathResolver.resolve(
+            val result = SharedUriPathResolver.resolve(
                 context = app,
                 uri = uri,
                 existsCheck = { path ->
@@ -1191,7 +1181,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             )
 
             when (result) {
-                is dev.cubewhy.freefilemanager.util.UriLocateResult.Located -> {
+                is UriLocateResult.Located -> {
                     val targetUri = VfsUri.local(result.path)
                     val node = runCatching { vfsManager.stat(targetUri) }.getOrNull()
                     if (node?.isDirectory == true) {
@@ -1202,21 +1192,18 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     }
                 }
 
-                is dev.cubewhy.freefilemanager.util.UriLocateResult.AccessDenied,
-                is dev.cubewhy.freefilemanager.util.UriLocateResult.VirtualStream,
-                is dev.cubewhy.freefilemanager.util.UriLocateResult.Unresolvable -> {
+                is UriLocateResult.AccessDenied,
+                is UriLocateResult.VirtualStream,
+                is UriLocateResult.Unresolvable -> {
                     val preferredName = when (result) {
-                        is dev.cubewhy.freefilemanager.util.UriLocateResult.AccessDenied ->
+                        is UriLocateResult.AccessDenied ->
                             result.displayName ?: java.io.File(result.path).name
-                        is dev.cubewhy.freefilemanager.util.UriLocateResult.VirtualStream ->
-                            result.displayName
-                        is dev.cubewhy.freefilemanager.util.UriLocateResult.Unresolvable ->
-                            result.displayName
-                        else -> null
+                        is UriLocateResult.VirtualStream -> result.displayName
+                        is UriLocateResult.Unresolvable -> result.displayName
                     }
 
                     runCatching {
-                        dev.cubewhy.freefilemanager.util.SharedUriPathResolver.copyToTemp(
+                        SharedUriPathResolver.copyToTemp(
                             context = app,
                             uri = uri,
                             preferredName = preferredName
@@ -1255,7 +1242,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             runCatching {
                 vfsManager.createNestedEntry(parentUri, trimmed, isDirectory)
             }.onSuccess { result ->
-                refreshPane(side, showSpinner = false, highlightUri = result.topLevelUri)
+                refreshPane(side, showSpinner = false, highlightUris = setOfNotNull(result.topLevelUri))
                 refreshPane(side.opposite(), showSpinner = false)
             }.onFailure {
                 emitMessage(it.message ?: "Error")
@@ -1306,12 +1293,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             is NavigationOpener -> navigate(side, opener.targetUri(node))
             is TextEditorFileOpener -> textEditorSession.openFile(node)
             is ViewerOpener -> _uiState.update {
-                it.copy(
-                    activeViewer = ActiveViewer(
-                        node,
-                        opener
-                    )
-                )
+                it.copy(activeViewer = ActiveViewer(node, opener))
             }
         }
     }
@@ -1435,7 +1417,9 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun copyToOppositePane(sourceSide: PaneSide, targets: List<VfsNode>) {
         if (targets.isEmpty()) return
-        val destUri = _uiState.value.paneState(sourceSide.opposite()).uri
+        val destSide = sourceSide.opposite()
+        val sourceDir = _uiState.value.paneState(sourceSide).uri
+        val destUri = _uiState.value.paneState(destSide).uri
         dismissContextSheet()
         exitMultiSelect()
         if (!vfsManager.isWritable(destUri)) {
@@ -1443,10 +1427,19 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             return
         }
         val app = getApplication<Application>()
+        val highlightedDestUris = java.util.Collections.synchronizedSet(linkedSetOf<VfsUri>())
         FileTaskManager.launchTask(
             context = app,
             title = app.getString(R.string.task_copying),
-            onComplete = { refreshAll(showSpinner = false) },
+            onComplete = {
+                val urisToHighlight = highlightedDestUris.toSet()
+                refreshPane(sourceSide, showSpinner = false)
+                if (_uiState.value.paneState(destSide).uri == destUri && urisToHighlight.isNotEmpty()) {
+                    refreshPane(destSide, showSpinner = false, highlightUris = urisToHighlight)
+                } else {
+                    refreshPane(destSide, showSpinner = false)
+                }
+            },
             onError = {
                 refreshAll(showSpinner = false)
                 emitMessage(it.message ?: "Error")
@@ -1456,6 +1449,9 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 emitString(R.string.task_cancelled)
             }
         ) { report ->
+            val beforeSnapshot = runCatching {
+                vfsManager.list(destUri).associate { it.uri to (it.size to it.lastModified) }
+            }.getOrDefault(emptyMap())
             val totalBytes = vfsManager.calculateTotalBytes(targets)
             var doneBytes = 0L
             for ((index, node) in targets.withIndex()) {
@@ -1472,12 +1468,17 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     )
                 }
             }
+            highlightedDestUris.addAll(
+                detectChangedDestUris(destUri, sourceDir, targets, beforeSnapshot)
+            )
         }
     }
 
     fun moveToOppositePane(sourceSide: PaneSide, targets: List<VfsNode>) {
         if (targets.isEmpty()) return
-        val destUri = _uiState.value.paneState(sourceSide.opposite()).uri
+        val destSide = sourceSide.opposite()
+        val sourceDir = _uiState.value.paneState(sourceSide).uri
+        val destUri = _uiState.value.paneState(destSide).uri
         dismissContextSheet()
         exitMultiSelect()
         if (!vfsManager.isWritable(destUri)) {
@@ -1485,10 +1486,20 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             return
         }
         val app = getApplication<Application>()
+        val highlightedDestUris = java.util.Collections.synchronizedSet(linkedSetOf<VfsUri>())
         FileTaskManager.launchTask(
             context = app,
             title = app.getString(R.string.task_moving),
-            onComplete = { refreshAll(showSpinner = false) },
+            onComplete = {
+                val urisToHighlight = highlightedDestUris.toSet()
+                textEditorSession.pruneDeletedBuffers()
+                refreshPane(sourceSide, showSpinner = false)
+                if (_uiState.value.paneState(destSide).uri == destUri && urisToHighlight.isNotEmpty()) {
+                    refreshPane(destSide, showSpinner = false, highlightUris = urisToHighlight)
+                } else {
+                    refreshPane(destSide, showSpinner = false)
+                }
+            },
             onError = {
                 refreshAll(showSpinner = false)
                 emitMessage(it.message ?: "Error")
@@ -1498,6 +1509,9 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 emitString(R.string.task_cancelled)
             }
         ) { report ->
+            val beforeSnapshot = runCatching {
+                vfsManager.list(destUri).associate { it.uri to (it.size to it.lastModified) }
+            }.getOrDefault(emptyMap())
             val totalBytes = vfsManager.calculateTotalBytes(targets)
             var doneBytes = 0L
             for ((index, node) in targets.withIndex()) {
@@ -1514,7 +1528,37 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     )
                 }
             }
+            highlightedDestUris.addAll(
+                detectChangedDestUris(destUri, sourceDir, targets, beforeSnapshot)
+            )
         }
+    }
+
+    private suspend fun detectChangedDestUris(
+        destUri: VfsUri,
+        sourceDir: VfsUri,
+        targets: List<VfsNode>,
+        beforeSnapshot: Map<VfsUri, Pair<Long, Long>>
+    ): Set<VfsUri> {
+        val afterEntries = runCatching { vfsManager.list(destUri) }.getOrDefault(emptyList())
+        val afterByUri = afterEntries.associateBy { it.uri }
+        val expectedUris = targets.map { vfsManager.resolve(destUri, it.name) }.toSet()
+
+        val result = linkedSetOf<VfsUri>()
+        for (entry in afterEntries) {
+            val prev = beforeSnapshot[entry.uri]
+            if (prev == null) {
+                result.add(entry.uri)
+            } else if (entry.uri in expectedUris &&
+                (entry.size != prev.first || entry.lastModified != prev.second)
+            ) {
+                result.add(entry.uri)
+            }
+        }
+        if (result.isEmpty() && destUri != sourceDir) {
+            result.addAll(expectedUris.filter { it in afterByUri })
+        }
+        return result
     }
 
     fun compressEntries(
@@ -1548,7 +1592,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             context = app,
             title = app.getString(R.string.task_compressing),
             onComplete = {
-                refreshPane(side, showSpinner = false, highlightUri = createdArchiveUri)
+                refreshPane(side, showSpinner = false, highlightUris = setOfNotNull(createdArchiveUri))
                 refreshPane(side.opposite(), showSpinner = false)
             },
             onError = {

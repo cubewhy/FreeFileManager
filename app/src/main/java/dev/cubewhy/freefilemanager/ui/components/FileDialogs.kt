@@ -8,19 +8,20 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.AudioFile
-import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.FolderZip
-import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -33,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,34 +45,161 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.cubewhy.freefilemanager.R
 import dev.cubewhy.freefilemanager.archive.ArchiveBackend
 import dev.cubewhy.freefilemanager.archive.CompressionAlgorithm
 import dev.cubewhy.freefilemanager.task.ActiveTaskState
 import dev.cubewhy.freefilemanager.ui.state.SortMode
+import dev.cubewhy.freefilemanager.util.ByteSizeFormatter
 import dev.cubewhy.freefilemanager.vfs.CreatePathCheck
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import dev.cubewhy.freefilemanager.viewer.FileOpener
+import dev.cubewhy.freefilemanager.viewer.FileOpenerRegistry
 
 @Composable
 fun ConfirmDeleteDialog(
-    count: Int,
+    targets: List<VfsNode>,
+    openerRegistry: FileOpenerRegistry? = null,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
+    val sortedTargets = remember(targets) {
+        targets.sortedWith(
+            compareBy<VfsNode> { !it.isDirectory }.thenBy { it.name.lowercase(java.util.Locale.US) }
+        )
+    }
+    val hasFolders = remember(sortedTargets) { sortedTargets.any { it.isDirectory } }
+    val totalKnownFileSize = remember(sortedTargets) {
+        sortedTargets.filterNot { it.isDirectory }.sumOf { it.size.coerceAtLeast(0L) }
+    }
+    val hasMixedParents = remember(sortedTargets) {
+        sortedTargets.map { it.uri.displayPath().substringBeforeLast('/', "") }.distinct().size > 1
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.dialog_delete_title)) },
-        text = { Text(stringResource(R.string.dialog_delete_message, count)) },
+        title = { Text(stringResource(R.string.action_delete)) },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = if (sortedTargets.size == 1) {
+                        stringResource(R.string.dialog_delete_summary_single)
+                    } else {
+                        stringResource(R.string.dialog_delete_summary_multiple, sortedTargets.size)
+                    },
+                    style = MaterialTheme.typography.bodyMedium
+                )
+
+                if (hasFolders) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = stringResource(R.string.dialog_delete_folder_warning),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
+                if (totalKnownFileSize > 0L && sortedTargets.size > 1) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = ByteSizeFormatter.format(totalKnownFileSize),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp)
+                            .padding(vertical = 4.dp)
+                    ) {
+                        items(sortedTargets, key = { it.uri.toUriString() }) { node ->
+                            val opener = remember(node.uri, node.name, node.isDirectory, openerRegistry) {
+                                if (node.isDirectory) null else openerRegistry?.findDefaultOpener(node)
+                            }
+                            val icon = if (node.isDirectory) {
+                                Icons.Default.Folder
+                            } else {
+                                opener?.fileIcon ?: Icons.AutoMirrored.Filled.InsertDriveFile
+                            }
+                            val tint = if (node.isDirectory) {
+                                Color(0xFFFFB300)
+                            } else {
+                                opener?.fileIconTint ?: MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = tint,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = node.name,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val subtitle = buildString {
+                                        append(
+                                            if (node.isDirectory) {
+                                                stringResource(R.string.dialog_delete_item_folder)
+                                            } else {
+                                                ByteSizeFormatter.format(node.size.coerceAtLeast(0L))
+                                            }
+                                        )
+                                        if (hasMixedParents) {
+                                            val parent = node.uri.displayPath().substringBeforeLast('/', "")
+                                            if (parent.isNotEmpty()) {
+                                                append(" · ")
+                                                append(parent)
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = subtitle,
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         confirmButton = {
             TextButton(onClick = onConfirm) {
-                Text(stringResource(R.string.action_delete))
+                Text(
+                    text = stringResource(R.string.action_delete),
+                    color = MaterialTheme.colorScheme.error
+                )
             }
         },
         dismissButton = {

@@ -365,4 +365,8 @@
     <string name="hex_empty_file">Empty file (0 bytes)</string>
     <string name="hex_read_only">Read-only file</string>
     <string name="hex_unsaved_message">Save changes to %1$s before closing?</string>
+    <string name="dialog_delete_summary_single">Permanently delete this item?</string>
+    <string name="dialog_delete_summary_multiple">Permanently delete %1$d items?</string>
+    <string name="dialog_delete_folder_warning">Folders and all their contents will be removed.</string>
+    <string name="dialog_delete_item_folder">Folder</string>
 </resources>

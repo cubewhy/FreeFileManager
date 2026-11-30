@@ -133,23 +133,40 @@ fun FilePane(
         }
     }
 
-    LaunchedEffect(state.highlightRequest) {
-        val req = state.highlightRequest ?: return@LaunchedEffect
-        val index = state.entries.indexOfFirst { it.uri == req.uri }
-        if (index >= 0) {
-            val viewportHeight = listState.layoutInfo.viewportSize.height
-            val offset = if (viewportHeight > 0) -(viewportHeight / 3) else 0
-            listState.animateScrollToItem(index = index, scrollOffset = offset)
-            flashingUri = req.uri
-            flashAlpha.snapTo(0f)
-            repeat(3) {
-                flashAlpha.animateTo(0.45f, animationSpec = tween(180))
-                flashAlpha.animateTo(0.06f, animationSpec = tween(180))
-            }
-            flashAlpha.animateTo(0f, animationSpec = tween(220))
-            flashingUri = null
+    val highlightAlpha = remember { Animatable(0f) }
+    var activeHighlightUris by remember { mutableStateOf<Set<VfsUri>>(emptySet()) }
+
+    LaunchedEffect(state.highlightRequest?.token) {
+        val request = state.highlightRequest ?: return@LaunchedEffect
+        if (request.uris.isEmpty()) {
+            onHighlightConsumed()
+            return@LaunchedEffect
         }
-        latestOnHighlightConsumed()
+        activeHighlightUris = request.uris
+
+        val firstIndex = state.entries.indexOfFirst { it.uri in request.uris }
+        if (firstIndex >= 0) {
+            val visibleInfo = listState.layoutInfo.visibleItemsInfo
+            val isVisible = visibleInfo.any { it.index == firstIndex }
+            if (!isVisible) {
+                val scrollTarget = (firstIndex - 2).coerceAtLeast(0)
+                val currentFirst = visibleInfo.firstOrNull()?.index ?: 0
+                if (abs(scrollTarget - currentFirst) > 30) {
+                    listState.scrollToItem(scrollTarget)
+                } else {
+                    listState.animateScrollToItem(scrollTarget)
+                }
+            }
+        }
+
+        highlightAlpha.snapTo(0.45f)
+        delay(350L.milliseconds)
+        highlightAlpha.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = 1000)
+        )
+        activeHighlightUris = emptySet()
+        onHighlightConsumed()
     }
 
     Column(
@@ -235,13 +252,19 @@ fun FilePane(
                             }
                     ) {
                         items(state.entries, key = { it.uri.toUriString() }) { node ->
+                            val itemHighlightAlpha = if (node.uri in activeHighlightUris) {
+                                highlightAlpha.value
+                            } else {
+                                0f
+                            }
+
                             FileRowItem(
                                 node = node,
                                 openerRegistry = openerRegistry,
                                 isSelected = node.uri in state.selectedUris,
                                 showSelectionControl = isMultiSelectMode && isActive && !node.isParentEntry,
                                 allowContextMenu = !(isMultiSelectMode && isActive) && !state.isNavigating,
-                                highlightAlpha = if (node.uri == flashingUri) flashAlpha.value else 0f,
+                                highlightAlpha = itemHighlightAlpha,
                                 onClick = { if (!state.isNavigating) onItemClick(node) },
                                 onContextMenu = { if (!state.isNavigating) onItemContextMenu(node) },
                                 onSwipeSelect = { if (!state.isNavigating) onSwipeSelect(node) }

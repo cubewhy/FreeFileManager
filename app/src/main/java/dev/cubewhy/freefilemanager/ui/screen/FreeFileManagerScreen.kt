@@ -195,8 +195,8 @@ fun FreeFileManagerScreen(
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshBackendAvailability()
+        viewModel.refreshExternalStorages(notifyChanges = false)
         viewModel.textEditorSession.pruneDeletedBuffers()
-        viewModel.refreshBackendAvailability()
         viewModel.refreshAll(showSpinner = false)
     }
 
@@ -1262,7 +1262,8 @@ fun FreeFileManagerScreen(
         )
 
         is FileDialogState.DeleteConfirm -> ConfirmDeleteDialog(
-            count = dialog.targets.size,
+            targets = dialog.targets,
+            openerRegistry = viewModel.fileOpenerRegistry,
             onDismiss = { viewModel.dismissDialog() },
             onConfirm = { viewModel.deleteEntries(dialog.targets) }
         )
