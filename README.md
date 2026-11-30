@@ -15,6 +15,8 @@ The file manager, you've already known.
 - Bookmarks
 - External mounts support
 
+If you enjoy this software, please share it with your friends!
+
 ## License
 
 This project is licensed under GPL-3.0.
