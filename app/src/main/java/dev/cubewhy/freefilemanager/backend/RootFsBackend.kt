@@ -1,8 +1,11 @@
 package dev.cubewhy.freefilemanager.backend
 
+import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.os.Process as AndroidProcess
-import android.system.Os
+import com.topjohnwu.superuser.CallbackList
+import com.topjohnwu.superuser.Shell
 import dev.cubewhy.freefilemanager.search.NameMatchMode
 import dev.cubewhy.freefilemanager.search.SearchHit
 import dev.cubewhy.freefilemanager.search.SearchProgressState
@@ -11,47 +14,106 @@ import dev.cubewhy.freefilemanager.vfs.DiskUsage
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import dev.cubewhy.freefilemanager.vfs.VfsUri
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
-import java.io.BufferedReader
 import java.io.File
 import java.io.FilterInputStream
 import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.InputStream
-import java.io.InputStreamReader
 import java.io.OutputStream
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
 
 class RootFsBackend : FsBackend {
     override val mode: BackendMode = BackendMode.ROOT
 
-    private val session = RootShellSession()
-
     private fun shellQuote(arg: String): String = "'${arg.replace("'", "'\\''")}'"
 
     override suspend fun isAvailable(): Boolean = withContext(Dispatchers.IO) {
-        if (session.isAlive()) return@withContext true
-        hasSuBinary()
+        evictNonRootShell()
+        if (Shell.getCachedShell()?.isRoot == true) return@withContext true
+        hasSuBinary() || canProbeSu()
     }
 
-    override suspend fun requestPermission(): Boolean = session.ensureConnected()
+    private fun canProbeSu(): Boolean = runCatching {
+        val process = ProcessBuilder("su", "-v")
+            .redirectErrorStream(true)
+            .start()
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (!process.waitFor(500, TimeUnit.MILLISECONDS)) {
+                    process.destroyForcibly()
+                    return@runCatching false
+                }
+                process.exitValue() == 0
+            } else {
+                val deadline = SystemClock.elapsedRealtime() + 500L
+                while (SystemClock.elapsedRealtime() < deadline) {
+                    val code = runCatching { process.exitValue() }.getOrNull()
+                    if (code != null) return@runCatching code == 0
+                    Thread.sleep(15)
+                }
+                false
+            }
+        } finally {
+            runCatching { process.destroy() }
+        }
+    }.getOrDefault(false)
+
+    override suspend fun requestPermission(): Boolean = withContext(Dispatchers.IO) {
+        ensureShellConfigured()
+        evictNonRootShell()
+        val shell = Shell.getShell()
+        if (!shell.isRoot) {
+            runCatching { shell.close() }
+            return@withContext false
+        }
+        true
+    }
+
+    private fun exec(cmd: String): Shell.Result {
+        requireRootShell()
+        return Shell.cmd(cmd).exec()
+    }
+
+    private fun requireRootShell(): Shell {
+        ensureShellConfigured()
+        evictNonRootShell()
+        val shell = Shell.getShell()
+        if (!shell.isRoot) {
+            runCatching { shell.close() }
+            throw IOException("Root access not available or not granted")
+        }
+        return shell
+    }
+
+    private fun evictNonRootShell() {
+        Shell.getCachedShell()?.let { cached ->
+            if (!cached.isRoot) {
+                runCatching { cached.close() }
+            }
+        }
+    }
 
     override fun close() {
-        session.close()
+        runCatching { Shell.getCachedShell()?.close() }
     }
 
     override suspend fun list(path: String): List<FsEntry> = withContext(Dispatchers.IO) {
         val normalized = path.trimEnd('/').ifEmpty { "/" }
-        val cmd = "( cd ${shellQuote(normalized)} && find . -mindepth 1 -maxdepth 1 -exec stat -c '%A|%a|%u:%g|%s|%Y|%F|%n' {} + 2>/dev/null )"
-        val result = session.exec(cmd)
-        if (result.exitCode != 0 && result.output.isBlank()) {
+        val cmd = "( cd ${shellQuote(normalized)} && find . -mindepth 1 -maxdepth 1 -exec stat -c '%A|%a|%u:%g|%s|%Y|%F|%n' {} + )"
+        val result = exec(cmd)
+        if (!result.isSuccess && result.out.isEmpty()) {
             throw IOException("Cannot list directory: $path")
         }
-        val entries = result.output.lineSequence()
+        val entries = result.out.asSequence()
             .filter { it.isNotBlank() }
             .mapNotNull { parseStatLine(it, normalized) }
             .toMutableList()
@@ -63,7 +125,7 @@ class RootFsBackend : FsBackend {
                 symlinks.forEach { append(' ').append(shellQuote(it.path)) }
                 append("; do [ -d \"\$p\" ] && printf '%s\\n' \"\$p\"; done")
             }
-            val dirLinks = session.exec(checkCmd).output.lineSequence()
+            val dirLinks = exec(checkCmd).out.asSequence()
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
                 .toSet()
@@ -77,19 +139,50 @@ class RootFsBackend : FsBackend {
     }
 
     override suspend fun stat(path: String): FsEntry? = withContext(Dispatchers.IO) {
-        val result = session.exec("stat -c '%A|%a|%u:%g|%s|%Y|%F|%n' ${shellQuote(path)} 2>/dev/null")
-        if (result.exitCode != 0 || result.output.isBlank()) return@withContext null
-        val first = result.output.lineSequence().firstOrNull { it.isNotBlank() } ?: return@withContext null
+        val result = exec("stat -c '%A|%a|%u:%g|%s|%Y|%F|%n' ${shellQuote(path)}")
+        if (!result.isSuccess || result.out.isEmpty()) return@withContext null
+        val first = result.out.firstOrNull { it.isNotBlank() } ?: return@withContext null
         parseStatLine(first, baseDir = null)
     }
 
     override suspend fun exists(path: String): Boolean = withContext(Dispatchers.IO) {
-        session.exec("[ -e ${shellQuote(path)} ] || [ -L ${shellQuote(path)} ]").exitCode == 0
+        exec("[ -e ${shellQuote(path)} ] || [ -L ${shellQuote(path)} ]").isSuccess
     }
 
     override suspend fun openInputStream(path: String): InputStream = withContext(Dispatchers.IO) {
-        val handle = session.startBackgroundPipe("exec cat ${shellQuote(path)}")
-        object : FilterInputStream(handle.inputStream) {
+        val pipe = ParcelFileDescriptor.createPipe()
+        val myPid = AndroidProcess.myPid()
+        val writeFd = pipe[1].fd
+        val quoted = shellQuote(path)
+
+        val setupCmd = """
+            if exec 3>/proc/$myPid/fd/$writeFd 2>/dev/null; then
+              ( cat $quoted >&3 2>/dev/null; exec 3>&- ) </dev/null >/dev/null 2>&1 &
+              printf '%s\n' "${'$'}!"
+              exec 3>&-
+            else
+              exit 1
+            fi
+        """.trimIndent()
+
+        val result = try {
+            exec(setupCmd)
+        } catch (t: Throwable) {
+            runCatching { pipe[0].close() }
+            runCatching { pipe[1].close() }
+            throw t
+        } finally {
+            runCatching { pipe[1].close() }
+        }
+
+        if (!result.isSuccess) {
+            runCatching { pipe[0].close() }
+            throw IOException("Failed to open root read pipe: $path")
+        }
+
+        val remotePid = result.out.firstOrNull()?.trim()?.toLongOrNull()
+        val rawIn = ParcelFileDescriptor.AutoCloseInputStream(pipe[0])
+        object : FilterInputStream(rawIn) {
             private var closed = false
             private var reachedEof = false
 
@@ -109,8 +202,8 @@ class RootFsBackend : FsBackend {
                 if (closed) return
                 closed = true
                 super.close()
-                if (!reachedEof) {
-                    handle.pid?.let { session.killBackgroundAsync(it) }
+                if (!reachedEof && remotePid != null) {
+                    Shell.cmd("kill -TERM $remotePid 2>/dev/null").submit()
                 }
             }
         }
@@ -134,14 +227,13 @@ class RootFsBackend : FsBackend {
                 printf '%d:%s\n' "${'$'}rc" "${'$'}err" >&4
               ) </dev/null >/dev/null 2>&1 &
               exec 3<&- 4>&-
-              true
             else
-              false
+              exit 1
             fi
         """.trimIndent()
 
         val result = try {
-            session.exec(setupCmd)
+            exec(setupCmd)
         } catch (t: Throwable) {
             runCatching { dataPipe[0].close() }
             runCatching { dataPipe[1].close() }
@@ -153,7 +245,7 @@ class RootFsBackend : FsBackend {
             runCatching { statusPipe[1].close() }
         }
 
-        if (result.exitCode != 0) {
+        if (!result.isSuccess) {
             runCatching { dataPipe[1].close() }
             runCatching { statusPipe[0].close() }
             throw IOException("Failed to open root write pipe: $path")
@@ -192,41 +284,41 @@ class RootFsBackend : FsBackend {
         val parent = File(path).parent
         val mkdirPrefix = if (!parent.isNullOrEmpty()) "mkdir -p ${shellQuote(parent)} && " else ""
         val cmd = "if [ -e $quoted ] || [ -L $quoted ]; then echo 'File already exists' >&2; exit 17; fi; ${mkdirPrefix}touch $quoted"
-        val result = session.exec(cmd)
-        if (result.exitCode != 0) throw IOException(result.output.ifBlank { "Root createFile failed" })
+        val result = exec(cmd)
+        if (!result.isSuccess) throw IOException(result.errorMessage("Root createFile failed"))
     }
 
     override suspend fun createDirectory(path: String) = withContext(Dispatchers.IO) {
         val quoted = shellQuote(path)
         val cmd = "if [ -d $quoted ]; then exit 0; fi; if [ -e $quoted ] || [ -L $quoted ]; then echo 'File already exists' >&2; exit 17; fi; mkdir -p $quoted"
-        val result = session.exec(cmd)
-        if (result.exitCode != 0) throw IOException(result.output.ifBlank { "Root createDirectory failed" })
+        val result = exec(cmd)
+        if (!result.isSuccess) throw IOException(result.errorMessage("Root createDirectory failed"))
     }
 
     override suspend fun delete(path: String) = withContext(Dispatchers.IO) {
-        val result = session.exec("rm -rf ${shellQuote(path)}")
-        if (result.exitCode != 0) throw IOException(result.output.ifBlank { "Root delete failed" })
+        val result = exec("rm -rf ${shellQuote(path)}")
+        if (!result.isSuccess) throw IOException(result.errorMessage("Root delete failed"))
     }
 
     override suspend fun move(srcPath: String, dstPath: String): Boolean =
         withContext(Dispatchers.IO) {
-            session.exec("mv ${shellQuote(srcPath)} ${shellQuote(dstPath)}").exitCode == 0
+            exec("mv ${shellQuote(srcPath)} ${shellQuote(dstPath)}").isSuccess
         }
 
     override suspend fun chmod(path: String, mode: Int, recursive: Boolean) =
         withContext(Dispatchers.IO) {
             val octal = "%04o".format(mode and 0xFFF)
             val flag = if (recursive) "-R " else ""
-            val result = session.exec("chmod $flag$octal ${shellQuote(path)}")
-            if (result.exitCode != 0) throw IOException(result.output.ifBlank { "Root chmod failed" })
+            val result = exec("chmod $flag$octal ${shellQuote(path)}")
+            if (!result.isSuccess) throw IOException(result.errorMessage("Root chmod failed"))
         }
 
     override suspend fun diskUsage(path: String): DiskUsage? = withContext(Dispatchers.IO) {
         LocalDiskUsageHelper.query(path)?.let { return@withContext it }
 
-        val statResult = session.exec("stat -f -c '%b %a %s' ${shellQuote(path)} 2>/dev/null")
-        if (statResult.exitCode == 0) {
-            val parts = statResult.output.trim().split(Regex("\\s+"))
+        val statResult = exec("stat -f -c '%b %a %s' ${shellQuote(path)}")
+        if (statResult.isSuccess) {
+            val parts = statResult.out.firstOrNull().orEmpty().trim().split(Regex("\\s+"))
             if (parts.size >= 3) {
                 val blocks = parts[0].toLongOrNull()
                 val avail = parts[1].toLongOrNull()
@@ -240,9 +332,9 @@ class RootFsBackend : FsBackend {
             }
         }
 
-        val dfResult = session.exec("df -k ${shellQuote(path)} 2>/dev/null | tail -n 1")
-        if (dfResult.exitCode == 0) {
-            val parts = dfResult.output.trim().split(Regex("\\s+"))
+        val dfResult = exec("df -k ${shellQuote(path)} | tail -n 1")
+        if (dfResult.isSuccess) {
+            val parts = dfResult.out.firstOrNull().orEmpty().trim().split(Regex("\\s+"))
             if (parts.size >= 4) {
                 val totalKb = parts[1].toLongOrNull()
                 val usedKb = parts[2].toLongOrNull()
@@ -258,6 +350,7 @@ class RootFsBackend : FsBackend {
     }
 
     override fun searchFastPath(request: SearchRequest): Flow<SearchProgressState> = channelFlow {
+        ensureShellConfigured()
         val startTime = System.currentTimeMillis()
         val normalizedRoot = request.rootUri.path.trimEnd('/').ifEmpty { "/" }
         val nameRegex = if (request.nameQuery.isNotEmpty() && request.nameMatchMode == NameMatchMode.REGEX) {
@@ -303,118 +396,130 @@ class RootFsBackend : FsBackend {
             ""
         }
 
-        val command = when {
+        val findTail = when {
             !hasContent && nameRegex == null -> {
                 val matchClause = buildMatchClause(findNameExpr, "-exec stat -c '%A|%a|%u:%g|%s|%Y|%F|%n' {} +")
-                "cd ${shellQuote(normalizedRoot)} && exec find . $depthExpr $pruneExpr$matchClause"
+                "find . $depthExpr $pruneExpr$matchClause"
             }
             !hasContent && nameRegex != null -> {
                 val matchClause = buildMatchClause(null, "-print")
-                "cd ${shellQuote(normalizedRoot)} && exec find . $depthExpr $pruneExpr$matchClause"
+                "find . $depthExpr $pruneExpr$matchClause"
             }
             hasContent && nameRegex == null -> {
                 val predicates = listOfNotNull("-type f", findNameExpr).joinToString(" ")
                 val matchClause = buildMatchClause(predicates, "-exec $grepCmd {} +")
-                "cd ${shellQuote(normalizedRoot)} && exec find . $depthExpr $pruneExpr$matchClause"
+                "find . $depthExpr $pruneExpr$matchClause"
             }
             else -> {
                 val matchClause = buildMatchClause("-type f", "-print")
-                "cd ${shellQuote(normalizedRoot)} && exec find . $depthExpr $pruneExpr$matchClause"
+                "find . $depthExpr $pruneExpr$matchClause"
+            }
+        }
+        val command = "cd ${shellQuote(normalizedRoot)} && echo \$\$ && exec $findTail"
+
+        val inlineExecutor = Executor { it.run() }
+        val lineChannel = Channel<String>(capacity = 256)
+        val callbackList = object : CallbackList<String>(inlineExecutor) {
+            override fun onAddElement(e: String) {
+                lineChannel.trySendBlocking(e)
             }
         }
 
-        val handle = session.startBackgroundPipe(command)
+        Shell.cmd(command)
+            .to(callbackList)
+            .submit(inlineExecutor) { lineChannel.close() }
+
+        var remotePid: Long? = null
         var finishedNormally = false
         try {
-            BufferedReader(InputStreamReader(handle.inputStream, Charsets.UTF_8), 64 * 1024).use { br ->
-                when {
-                    !hasContent && nameRegex == null -> {
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val line = br.readLine() ?: break
-                            val entry = parseStatLine(line, normalizedRoot) ?: continue
-                            scanned++
-                            val rel = entry.path.removePrefix(normalizedRoot).trimStart('/').ifEmpty { entry.name }
-                            hits.add(SearchHit(node = entry.toVfsNode(), relativePath = rel))
+            val pidLine = lineChannel.receiveCatching().getOrNull()
+            remotePid = pidLine?.trim()?.toLongOrNull()
+
+            when {
+                !hasContent && nameRegex == null -> {
+                    for (line in lineChannel) {
+                        currentCoroutineContext().ensureActive()
+                        val entry = parseStatLine(line, normalizedRoot) ?: continue
+                        scanned++
+                        val rel = entry.path.removePrefix(normalizedRoot).trimStart('/').ifEmpty { entry.name }
+                        hits.add(SearchHit(node = entry.toVfsNode(), relativePath = rel))
+                        maybeEmit()
+                    }
+                }
+                !hasContent && nameRegex != null -> {
+                    val pendingBatch = ArrayList<String>(64)
+                    suspend fun flushStatBatch() {
+                        if (pendingBatch.isEmpty()) return
+                        val batchHits = statRelativeBatch(normalizedRoot, pendingBatch)
+                        pendingBatch.clear()
+                        hits.addAll(batchHits)
+                        maybeEmit()
+                    }
+                    for (raw in lineChannel) {
+                        currentCoroutineContext().ensureActive()
+                        val rel = raw.removePrefix("./").trimStart('/')
+                        if (rel.isEmpty()) continue
+                        scanned++
+                        val base = rel.substringAfterLast('/')
+                        if (nameRegex.containsMatchIn(base)) {
+                            pendingBatch.add("./$rel")
+                            if (pendingBatch.size >= 64) flushStatBatch()
+                        } else if ((scanned and 0x3FF) == 0) {
                             maybeEmit()
                         }
                     }
-                    !hasContent && nameRegex != null -> {
-                        val pendingBatch = ArrayList<String>(64)
-                        suspend fun flushStatBatch() {
-                            if (pendingBatch.isEmpty()) return
-                            val batchHits = statRelativeBatch(normalizedRoot, pendingBatch)
-                            pendingBatch.clear()
-                            hits.addAll(batchHits)
-                            maybeEmit()
-                        }
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val raw = br.readLine() ?: break
-                            val rel = raw.removePrefix("./").trimStart('/')
-                            if (rel.isEmpty()) continue
-                            scanned++
-                            val base = rel.substringAfterLast('/')
-                            if (nameRegex.containsMatchIn(base)) {
-                                pendingBatch.add("./$rel")
-                                if (pendingBatch.size >= 64) flushStatBatch()
-                            } else if ((scanned and 0x3FF) == 0) {
-                                maybeEmit()
-                            }
-                        }
-                        flushStatBatch()
+                    flushStatBatch()
+                }
+                hasContent && nameRegex == null -> {
+                    for (line in lineChannel) {
+                        currentCoroutineContext().ensureActive()
+                        val hit = parseGrepLine(line, normalizedRoot) ?: continue
+                        scanned++
+                        hits.add(hit)
+                        maybeEmit()
                     }
-                    hasContent && nameRegex == null -> {
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val line = br.readLine() ?: break
-                            val hit = parseGrepLine(line, normalizedRoot) ?: continue
-                            scanned++
-                            hits.add(hit)
+                }
+                else -> {
+                    val pendingBatch = ArrayList<String>(64)
+                    suspend fun flushGrepBatch() {
+                        if (pendingBatch.isEmpty()) return
+                        val batchHits = grepRelativeBatch(normalizedRoot, grepCmd, pendingBatch)
+                        pendingBatch.clear()
+                        hits.addAll(batchHits)
+                        maybeEmit()
+                    }
+                    for (raw in lineChannel) {
+                        currentCoroutineContext().ensureActive()
+                        val rel = raw.removePrefix("./").trimStart('/')
+                        if (rel.isEmpty()) continue
+                        scanned++
+                        val base = rel.substringAfterLast('/')
+                        if (nameRegex!!.containsMatchIn(base)) {
+                            pendingBatch.add("./$rel")
+                            if (pendingBatch.size >= 64) flushGrepBatch()
+                        } else if ((scanned and 0x3FF) == 0) {
                             maybeEmit()
                         }
                     }
-                    else -> {
-                        val pendingBatch = ArrayList<String>(64)
-                        suspend fun flushGrepBatch() {
-                            if (pendingBatch.isEmpty()) return
-                            val batchHits = grepRelativeBatch(normalizedRoot, grepCmd, pendingBatch)
-                            pendingBatch.clear()
-                            hits.addAll(batchHits)
-                            maybeEmit()
-                        }
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val raw = br.readLine() ?: break
-                            val rel = raw.removePrefix("./").trimStart('/')
-                            if (rel.isEmpty()) continue
-                            scanned++
-                            val base = rel.substringAfterLast('/')
-                            if (nameRegex!!.containsMatchIn(base)) {
-                                pendingBatch.add("./$rel")
-                                if (pendingBatch.size >= 64) flushGrepBatch()
-                            } else if ((scanned and 0x3FF) == 0) {
-                                maybeEmit()
-                            }
-                        }
-                        flushGrepBatch()
-                    }
+                    flushGrepBatch()
                 }
             }
             finishedNormally = true
             maybeEmit(force = true)
         } finally {
-            runCatching { handle.inputStream.close() }
+            lineChannel.close()
             if (!finishedNormally) {
-                handle.pid?.let { session.killBackgroundAsync(it) }
+                remotePid?.let { pid ->
+                    Shell.cmd("kill -TERM $pid 2>/dev/null").submit()
+                }
             }
         }
     }.flowOn(Dispatchers.IO)
 
-    private suspend fun statRelativeBatch(normalizedRoot: String, relPaths: List<String>): List<SearchHit> {
+    private fun statRelativeBatch(normalizedRoot: String, relPaths: List<String>): List<SearchHit> {
         val args = relPaths.joinToString(" ") { shellQuote(it) }
-        val result = session.exec("( cd ${shellQuote(normalizedRoot)} && stat -c '%A|%a|%u:%g|%s|%Y|%F|%n' $args 2>/dev/null )")
-        return result.output.lineSequence()
+        val result = exec("( cd ${shellQuote(normalizedRoot)} && stat -c '%A|%a|%u:%g|%s|%Y|%F|%n' $args )")
+        return result.out.asSequence()
             .filter { it.isNotBlank() }
             .mapNotNull { line ->
                 val entry = parseStatLine(line, normalizedRoot) ?: return@mapNotNull null
@@ -424,14 +529,14 @@ class RootFsBackend : FsBackend {
             .toList()
     }
 
-    private suspend fun grepRelativeBatch(
+    private fun grepRelativeBatch(
         normalizedRoot: String,
         grepCmd: String,
         relPaths: List<String>
     ): List<SearchHit> {
         val args = relPaths.joinToString(" ") { shellQuote(it) }
-        val result = session.exec("( cd ${shellQuote(normalizedRoot)} && $grepCmd $args 2>/dev/null )")
-        return result.output.lineSequence()
+        val result = exec("( cd ${shellQuote(normalizedRoot)} && $grepCmd $args )")
+        return result.out.asSequence()
             .mapNotNull { parseGrepLine(it, normalizedRoot) }
             .toList()
     }
@@ -550,6 +655,9 @@ class RootFsBackend : FsBackend {
         owner = owner
     )
 
+    private fun Shell.Result.errorMessage(fallback: String): String =
+        (err + out).joinToString("\n").trim().ifEmpty { fallback }
+
     private fun hasSuBinary(): Boolean {
         val candidates = listOf(
             "/system/bin/su",
@@ -568,5 +676,22 @@ class RootFsBackend : FsBackend {
 
     companion object {
         private val GREP_LINE_REGEX = Regex("^(\\./.+?):(\\d+):(.*)$")
+
+        @Volatile
+        private var shellConfigured = false
+
+        fun ensureShellConfigured() {
+            if (shellConfigured) return
+            synchronized(this) {
+                if (shellConfigured) return
+                runCatching {
+                    Shell.setDefaultBuilder(
+                        Shell.Builder.create()
+                            .setTimeout(10)
+                    )
+                }
+                shellConfigured = true
+            }
+        }
     }
 }
