@@ -209,6 +209,18 @@ class TextEditorSession(
         }
     }
 
+    fun hideTemporarily() {
+        if (!_state.value.isVisible) return
+        _state.update {
+            it.copy(
+                isVisible = false,
+                isSearchVisible = false,
+                dialog = EditorDialogState.None
+            )
+        }
+        persistNow()
+    }
+
     fun resumeEditor() {
         if (_state.value.buffers.isEmpty()) return
         _state.update { it.copy(isVisible = true) }
@@ -263,11 +275,6 @@ class TextEditorSession(
         val active = _state.value.activeBuffer ?: return
         updateBuffer(active.id) { it.copy(isPinned = !it.isPinned) }
         persistNow()
-    }
-
-    fun detectActiveBufferIndent(): IndentConfig {
-        val active = _state.value.activeBuffer ?: return IndentConfig()
-        return TextEncodingDetector.detectIndent(active.content)
     }
 
     fun requestCloseBuffer(bufferId: String) {

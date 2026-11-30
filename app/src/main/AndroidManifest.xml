@@ -51,6 +51,81 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="*/*" />
             </intent-filter>
+
+            <intent-filter android:label="@string/archive_viewer_label">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/java-archive" />
+                <data android:mimeType="application/x-7z-compressed" />
+                <data android:mimeType="application/vnd.rar" />
+                <data android:mimeType="application/x-rar-compressed" />
+                <data android:mimeType="application/rar" />
+                <data android:mimeType="application/x-tar" />
+                <data android:mimeType="application/x-gtar" />
+                <data android:mimeType="application/x-compressed-tar" />
+                <data android:mimeType="application/gzip" />
+                <data android:mimeType="application/x-gzip" />
+                <data android:mimeType="application/x-bzip2" />
+                <data android:mimeType="application/bzip2" />
+                <data android:mimeType="application/x-xz" />
+                <data android:mimeType="application/zstd" />
+                <data android:mimeType="application/x-zstd" />
+                <data android:mimeType="application/x-lz4" />
+                <data android:mimeType="application/x-brotli" />
+                <data android:mimeType="application/brotli" />
+            </intent-filter>
+
+            <intent-filter android:label="@string/archive_viewer_label">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.zip" />
+                <data android:pathPattern=".*\\..*\\.zip" />
+                <data android:pathPattern=".*\\.7z" />
+                <data android:pathPattern=".*\\..*\\.7z" />
+                <data android:pathPattern=".*\\.rar" />
+                <data android:pathPattern=".*\\..*\\.rar" />
+                <data android:pathPattern=".*\\.tar" />
+                <data android:pathPattern=".*\\..*\\.tar" />
+                <data android:pathPattern=".*\\.tgz" />
+                <data android:pathPattern=".*\\..*\\.tgz" />
+                <data android:pathPattern=".*\\.tbz2" />
+                <data android:pathPattern=".*\\..*\\.tbz2" />
+                <data android:pathPattern=".*\\.txz" />
+                <data android:pathPattern=".*\\..*\\.txz" />
+                <data android:pathPattern=".*\\.tzst" />
+                <data android:pathPattern=".*\\..*\\.tzst" />
+                <data android:pathPattern=".*\\.tlz4" />
+                <data android:pathPattern=".*\\..*\\.tlz4" />
+                <data android:pathPattern=".*\\.gz" />
+                <data android:pathPattern=".*\\..*\\.gz" />
+                <data android:pathPattern=".*\\.zst" />
+                <data android:pathPattern=".*\\..*\\.zst" />
+                <data android:pathPattern=".*\\.zstd" />
+                <data android:pathPattern=".*\\..*\\.zstd" />
+                <data android:pathPattern=".*\\.xz" />
+                <data android:pathPattern=".*\\..*\\.xz" />
+                <data android:pathPattern=".*\\.bz2" />
+                <data android:pathPattern=".*\\..*\\.bz2" />
+                <data android:pathPattern=".*\\.lz4" />
+                <data android:pathPattern=".*\\..*\\.lz4" />
+                <data android:pathPattern=".*\\.br" />
+                <data android:pathPattern=".*\\..*\\.br" />
+                <data android:pathPattern=".*\\.jar" />
+                <data android:pathPattern=".*\\..*\\.jar" />
+                <data android:pathPattern=".*\\.aar" />
+                <data android:pathPattern=".*\\..*\\.aar" />
+            </intent-filter>
         </activity>
 
         <provider

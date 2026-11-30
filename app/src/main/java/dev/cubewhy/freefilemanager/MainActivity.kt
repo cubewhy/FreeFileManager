@@ -60,12 +60,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+
+        if (savedInstanceState == null) {
+            fileManagerViewModel.handleExternalIntent(intent)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         dispatchShareIntentIfPresent(intent)
+        fileManagerViewModel.handleExternalIntent(intent)
     }
 
     private fun dispatchShareIntentIfPresent(incoming: Intent?) {

@@ -12,6 +12,7 @@ import dev.cubewhy.freefilemanager.archive.ArchivePasswordManager
 import dev.cubewhy.freefilemanager.archive.ArchiveRegistry
 import dev.cubewhy.freefilemanager.archive.CompressionAlgorithm
 import dev.cubewhy.freefilemanager.archive.CompressionRequest
+import dev.cubewhy.freefilemanager.archive.ExternalArchiveResolver
 import dev.cubewhy.freefilemanager.archive.OperationProgress
 import dev.cubewhy.freefilemanager.backend.BackendManager
 import dev.cubewhy.freefilemanager.backend.BackendMode
@@ -226,6 +227,12 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             )
         )
 
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            ExternalArchiveResolver.cleanupStaleCache(
+                application.cacheDir
+            )
+        }
+
         val storageRoot = Environment.getExternalStorageDirectory().absolutePath
         val downloadDir = Environment.getExternalStoragePublicDirectory(
             Environment.DIRECTORY_DOWNLOADS
@@ -250,6 +257,68 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         refreshAll()
 
         refreshDrawerDiskUsages()
+    }
+
+    fun handleExternalIntent(intent: android.content.Intent?) {
+        if (intent == null) return
+        if (intent.action != android.content.Intent.ACTION_VIEW) return
+        if ((intent.flags and android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
+        val dataUri = intent.data ?: return
+        val mimeHint = intent.type
+
+        val targetSide = PaneSide.RIGHT
+        refreshJobs[targetSide]?.cancel()
+        refreshTokens[targetSide] = (refreshTokens[targetSide] ?: 0L) + 1L
+
+        textEditorSession.hideTemporarily()
+        _uiState.update {
+            it.copy(
+                activePane = targetSide,
+                showSettings = false,
+                showSearch = false,
+                activeViewer = null,
+                showQuickSheet = false,
+                contextSheet = null,
+                dialog = FileDialogState.None,
+                isMultiSelectMode = false
+            )
+        }
+        updatePane(targetSide) {
+            it.copy(isLoading = true, isNavigating = true, error = null)
+        }
+
+        viewModelScope.launch {
+            runCatching {
+                dev.cubewhy.freefilemanager.archive.ExternalArchiveResolver.resolveToHostUri(
+                    context = getApplication(),
+                    uri = dataUri,
+                    mimeTypeHint = mimeHint,
+                    archiveRegistry = archiveRegistry
+                )
+            }.onSuccess { hostUri ->
+                if (hostUri == null) {
+                    updatePane(targetSide) {
+                        it.copy(isLoading = false, isNavigating = false)
+                    }
+                    if (_uiState.value.paneState(targetSide).entries.isEmpty()) {
+                        refreshPane(targetSide, showSpinner = false)
+                    }
+                    emitString(R.string.msg_unsupported_archive)
+                    return@onSuccess
+                }
+                navigate(targetSide, VfsUri.archive(hostUri), recordHistory = true)
+            }.onFailure { err ->
+                updatePane(targetSide) {
+                    it.copy(isLoading = false, isNavigating = false)
+                }
+                if (_uiState.value.paneState(targetSide).entries.isEmpty()) {
+                    refreshPane(targetSide, showSpinner = false)
+                }
+                emitMessage(
+                    err.message ?: getApplication<Application>().getString(R.string.msg_external_archive_failed)
+                )
+            }
+        }
     }
 
     fun refreshDrawerDiskUsages() {
