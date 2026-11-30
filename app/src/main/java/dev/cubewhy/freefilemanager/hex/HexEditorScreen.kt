@@ -130,6 +130,7 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.milliseconds
 
 private sealed interface HexDialogState {
     data object None : HexDialogState
@@ -137,7 +138,21 @@ private sealed interface HexDialogState {
     data object Goto : HexDialogState
     data object SelectRange : HexDialogState
     data class PasteFrom(val format: PasteFormat, val initialText: String) : HexDialogState
-    data class CopyAs(val bytes: ByteArray) : HexDialogState
+    data class CopyAs(val bytes: ByteArray) : HexDialogState {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (javaClass != other?.javaClass) return false
+
+            other as CopyAs
+
+            return bytes.contentEquals(other.bytes)
+        }
+
+        override fun hashCode(): Int {
+            return bytes.contentHashCode()
+        }
+    }
+
     data object UnsavedClose : HexDialogState
 }
 
@@ -1399,7 +1414,7 @@ fun HexEditorScreen(
                                 }
                             }
                         }
-                        delay(16L)
+                        delay(16L.milliseconds)
                     }
                 }
 
