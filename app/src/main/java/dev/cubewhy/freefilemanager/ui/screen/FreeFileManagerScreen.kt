@@ -1422,7 +1422,7 @@ fun FreeFileManagerScreen(
             viewModel.vfsManager.supportsSymlinks(uiState.paneState(sheet.pane).uri)
         val canCreateSymlink = sheet.node.uri.scheme == VfsUri.SCHEME_LOCAL &&
                 (oppositeSupportsSymlink || currentSupportsSymlink)
-        val linkTargetPane = if (oppositeSupportsSymlink) oppositePane else sheet.pane
+        val dialogPane = if (oppositeSupportsSymlink) oppositePane else sheet.pane
 
         FileContextBottomSheet(
             pane = sheet.pane,
@@ -1456,9 +1456,12 @@ fun FreeFileManagerScreen(
             onShare = { viewModel.shareNode(sheet.node) },
             onGoToTarget = { viewModel.navigateToSymlinkTarget(sheet.pane, sheet.node) },
             onCreateSymlink = {
+                viewModel.createSymlinkToOppositePane(sheet.pane, sheet.node)
+            },
+            onCreateSymlinkCustom = {
                 viewModel.openDialog(
                     FileDialogState.CreateSymlink(
-                        pane = linkTargetPane,
+                        pane = dialogPane,
                         initialTargetPath = sheet.node.uri.path,
                         initialLinkName = sheet.node.name
                     )

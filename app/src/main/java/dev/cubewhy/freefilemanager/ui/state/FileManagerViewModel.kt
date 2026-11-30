@@ -1296,22 +1296,76 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun createSymlink(side: PaneSide, linkName: String, targetPath: String) {
-        val trimmedName = linkName.trim()
+    fun createSymlinkToOppositePane(sourceSide: PaneSide, node: VfsNode) {
+        val destSide = sourceSide.opposite()
+        val destUri = _uiState.value.paneState(destSide).uri
+        dismissContextSheet()
+        exitMultiSelect()
+        if (node.uri.scheme != VfsUri.SCHEME_LOCAL ||
+            !vfsManager.isWritable(destUri) ||
+            !vfsManager.supportsSymlinks(destUri)
+        ) {
+            emitString(R.string.msg_symlink_not_supported)
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                vfsManager.createSymlink(destUri, node.name, node.uri.path)
+            }.onSuccess { createdUri ->
+                refreshPane(sourceSide, showSpinner = false)
+                if (_uiState.value.paneState(destSide).uri == destUri) {
+                    refreshPane(destSide, showSpinner = false, highlightUris = setOf(createdUri))
+                } else {
+                    refreshPane(destSide, showSpinner = false)
+                }
+                emitString(R.string.msg_symlink_created)
+            }.onFailure { err ->
+                emitMessage(err.message ?: "Error")
+            }
+        }
+    }
+
+    fun createSymlink(side: PaneSide, rawLinkInput: String, targetPath: String) {
+        val trimmedLink = rawLinkInput.trim()
         val trimmedTarget = targetPath.trim()
-        if (trimmedName.isEmpty() ||
-            trimmedName == "." ||
-            trimmedName == ".." ||
-            trimmedName.contains('/') ||
-            trimmedName.contains('\\') ||
-            trimmedName.contains('\u0000') ||
+        if (trimmedLink.isEmpty() ||
+            trimmedLink == "." ||
+            trimmedLink == ".." ||
+            trimmedLink == "/" ||
+            trimmedLink.endsWith("/") ||
+            trimmedLink.contains('\\') ||
+            trimmedLink.contains('\u0000') ||
             trimmedTarget.isEmpty() ||
             trimmedTarget.contains('\u0000')
         ) {
             emitString(R.string.msg_invalid_symlink_args)
             return
         }
-        val parentUri = _uiState.value.paneState(side).uri
+
+        val (parentUri, linkName) = if (trimmedLink.startsWith("/")) {
+            val file = java.io.File(trimmedLink).absoluteFile
+            val parentPath = file.parent
+            val name = file.name
+            if (parentPath.isNullOrEmpty() || name.isEmpty() || name == "." || name == "..") {
+                emitString(R.string.msg_invalid_symlink_args)
+                return
+            }
+            VfsUri.local(parentPath) to name
+        } else if (trimmedLink.contains('/')) {
+            val segments = vfsManager.parseRelativeSegments(trimmedLink)
+            if (segments == null) {
+                emitString(R.string.msg_invalid_symlink_args)
+                return
+            }
+            val baseUri = _uiState.value.paneState(side).uri
+            val resolvedParent = segments.dropLast(1).fold(baseUri) { acc, seg ->
+                vfsManager.resolve(acc, seg)
+            }
+            resolvedParent to segments.last()
+        } else {
+            _uiState.value.paneState(side).uri to trimmedLink
+        }
+
         dismissDialog()
         if (!vfsManager.isWritable(parentUri) || !vfsManager.supportsSymlinks(parentUri)) {
             emitString(R.string.msg_symlink_not_supported)
@@ -1319,10 +1373,20 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
         viewModelScope.launch {
             runCatching {
-                vfsManager.createSymlink(parentUri, trimmedName, trimmedTarget)
+                vfsManager.createSymlink(parentUri, linkName, trimmedTarget)
             }.onSuccess { createdUri ->
-                refreshPane(side, showSpinner = false, highlightUris = setOf(createdUri))
-                refreshPane(side.opposite(), showSpinner = false)
+                val leftMatches = _uiState.value.leftPane.uri == parentUri
+                val rightMatches = _uiState.value.rightPane.uri == parentUri
+                refreshPane(
+                    PaneSide.LEFT,
+                    showSpinner = false,
+                    highlightUris = if (leftMatches) setOf(createdUri) else emptySet()
+                )
+                refreshPane(
+                    PaneSide.RIGHT,
+                    showSpinner = false,
+                    highlightUris = if (rightMatches) setOf(createdUri) else emptySet()
+                )
                 emitString(R.string.msg_symlink_created)
             }.onFailure { err ->
                 emitMessage(err.message ?: "Error")

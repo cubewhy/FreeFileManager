@@ -1,6 +1,7 @@
 package dev.cubewhy.freefilemanager.ui.components
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -46,10 +47,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -85,7 +88,8 @@ fun FileContextBottomSheet(
     onToggleBookmark: () -> Unit,
     onShare: () -> Unit,
     onGoToTarget: () -> Unit,
-    onCreateSymlink: () -> Unit
+    onCreateSymlink: () -> Unit,
+    onCreateSymlinkCustom: () -> Unit
 ) {
     val density = LocalDensity.current
     val maxSheetHeight = with(density) {
@@ -259,8 +263,10 @@ fun FileContextBottomSheet(
                 if (canCreateSymlink) {
                     SheetActionItem(
                         icon = Icons.Default.Link,
+                        trailingIcon = directionIcon,
                         label = stringResource(R.string.action_create_symlink),
-                        onClick = onCreateSymlink
+                        onClick = onCreateSymlink,
+                        onLongClick = onCreateSymlinkCustom
                     )
                 }
                 SheetActionItem(
@@ -326,12 +332,22 @@ private fun SheetActionItem(
     label: String,
     trailingIcon: ImageVector? = null,
     tint: Color = MaterialTheme.colorScheme.onSurface,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
 ) {
+    val haptic = LocalHapticFeedback.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick?.let { callback ->
+                    {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        callback()
+                    }
+                }
+            )
             .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -358,7 +374,6 @@ private fun SheetActionItem(
         }
     }
 }
-
 private fun formatBytes(bytes: Long): String {
     if (bytes < 1024) return "$bytes B"
     val kb = bytes / 1024.0

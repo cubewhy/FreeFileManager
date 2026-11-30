@@ -36,7 +36,8 @@ fun CreateSymlinkDialog(
     val isNameValid = trimmedName.isNotEmpty() &&
             trimmedName != "." &&
             trimmedName != ".." &&
-            !trimmedName.contains('/') &&
+            trimmedName != "/" &&
+            !trimmedName.endsWith("/") &&
             !trimmedName.contains('\\') &&
             !trimmedName.contains('\u0000')
     val isTargetValid = trimmedTarget.isNotEmpty() && !trimmedTarget.contains('\u0000')
