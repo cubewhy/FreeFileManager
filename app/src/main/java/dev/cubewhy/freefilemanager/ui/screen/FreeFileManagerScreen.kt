@@ -57,6 +57,8 @@ import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.More
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Search
@@ -399,7 +401,7 @@ fun FreeFileManagerScreen(
                             Box {
                                 IconButton(onClick = { drawerMenuExpanded = true }) {
                                     Icon(
-                                        Icons.Default.Menu,
+                                        Icons.Default.MoreVert,
                                         contentDescription = stringResource(R.string.cd_drawer_menu)
                                     )
                                 }
@@ -839,7 +841,7 @@ fun FreeFileManagerScreen(
                                 Box {
                                     IconButton(onClick = { topMenuExpanded = true }) {
                                         Icon(
-                                            Icons.Default.Menu,
+                                            Icons.Default.MoreVert,
                                             contentDescription = stringResource(R.string.cd_topbar_menu)
                                         )
                                     }
