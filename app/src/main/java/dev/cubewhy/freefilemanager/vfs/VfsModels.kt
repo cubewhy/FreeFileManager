@@ -67,10 +67,66 @@ data class VfsNode(
     val size: Long = 0L,
     val lastModified: Long = 0L,
     val isParentEntry: Boolean = false,
-    val permissions: String = "",
-    val octalMode: String = "",
+    val mode: Int? = null,
     val owner: String = ""
-)
+) {
+    val permissions: String
+        get() = mode?.toPermissionsString(isDirectory) ?: ""
+
+    val octalMode: String
+        get() = mode?.let { String.format("%04o", it and 0xFFF) } ?: ""
+
+    companion object {
+        private fun Int.toPermissionsString(fallbackIsDir: Boolean): String {
+            // S_IFMT = 0170000 = 0xF000
+            val fileType = when (this and 0xF000) {
+                0x4000 -> 'd' // S_IFDIR
+                0xA000 -> 'l' // S_IFLNK
+                0x2000 -> 'c' // S_IFCHR
+                0x6000 -> 'b' // S_IFBLK
+                0x1000 -> 'p' // S_IFIFO
+                0xC000 -> 's' // S_IFSOCK
+                0x8000 -> '-' // S_IFREG
+                else -> if (fallbackIsDir) 'd' else '-'
+            }
+
+            val chars = CharArray(10)
+            chars[0] = fileType
+
+            // Owner (rwx + S_ISUID 04000)
+            chars[1] = if ((this and 0x100) != 0) 'r' else '-'
+            chars[2] = if ((this and 0x080) != 0) 'w' else '-'
+            chars[3] = when {
+                (this and 0x800) != 0 && (this and 0x040) != 0 -> 's'
+                (this and 0x800) != 0 -> 'S'
+                (this and 0x040) != 0 -> 'x'
+                else -> '-'
+            }
+
+            // Group (rwx + S_ISGID 02000)
+            chars[4] = if ((this and 0x020) != 0) 'r' else '-'
+            chars[5] = if ((this and 0x010) != 0) 'w' else '-'
+            chars[6] = when {
+                (this and 0x400) != 0 && (this and 0x008) != 0 -> 's'
+                (this and 0x400) != 0 -> 'S'
+                (this and 0x008) != 0 -> 'x'
+                else -> '-'
+            }
+
+            // Other (rwx + S_ISVTX 01000)
+            chars[7] = if ((this and 0x004) != 0) 'r' else '-'
+            chars[8] = if ((this and 0x002) != 0) 'w' else '-'
+            chars[9] = when {
+                (this and 0x200) != 0 && (this and 0x001) != 0 -> 't'
+                (this and 0x200) != 0 -> 'T'
+                (this and 0x001) != 0 -> 'x'
+                else -> '-'
+            }
+
+            return String(chars)
+        }
+    }
+}
 
 data class Bookmark(
     val label: String,

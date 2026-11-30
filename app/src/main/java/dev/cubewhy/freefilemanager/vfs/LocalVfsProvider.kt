@@ -1,6 +1,8 @@
 package dev.cubewhy.freefilemanager.vfs
 
 import dev.cubewhy.freefilemanager.backend.BackendManager
+import dev.cubewhy.freefilemanager.backend.FsEntry
+import dev.cubewhy.freefilemanager.search.SearchRequest
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
@@ -14,20 +16,8 @@ class LocalVfsProvider(
 
     override fun isWritable(uri: VfsUri): Boolean = true
 
-    override suspend fun list(uri: VfsUri): List<VfsNode> {
-        return backend.list(uri.path).map { entry ->
-            VfsNode(
-                uri = VfsUri.local(entry.path),
-                name = entry.name,
-                isDirectory = entry.isDirectory,
-                size = entry.size,
-                lastModified = entry.lastModified,
-                permissions = entry.permissions,
-                octalMode = entry.octalMode,
-                owner = entry.owner
-            )
-        }
-    }
+    override suspend fun list(uri: VfsUri): List<VfsNode> =
+        backend.list(uri.path).map { it.toVfsNode() }
 
     override suspend fun exists(uri: VfsUri): Boolean = backend.exists(uri.path)
 
@@ -61,32 +51,74 @@ class LocalVfsProvider(
         return VfsUri.local(parent.absolutePath)
     }
 
-    override fun resolve(parent: VfsUri, childName: String): VfsUri {
-        return VfsUri.local(File(parent.path, childName).absolutePath)
-    }
+    override fun resolve(parent: VfsUri, childName: String): VfsUri =
+        VfsUri.local(File(parent.path, childName).absolutePath)
 
     override fun supportsChmod(uri: VfsUri): Boolean = true
 
-    override suspend fun stat(uri: VfsUri): VfsNode? {
-        val entry = backend.stat(uri.path) ?: return null
-        return VfsNode(
-            uri = VfsUri.local(entry.path),
-            name = entry.name,
-            isDirectory = entry.isDirectory,
-            size = entry.size,
-            lastModified = entry.lastModified,
-            permissions = entry.permissions,
-            octalMode = entry.octalMode,
-            owner = entry.owner
-        )
-    }
+    override suspend fun stat(uri: VfsUri): VfsNode? =
+        backend.stat(uri.path)?.toVfsNode()
 
     override suspend fun chmod(uri: VfsUri, mode: Int, recursive: Boolean) {
         backend.chmod(uri.path, mode, recursive)
     }
 
-    override fun searchFastPath(request: dev.cubewhy.freefilemanager.search.SearchRequest) =
+    override fun searchFastPath(request: SearchRequest) =
         backend.searchFastPath(request)
 
     override suspend fun diskUsage(uri: VfsUri): DiskUsage? = backend.diskUsage(uri.path)
+
+    private fun FsEntry.toVfsNode(): VfsNode = VfsNode(
+        uri = VfsUri.local(path),
+        name = name,
+        isDirectory = isDirectory,
+        size = size,
+        lastModified = lastModified,
+        mode = parseMode(permissions, octalMode),
+        owner = owner
+    )
+
+    private fun parseMode(permissions: String, octalMode: String): Int? {
+        val permBits = octalMode.trim().takeIf { it.isNotEmpty() }?.toIntOrNull(8)
+            ?: parsePermStringBits(permissions)
+            ?: return null
+        val typeBits = when (permissions.firstOrNull()) {
+            'd' -> 0x4000
+            'l' -> 0xA000
+            'c' -> 0x2000
+            'b' -> 0x6000
+            'p' -> 0x1000
+            's' -> 0xC000
+            '-' -> 0x8000
+            else -> 0
+        }
+        return typeBits or (permBits and 0xFFF)
+    }
+
+    private fun parsePermStringBits(permissions: String): Int? {
+        if (permissions.length < 10) return null
+        var bits = 0
+        if (permissions[1] == 'r') bits = bits or 0x100
+        if (permissions[2] == 'w') bits = bits or 0x080
+        when (permissions[3]) {
+            'x' -> bits = bits or 0x040
+            's' -> bits = bits or 0x840
+            'S' -> bits = bits or 0x800
+        }
+        if (permissions[4] == 'r') bits = bits or 0x020
+        if (permissions[5] == 'w') bits = bits or 0x010
+        when (permissions[6]) {
+            'x' -> bits = bits or 0x008
+            's' -> bits = bits or 0x408
+            'S' -> bits = bits or 0x400
+        }
+        if (permissions[7] == 'r') bits = bits or 0x004
+        if (permissions[8] == 'w') bits = bits or 0x002
+        when (permissions[9]) {
+            'x' -> bits = bits or 0x001
+            't' -> bits = bits or 0x201
+            'T' -> bits = bits or 0x200
+        }
+        return bits
+    }
 }

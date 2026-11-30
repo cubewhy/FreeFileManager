@@ -2,8 +2,8 @@ package dev.cubewhy.freefilemanager.backend
 
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import android.os.SystemClock
 import android.os.Process as AndroidProcess
+import android.os.SystemClock
 import com.topjohnwu.superuser.CallbackList
 import com.topjohnwu.superuser.Shell
 import dev.cubewhy.freefilemanager.search.NameMatchMode
@@ -28,6 +28,7 @@ import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.Locale
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 
@@ -108,7 +109,7 @@ class RootFsBackend : FsBackend {
 
     override suspend fun list(path: String): List<FsEntry> = withContext(Dispatchers.IO) {
         val normalized = path.trimEnd('/').ifEmpty { "/" }
-        val cmd = "( cd ${shellQuote(normalized)} && find . -mindepth 1 -maxdepth 1 -exec stat -c '%A|%a|%u:%g|%s|%Y|%F|%n' {} + )"
+        val cmd = "( cd ${shellQuote(normalized)} && find . -mindepth 1 -maxdepth 1 -exec stat -c '$STAT_FORMAT' {} + )"
         val result = exec(cmd)
         if (!result.isSuccess && result.out.isEmpty()) {
             throw IOException("Cannot list directory: $path")
@@ -139,7 +140,7 @@ class RootFsBackend : FsBackend {
     }
 
     override suspend fun stat(path: String): FsEntry? = withContext(Dispatchers.IO) {
-        val result = exec("stat -c '%A|%a|%u:%g|%s|%Y|%F|%n' ${shellQuote(path)}")
+        val result = exec("stat -c '$STAT_FORMAT' ${shellQuote(path)}")
         if (!result.isSuccess || result.out.isEmpty()) return@withContext null
         val first = result.out.firstOrNull { it.isNotBlank() } ?: return@withContext null
         parseStatLine(first, baseDir = null)
@@ -307,7 +308,7 @@ class RootFsBackend : FsBackend {
 
     override suspend fun chmod(path: String, mode: Int, recursive: Boolean) =
         withContext(Dispatchers.IO) {
-            val octal = "%04o".format(mode and 0xFFF)
+            val octal = String.format(Locale.US, "%04o", mode and 0xFFF)
             val flag = if (recursive) "-R " else ""
             val result = exec("chmod $flag$octal ${shellQuote(path)}")
             if (!result.isSuccess) throw IOException(result.errorMessage("Root chmod failed"))
@@ -398,7 +399,7 @@ class RootFsBackend : FsBackend {
 
         val findTail = when {
             !hasContent && nameRegex == null -> {
-                val matchClause = buildMatchClause(findNameExpr, "-exec stat -c '%A|%a|%u:%g|%s|%Y|%F|%n' {} +")
+                val matchClause = buildMatchClause(findNameExpr, "-exec stat -c '$STAT_FORMAT' {} +")
                 "find . $depthExpr $pruneExpr$matchClause"
             }
             !hasContent && nameRegex != null -> {
@@ -518,7 +519,7 @@ class RootFsBackend : FsBackend {
 
     private fun statRelativeBatch(normalizedRoot: String, relPaths: List<String>): List<SearchHit> {
         val args = relPaths.joinToString(" ") { shellQuote(it) }
-        val result = exec("( cd ${shellQuote(normalizedRoot)} && stat -c '%A|%a|%u:%g|%s|%Y|%F|%n' $args )")
+        val result = exec("( cd ${shellQuote(normalizedRoot)} && stat -c '$STAT_FORMAT' $args )")
         return result.out.asSequence()
             .filter { it.isNotBlank() }
             .mapNotNull { line ->
@@ -645,22 +646,15 @@ class RootFsBackend : FsBackend {
     }
 
     override suspend fun readLink(path: String): String? = withContext(Dispatchers.IO) {
-        val shell = requireRootShell()
-        val res = shell.newJob()
-            .add("readlink ${shellQuote(path)} 2>/dev/null")
-            .exec()
+        val res = exec("readlink ${shellQuote(path)} 2>/dev/null")
         if (res.isSuccess) res.out.firstOrNull()?.takeIf { it.isNotEmpty() } else null
     }
 
     override suspend fun createSymlink(targetPath: String, linkPath: String) =
         withContext(Dispatchers.IO) {
-            val shell = requireRootShell()
-            val res = shell.newJob()
-                .add("ln -s -- ${shellQuote(targetPath)} ${shellQuote(linkPath)} 2>&1")
-                .exec()
+            val res = exec("ln -s -- ${shellQuote(targetPath)} ${shellQuote(linkPath)} 2>&1")
             if (!res.isSuccess) {
-                val err = (res.out + res.err).joinToString("\n").trim()
-                throw IOException(err.ifEmpty { "Failed to create symlink" })
+                throw IOException(res.errorMessage("Failed to create symlink"))
             }
         }
 
@@ -670,10 +664,53 @@ class RootFsBackend : FsBackend {
         isDirectory = isDirectory,
         size = size,
         lastModified = lastModified,
-        permissions = permissions,
-        octalMode = octalMode,
+        mode = parseMode(permissions, octalMode),
         owner = owner,
     )
+
+    private fun parseMode(permissions: String, octalMode: String): Int? {
+        val permBits = octalMode.trim().takeIf { it.isNotEmpty() }?.toIntOrNull(8)
+            ?: parsePermStringBits(permissions)
+            ?: return null
+        val typeBits = when (permissions.firstOrNull()) {
+            'd' -> 0x4000
+            'l' -> 0xA000
+            'c' -> 0x2000
+            'b' -> 0x6000
+            'p' -> 0x1000
+            's' -> 0xC000
+            '-' -> 0x8000
+            else -> 0
+        }
+        return typeBits or (permBits and 0xFFF)
+    }
+
+    private fun parsePermStringBits(permissions: String): Int? {
+        if (permissions.length < 10) return null
+        var bits = 0
+        if (permissions[1] == 'r') bits = bits or 0x100
+        if (permissions[2] == 'w') bits = bits or 0x080
+        when (permissions[3]) {
+            'x' -> bits = bits or 0x040
+            's' -> bits = bits or 0x840
+            'S' -> bits = bits or 0x800
+        }
+        if (permissions[4] == 'r') bits = bits or 0x020
+        if (permissions[5] == 'w') bits = bits or 0x010
+        when (permissions[6]) {
+            'x' -> bits = bits or 0x008
+            's' -> bits = bits or 0x408
+            'S' -> bits = bits or 0x400
+        }
+        if (permissions[7] == 'r') bits = bits or 0x004
+        if (permissions[8] == 'w') bits = bits or 0x002
+        when (permissions[9]) {
+            'x' -> bits = bits or 0x001
+            't' -> bits = bits or 0x201
+            'T' -> bits = bits or 0x200
+        }
+        return bits
+    }
 
     private fun Shell.Result.errorMessage(fallback: String): String =
         (err + out).joinToString("\n").trim().ifEmpty { fallback }
@@ -695,6 +732,7 @@ class RootFsBackend : FsBackend {
     }
 
     companion object {
+        private const val STAT_FORMAT = "%A|%a|%u:%g|%s|%Y|%F|%n"
         private val GREP_LINE_REGEX = Regex("^(\\./.+?):(\\d+):(.*)$")
 
         @Volatile
