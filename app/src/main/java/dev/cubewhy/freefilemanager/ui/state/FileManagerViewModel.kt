@@ -3,6 +3,7 @@ package dev.cubewhy.freefilemanager.ui.state
 import android.app.Application
 import android.content.Context
 import android.os.Environment
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.cubewhy.freefilemanager.R
@@ -26,6 +27,7 @@ import dev.cubewhy.freefilemanager.search.VfsSearchEngine
 import dev.cubewhy.freefilemanager.task.ActiveTaskState
 import dev.cubewhy.freefilemanager.task.FileTaskManager
 import dev.cubewhy.freefilemanager.ui.components.QuickSheetTab
+import dev.cubewhy.freefilemanager.util.SharedUriPathResolver
 import dev.cubewhy.freefilemanager.util.SystemFileActions
 import dev.cubewhy.freefilemanager.vfs.ArchiveVfsProvider
 import dev.cubewhy.freefilemanager.vfs.Bookmark
@@ -199,13 +201,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     private val refreshJobs = mutableMapOf<PaneSide, kotlinx.coroutines.Job>()
     private val refreshTokens = mutableMapOf(PaneSide.LEFT to 0L, PaneSide.RIGHT to 0L)
 
-    val sharedTempUri: VfsUri
-        get() = VfsUri.local(
-            dev.cubewhy.freefilemanager.util.ShareImportHandler
-                .sharedTempDir(getApplication())
-                .absolutePath
-        )
-
     private val mountedStorageStore = MountedStorageStore(application)
 
     init {
@@ -233,6 +228,9 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             ExternalArchiveResolver.cleanupStaleCache(
+                application.cacheDir
+            )
+            SharedUriPathResolver.cleanupTempDir(
                 application.cacheDir
             )
         }
@@ -300,7 +298,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
         viewModelScope.launch {
             runCatching {
-                dev.cubewhy.freefilemanager.archive.ExternalArchiveResolver.resolveToHostUri(
+                ExternalArchiveResolver.resolveToHostUri(
                     context = getApplication(),
                     uri = dataUri,
                     mimeTypeHint = mimeHint,
@@ -653,7 +651,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         updatePane(side) { pane ->
             if (pane.uri != targetUri) return@updatePane pane
             pane.copy(
-                isRefreshing = if (showSpinner) true else pane.isRefreshing,
+                isRefreshing = showSpinner || pane.isRefreshing,
                 isLoading = true,
                 isNavigating = isNavigation || pane.isNavigating
             )
@@ -707,7 +705,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     state.copy(
                         leftPane = if (side == PaneSide.LEFT) updatedPane else state.leftPane,
                         rightPane = if (side == PaneSide.RIGHT) updatedPane else state.rightPane,
-                        isMultiSelectMode = if (shouldExit) false else state.isMultiSelectMode
+                        isMultiSelectMode = !shouldExit && state.isMultiSelectMode
                     )
                 }
             }.onFailure { err ->
@@ -1117,7 +1115,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update {
             it.copy(
                 activePane = side,
-                isMultiSelectMode = if (changed) false else it.isMultiSelectMode,
+                isMultiSelectMode = !changed && it.isMultiSelectMode,
                 leftPane = if (changed) it.leftPane.copy(selectedUris = emptySet()) else it.leftPane,
                 rightPane = if (changed) it.rightPane.copy(selectedUris = emptySet()) else it.rightPane
             )
@@ -1146,7 +1144,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             state.copy(
                 leftPane = if (side == PaneSide.LEFT) updatedPane else state.leftPane,
                 rightPane = if (side == PaneSide.RIGHT) updatedPane else state.rightPane,
-                isMultiSelectMode = if (shouldExit) false else state.isMultiSelectMode
+                isMultiSelectMode = !shouldExit && state.isMultiSelectMode
             )
         }
     }
@@ -1160,46 +1158,84 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update { it.copy(searchHistory = updated) }
     }
 
-    fun handleIncomingShareIntent(intent: android.content.Intent?) {
-        val payload = dev.cubewhy.freefilemanager.util.ShareImportHandler.extractPayload(intent)
-            ?: return
-        val app = getApplication<Application>()
-        val targetSide = _uiState.value.activePane
-        val destUri = sharedTempUri
+    fun locateSharedUri(uri: android.net.Uri) {
+        val targetSide = PaneSide.RIGHT
+        refreshJobs[targetSide]?.cancel()
+        refreshTokens[targetSide] = (refreshTokens[targetSide] ?: 0L) + 1L
 
+        textEditorSession.hideTemporarily()
         _uiState.update {
             it.copy(
+                activePane = targetSide,
                 showSettings = false,
                 showSearch = false,
                 activeViewer = null,
+                showQuickSheet = false,
                 contextSheet = null,
-                dialog = FileDialogState.None
+                dialog = FileDialogState.None,
+                isMultiSelectMode = false
             )
         }
+        updatePane(targetSide) {
+            it.copy(isLoading = true, isNavigating = true, error = null)
+        }
 
-        FileTaskManager.launchTask(
-            context = app,
-            title = app.getString(R.string.task_importing_shared),
-            onComplete = {
-                refreshAll(showSpinner = false)
-            },
-            onError = { err ->
-                emitMessage(err.message ?: app.getString(R.string.msg_share_empty))
-            },
-            onCancelled = {
-                emitString(R.string.task_cancelled)
-            }
-        ) { report ->
-            val imported = dev.cubewhy.freefilemanager.util.ShareImportHandler
-                .importPayload(app, payload, report)
-            val firstHighlight = imported.firstOrNull()?.let { VfsUri.local(it.absolutePath) }
-            viewModelScope.launch {
-                navigate(
-                    side = targetSide,
-                    uri = destUri,
-                    recordHistory = true,
-                    highlightUri = firstHighlight
-                )
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val result = dev.cubewhy.freefilemanager.util.SharedUriPathResolver.resolve(
+                context = app,
+                uri = uri,
+                existsCheck = { path ->
+                    runCatching { vfsManager.exists(VfsUri.local(path)) }.getOrDefault(false)
+                }
+            )
+
+            when (result) {
+                is dev.cubewhy.freefilemanager.util.UriLocateResult.Located -> {
+                    val targetUri = VfsUri.local(result.path)
+                    val node = runCatching { vfsManager.stat(targetUri) }.getOrNull()
+                    if (node?.isDirectory == true) {
+                        navigate(targetSide, targetUri, recordHistory = true)
+                    } else {
+                        val parentUri = vfsManager.parentOf(targetUri) ?: VfsUri.local("/")
+                        navigate(targetSide, parentUri, recordHistory = true, highlightUri = targetUri)
+                    }
+                }
+
+                is dev.cubewhy.freefilemanager.util.UriLocateResult.AccessDenied,
+                is dev.cubewhy.freefilemanager.util.UriLocateResult.VirtualStream,
+                is dev.cubewhy.freefilemanager.util.UriLocateResult.Unresolvable -> {
+                    val preferredName = when (result) {
+                        is dev.cubewhy.freefilemanager.util.UriLocateResult.AccessDenied ->
+                            result.displayName ?: java.io.File(result.path).name
+                        is dev.cubewhy.freefilemanager.util.UriLocateResult.VirtualStream ->
+                            result.displayName
+                        is dev.cubewhy.freefilemanager.util.UriLocateResult.Unresolvable ->
+                            result.displayName
+                        else -> null
+                    }
+
+                    runCatching {
+                        dev.cubewhy.freefilemanager.util.SharedUriPathResolver.copyToTemp(
+                            context = app,
+                            uri = uri,
+                            preferredName = preferredName
+                        )
+                    }.onSuccess { tempFile ->
+                        val tempFileUri = VfsUri.local(tempFile.absolutePath)
+                        val tempDirUri = VfsUri.local(tempFile.parentFile!!.absolutePath)
+                        navigate(targetSide, tempDirUri, recordHistory = true, highlightUri = tempFileUri)
+                        emitString(R.string.msg_locate_copied_to_temp)
+                    }.onFailure { err ->
+                        updatePane(targetSide) {
+                            it.copy(isLoading = false, isNavigating = false)
+                        }
+                        if (_uiState.value.paneState(targetSide).entries.isEmpty()) {
+                            refreshPane(targetSide, showSpinner = false)
+                        }
+                        emitMessage(err.message ?: app.getString(R.string.msg_locate_failed))
+                    }
+                }
             }
         }
     }
@@ -1320,7 +1356,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             state.copy(
                 leftPane = if (side == PaneSide.LEFT) updatedPane else state.leftPane,
                 rightPane = if (side == PaneSide.RIGHT) updatedPane else state.rightPane,
-                isMultiSelectMode = if (shouldExit) false else state.isMultiSelectMode
+                isMultiSelectMode = !shouldExit && state.isMultiSelectMode
             )
         }
     }
@@ -1691,6 +1727,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         textEditorSession.persistNow()
         ArchivePasswordManager.clearSession()
         backendManager.close()
+        val cacheDir = getApplication<Application>().cacheDir
+        Thread {
+            SharedUriPathResolver.cleanupTempDir(cacheDir)
+        }.start()
     }
 
     companion object {

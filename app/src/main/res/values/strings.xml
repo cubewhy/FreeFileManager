@@ -166,9 +166,8 @@
     <string name="search_status_done">Scanned %1$d items · %2$d matches (\%3$dms)</string>
     <string name="search_locate">Locate</string>
     <string name="search_invalid_regex">Invalid regex pattern</string>
-    <string name="share_to_ffm">Show in FFM</string>
-    <string name="bookmark_shared_temp">Shared Temp</string>
-    <string name="task_importing_shared">Importing shared files</string>
+    <string name="share_locate_in_ffm">Locate in FFM</string>
+    <string name="msg_locate_failed">Unable to locate file on storage</string>
     <string name="msg_share_empty">No readable content in share intent</string>
     <string name="create_path_hint">e.g. file.txt or dir/nested/file.txt</string>
     <string name="create_error_invalid_path">Invalid path format</string>
@@ -324,4 +323,6 @@
     <string name="msg_external_storage_connected">External storage connected: %1$s</string>
     <string name="msg_external_storage_removed">External storage removed: %1$s</string>
     <string name="drawer_external_needs_grant">Tap to grant access</string>
+    <string name="msg_locate_virtual_stream">Cannot locate: source app shared a virtual stream without a local file path</string>
+    <string name="msg_locate_copied_to_temp">Copied to temporary folder (cleared on exit)</string>
 </resources>

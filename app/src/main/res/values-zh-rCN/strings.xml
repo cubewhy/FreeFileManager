@@ -166,9 +166,8 @@
     <string name="search_status_done">共扫描 %1$d 项 · 命中 %2$d 项 (%3$dms)</string>
     <string name="search_locate">定位</string>
     <string name="search_invalid_regex">正则表达式语法错误</string>
-    <string name="share_to_ffm">在 FFM 中显示</string>
-    <string name="bookmark_shared_temp">分享临时目录</string>
-    <string name="task_importing_shared">正在导入分享文件</string>
+    <string name="share_locate_in_ffm">在 FFM 中定位</string>
+    <string name="msg_locate_failed">无法定位该文件的本地路径</string>
     <string name="msg_share_empty">分享内容为空或无法读取</string>
     <string name="create_path_hint">例如 file.txt 或 dir/nested/file.txt</string>
     <string name="create_error_invalid_path">路径格式无效</string>
@@ -324,4 +323,6 @@
     <string name="msg_external_storage_connected">已检测到外接存储：%1$s</string>
     <string name="msg_external_storage_removed">外接存储已移除：%1$s</string>
     <string name="drawer_external_needs_grant">点击授权访问</string>
+    <string name="msg_locate_virtual_stream">无法定位：来源应用分享的是虚拟流，没有本地文件路径</string>
+    <string name="msg_locate_copied_to_temp">已复制到临时目录（退出时自动清理）</string>
 </resources>

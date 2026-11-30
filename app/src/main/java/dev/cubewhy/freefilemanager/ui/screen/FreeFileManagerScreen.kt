@@ -355,16 +355,6 @@ fun FreeFileManagerScreen(
                         )
 
                         NavigationDrawerItem(
-                            icon = { Icon(Icons.Default.Inbox, contentDescription = null) },
-                            label = { Text(stringResource(R.string.bookmark_shared_temp)) },
-                            selected = false,
-                            onClick = {
-                                viewModel.navigate(uiState.activePane, viewModel.sharedTempUri)
-                                scope.launch { drawerState.close() }
-                            }
-                        )
-
-                        NavigationDrawerItem(
                             icon = { Icon(Icons.Default.Folder, contentDescription = null) },
                             label = {
                                 Column(modifier = Modifier.fillMaxWidth()) {
