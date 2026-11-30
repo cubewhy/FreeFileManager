@@ -44,7 +44,7 @@ class StandardFsBackend : FsBackend {
     }
 
     override suspend fun exists(path: String): Boolean = withContext(Dispatchers.IO) {
-        File(path).exists()
+        PosixFsOps.existsIncludingBrokenSymlink(path)
     }
 
     override suspend fun openInputStream(path: String): InputStream = withContext(Dispatchers.IO) {
@@ -58,10 +58,10 @@ class StandardFsBackend : FsBackend {
     }
 
     override suspend fun createFile(path: String) = withContext(Dispatchers.IO) {
-        val file = File(path)
-        if (file.exists()) {
+        if (PosixFsOps.existsIncludingBrokenSymlink(path)) {
             throw IOException("File already exists: $path")
         }
+        val file = File(path)
         file.parentFile?.mkdirs()
         if (!file.createNewFile()) {
             throw IOException("Failed to create file: $path")
@@ -70,7 +70,7 @@ class StandardFsBackend : FsBackend {
 
     override suspend fun createDirectory(path: String) = withContext(Dispatchers.IO) {
         val dir = File(path)
-        if (dir.exists()) {
+        if (PosixFsOps.existsIncludingBrokenSymlink(path)) {
             if (dir.isDirectory) return@withContext
             throw IOException("A file already exists at: $path")
         }
@@ -81,7 +81,7 @@ class StandardFsBackend : FsBackend {
 
     override suspend fun delete(path: String) = withContext(Dispatchers.IO) {
         val file = File(path)
-        if (!file.deleteRecursively()) {
+        if (!PosixFsOps.deleteRecursivelyNoFollow(file)) {
             throw IOException("Failed to delete: $path")
         }
     }
@@ -92,9 +92,22 @@ class StandardFsBackend : FsBackend {
         }
 
     private fun statFile(file: File): FsEntry {
-        val stat = runCatching { Os.lstat(file.absolutePath) }.getOrNull()
-        val (perms, octal) = if (stat != null) {
-            PosixModeFormatter.format(stat.st_mode)
+        val lstat = runCatching { Os.lstat(file.absolutePath) }.getOrNull()
+        val isSymlink = lstat != null && OsConstants.S_ISLNK(lstat.st_mode)
+        val symlinkTarget = if (isSymlink) {
+            runCatching { Os.readlink(file.absolutePath) }.getOrNull()
+        } else {
+            null
+        }
+        val targetStat = if (isSymlink) {
+            runCatching { Os.stat(file.absolutePath) }.getOrNull()
+        } else {
+            null
+        }
+        val isBrokenSymlink = isSymlink && targetStat == null
+
+        val (perms, octal) = if (lstat != null) {
+            PosixModeFormatter.format(lstat.st_mode)
         } else {
             val fallback = buildString {
                 append(if (file.isDirectory) 'd' else '-')
@@ -105,34 +118,46 @@ class StandardFsBackend : FsBackend {
             }
             fallback to "----"
         }
-        val owner = if (stat != null) "${stat.st_uid}:${stat.st_gid}" else ""
+        val owner = if (lstat != null) "${lstat.st_uid}:${lstat.st_gid}" else ""
+        val isDir = when {
+            isSymlink -> targetStat != null && OsConstants.S_ISDIR(targetStat.st_mode)
+            lstat != null -> OsConstants.S_ISDIR(lstat.st_mode)
+            else -> file.isDirectory
+        }
+        val size = when {
+            isDir -> 0L
+            isSymlink && targetStat != null -> targetStat.st_size
+            lstat != null -> lstat.st_size
+            else -> file.length()
+        }
+        val lastModified = if (lstat != null) lstat.st_mtime * 1000L else file.lastModified()
         return FsEntry(
             path = file.absolutePath,
             name = file.name,
-            isDirectory = file.isDirectory,
-            size = if (file.isDirectory) 0L else file.length(),
-            lastModified = file.lastModified(),
+            isDirectory = isDir,
+            size = size,
+            lastModified = lastModified,
             permissions = perms,
             octalMode = octal,
-            owner = owner
+            owner = owner,
+            symlinkTarget = symlinkTarget,
+            isBrokenSymlink = isBrokenSymlink
         )
     }
 
     override suspend fun stat(path: String): FsEntry? = withContext(Dispatchers.IO) {
-        val file = File(path)
-        if (!file.exists()) return@withContext null
-        statFile(file)
+        if (!PosixFsOps.existsIncludingBrokenSymlink(path)) return@withContext null
+        statFile(File(path))
     }
 
     override suspend fun chmod(path: String, mode: Int, recursive: Boolean) =
         withContext(Dispatchers.IO) {
+            val masked = mode and 0xFFF
             val target = File(path)
             if (recursive && target.isDirectory) {
-                target.walkTopDown().forEach { entry ->
-                    Os.chmod(entry.absolutePath, mode and 0xFFF)
-                }
+                PosixFsOps.chmodRecursiveNoFollow(target, masked)
             } else {
-                Os.chmod(path, mode and 0xFFF)
+                Os.chmod(path, masked)
             }
         }
 

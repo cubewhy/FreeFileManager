@@ -19,6 +19,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.Shortcut
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.BookmarkRemove
@@ -28,6 +29,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderZip
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -62,6 +65,7 @@ fun FileContextBottomSheet(
     pane: PaneSide,
     node: VfsNode,
     canChangePermissions: Boolean,
+    canCreateSymlink: Boolean,
     isBookmarked: Boolean,
     onDismiss: () -> Unit,
     onCopy: () -> Unit,
@@ -73,7 +77,9 @@ fun FileContextBottomSheet(
     onCompress: () -> Unit,
     onPermissions: () -> Unit,
     onToggleBookmark: () -> Unit,
-    onShare: () -> Unit
+    onShare: () -> Unit,
+    onGoToTarget: () -> Unit,
+    onCreateSymlink: () -> Unit
 ) {
 
     val maxSheetHeight = LocalWindowInfo.current.containerSize.height.dp * 0.75f
@@ -111,9 +117,17 @@ fun FileContextBottomSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = if (node.isDirectory) Icons.Default.Folder else Icons.AutoMirrored.Filled.InsertDriveFile,
+                    imageVector = when {
+                        node.isBrokenSymlink -> Icons.Default.LinkOff
+                        node.isDirectory -> Icons.Default.Folder
+                        else -> Icons.AutoMirrored.Filled.InsertDriveFile
+                    },
                     contentDescription = null,
-                    tint = if (node.isDirectory) Color(0xFFFFB300) else MaterialTheme.colorScheme.primary,
+                    tint = when {
+                        node.isBrokenSymlink -> MaterialTheme.colorScheme.error
+                        node.isDirectory -> Color(0xFFFFB300)
+                        else -> MaterialTheme.colorScheme.primary
+                    },
                     modifier = Modifier.size(28.dp)
                 )
                 Spacer(modifier = Modifier.width(12.dp))
@@ -141,6 +155,21 @@ fun FileContextBottomSheet(
                     .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState())
             ) {
+                if (node.isSymlink) {
+                    val targetDisplay = when {
+                        node.isBrokenSymlink && !node.symlinkTarget.isNullOrEmpty() ->
+                            stringResource(R.string.meta_symlink_broken_target, node.symlinkTarget)
+                        !node.symlinkTarget.isNullOrEmpty() -> node.symlinkTarget
+                        node.isBrokenSymlink -> stringResource(R.string.meta_symlink_broken)
+                        else -> "-"
+                    }
+                    MetadataRow(
+                        label = stringResource(R.string.meta_symlink_target),
+                        value = targetDisplay,
+                        monospace = true
+                    )
+                }
+
                 val permDisplay = when {
                     node.permissions.isNotEmpty() && node.octalMode.isNotEmpty() ->
                         "${node.permissions} (${node.octalMode})"
@@ -161,10 +190,10 @@ fun FileContextBottomSheet(
                 }
                 MetadataRow(
                     label = stringResource(R.string.meta_size),
-                    value = if (node.isDirectory) {
-                        stringResource(R.string.meta_directory)
-                    } else {
-                        formatBytes(node.size)
+                    value = when {
+                        node.isBrokenSymlink -> stringResource(R.string.meta_symlink_broken)
+                        node.isDirectory -> stringResource(R.string.meta_directory)
+                        else -> formatBytes(node.size)
                     }
                 )
                 MetadataRow(
@@ -200,6 +229,32 @@ fun FileContextBottomSheet(
                 onClick = onMultiSelect
             )
             if (!node.isDirectory) {
+                SheetActionItem(
+                    icon = Icons.AutoMirrored.Filled.OpenInNew,
+                    label = stringResource(R.string.action_open_with),
+                    onClick = onOpenWith
+                )
+                SheetActionItem(
+                    icon = Icons.Default.Share,
+                    label = stringResource(R.string.action_share),
+                    onClick = onShare
+                )
+            }
+            if (node.isSymlink && !node.isBrokenSymlink) {
+                SheetActionItem(
+                    icon = Icons.AutoMirrored.Filled.Shortcut,
+                    label = stringResource(R.string.action_go_to_target),
+                    onClick = onGoToTarget
+                )
+            }
+            if (canCreateSymlink) {
+                SheetActionItem(
+                    icon = Icons.Default.Link,
+                    label = stringResource(R.string.action_create_symlink),
+                    onClick = onCreateSymlink
+                )
+            }
+            if (!node.isDirectory && !node.isBrokenSymlink) {
                 SheetActionItem(
                     icon = Icons.AutoMirrored.Filled.OpenInNew,
                     label = stringResource(R.string.action_open_with),

@@ -25,11 +25,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.automirrored.filled.Shortcut
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -365,16 +368,16 @@ private fun FileRowItem(
         if (node.isDirectory) null else openerRegistry.findDefaultOpener(node)
     }
 
-    val icon = if (node.isDirectory) {
-        Icons.Default.Folder
-    } else {
-        matchedOpener?.fileIcon ?: Icons.AutoMirrored.Filled.InsertDriveFile
+    val icon = when {
+        node.isBrokenSymlink -> Icons.Default.LinkOff
+        node.isDirectory -> Icons.Default.Folder
+        else -> matchedOpener?.fileIcon ?: Icons.AutoMirrored.Filled.InsertDriveFile
     }
 
-    val iconTint = if (node.isDirectory) {
-        Color(0xFFFFB300)
-    } else {
-        matchedOpener?.fileIconTint ?: MaterialTheme.colorScheme.onSurfaceVariant
+    val iconTint = when {
+        node.isBrokenSymlink -> MaterialTheme.colorScheme.error
+        node.isDirectory -> Color(0xFFFFB300)
+        else -> matchedOpener?.fileIconTint ?: MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     Box(
@@ -514,12 +517,30 @@ private fun FileRowItem(
                 Spacer(modifier = Modifier.width(6.dp))
             }
 
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = iconTint,
-                modifier = Modifier.size(22.dp)
-            )
+            Box(modifier = Modifier.size(22.dp)) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(22.dp)
+                )
+                if (node.isSymlink && !node.isBrokenSymlink) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .size(11.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Shortcut,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(1.dp)
+                        )
+                    }
+                }
+            }
 
             Spacer(modifier = Modifier.width(6.dp))
 
@@ -529,13 +550,22 @@ private fun FileRowItem(
                     fontSize = 13.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = if (node.isBrokenSymlink) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
                 )
                 Text(
                     text = formatMeta(node),
                     fontSize = 10.sp,
                     maxLines = 1,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    overflow = TextOverflow.Ellipsis,
+                    color = if (node.isBrokenSymlink) {
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                 )
             }
         }
@@ -544,6 +574,17 @@ private fun FileRowItem(
 @Composable
 private fun formatMeta(node: VfsNode): String {
     if (node.isParentEntry) return stringResource(R.string.parent_directory)
+    if (node.isSymlink) {
+        val target = node.symlinkTarget
+        return when {
+            node.isBrokenSymlink && !target.isNullOrEmpty() ->
+                stringResource(R.string.meta_symlink_broken_target, target)
+            node.isBrokenSymlink ->
+                stringResource(R.string.meta_symlink_broken)
+            !target.isNullOrEmpty() -> "→ $target"
+            else -> node.permissions
+        }
+    }
     if (node.isDirectory) {
         return buildString {
             if (node.permissions.isNotEmpty()) append("${node.permissions} ")

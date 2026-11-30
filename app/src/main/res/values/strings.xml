@@ -14,7 +14,7 @@
     <string name="action_delete">Delete</string>
     <string name="action_copy">Copy</string>
     <string name="action_move">Move</string>
-    <string name="action_open_with">Open with...</string>
+    <string name="action_open_with">Open with…</string>
     <string name="action_compress">Compress</string>
     <string name="action_select_all">All</string>
     <string name="action_cancel">Cancel</string>
@@ -369,4 +369,18 @@
     <string name="dialog_delete_summary_multiple">Permanently delete %1$d items?</string>
     <string name="dialog_delete_folder_warning">Folders and all their contents will be removed.</string>
     <string name="dialog_delete_item_folder">Folder</string>
+    <string name="meta_symlink_target">Link target</string>
+    <string name="meta_symlink_broken">Broken link</string>
+    <string name="meta_symlink_broken_target">→ %1$s (broken)</string>
+    <string name="action_go_to_target">Go to target</string>
+    <string name="action_create_symlink">Create symlink</string>
+    <string name="dialog_create_symlink_title">Create symbolic link</string>
+    <string name="dialog_create_symlink_location">In %1$s</string>
+    <string name="field_symlink_name">Link name</string>
+    <string name="field_symlink_target">Target path</string>
+    <string name="field_symlink_target_hint">/path/to/target or ../relative</string>
+    <string name="msg_broken_symlink">Symbolic link target does not exist</string>
+    <string name="msg_symlink_created">Symbolic link created</string>
+    <string name="msg_symlink_not_supported">Symbolic links are not supported here</string>
+    <string name="msg_invalid_symlink_args">Invalid link name or target path</string>
 </resources>

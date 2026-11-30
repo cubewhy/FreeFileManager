@@ -75,7 +75,9 @@ class LocalVfsProvider(
         size = size,
         lastModified = lastModified,
         mode = parseMode(permissions, octalMode),
-        owner = owner
+        owner = owner,
+        symlinkTarget = symlinkTarget,
+        isBrokenSymlink = isBrokenSymlink
     )
 
     private fun parseMode(permissions: String, octalMode: String): Int? {
@@ -120,5 +122,15 @@ class LocalVfsProvider(
             'T' -> bits = bits or 0x200
         }
         return bits
+    }
+
+    override fun supportsSymlinks(uri: VfsUri): Boolean = true
+
+    override suspend fun readLink(uri: VfsUri): String? = backend.readLink(uri.path)
+
+    override suspend fun createSymlink(parent: VfsUri, linkName: String, targetPath: String): VfsUri {
+        val linkUri = resolve(parent, linkName)
+        backend.createSymlink(targetPath, linkUri.path)
+        return linkUri
     }
 }

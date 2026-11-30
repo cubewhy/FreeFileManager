@@ -18,7 +18,9 @@ data class FsEntry(
     val lastModified: Long,
     val permissions: String,
     val octalMode: String,
-    val owner: String
+    val owner: String,
+    val symlinkTarget: String? = null,
+    val isBrokenSymlink: Boolean = false
 )
 
 interface FsBackend {
@@ -88,5 +90,42 @@ object PosixModeFormatter {
         }
         val octal = "%04o".format(stMode and 0xFFF)
         return String(chars) to octal
+    }
+}
+
+internal object PosixFsOps {
+    fun existsIncludingBrokenSymlink(path: String): Boolean {
+        return java.io.File(path).exists() || runCatching { android.system.Os.lstat(path) }.isSuccess
+    }
+
+    fun deleteRecursivelyNoFollow(file: java.io.File): Boolean {
+        val lstat = runCatching { android.system.Os.lstat(file.absolutePath) }.getOrNull()
+        if (lstat != null && OsConstants.S_ISLNK(lstat.st_mode)) {
+            return runCatching {
+                android.system.Os.remove(file.absolutePath)
+                true
+            }.getOrElse { file.delete() }
+        }
+        if (lstat != null && OsConstants.S_ISDIR(lstat.st_mode)) {
+            val children = file.listFiles()
+            if (children != null) {
+                for (child in children) {
+                    if (!deleteRecursivelyNoFollow(child)) return false
+                }
+            }
+            return file.delete()
+        }
+        return file.delete()
+    }
+
+    fun chmodRecursiveNoFollow(file: java.io.File, maskedMode: Int) {
+        val lstat = runCatching { android.system.Os.lstat(file.absolutePath) }.getOrNull() ?: return
+        if (OsConstants.S_ISLNK(lstat.st_mode)) return
+        android.system.Os.chmod(file.absolutePath, maskedMode)
+        if (OsConstants.S_ISDIR(lstat.st_mode)) {
+            file.listFiles()?.forEach { child ->
+                chmodRecursiveNoFollow(child, maskedMode)
+            }
+        }
     }
 }

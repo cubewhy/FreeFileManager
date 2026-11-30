@@ -2,6 +2,7 @@ package dev.cubewhy.freefilemanager.backend
 
 import android.os.ParcelFileDescriptor
 import android.system.Os
+import android.system.OsConstants
 import java.io.File
 import kotlin.system.exitProcess
 
@@ -13,36 +14,26 @@ class ShizukuFsUserService : IShizukuFsService.Stub() {
     override fun listEntries(path: String): Array<String> {
         val dir = File(path)
         val files = dir.listFiles() ?: return emptyArray()
-        return files.map { file ->
-            val stat = runCatching { Os.lstat(file.absolutePath) }.getOrNull()
-            val (perms, octal) = if (stat != null) {
-                PosixModeFormatter.format(stat.st_mode)
-            } else {
-                (if (file.isDirectory) "drwxr-xr-x" else "-rw-r--r--") to "----"
-            }
-            val owner = if (stat != null) "${stat.st_uid}:${stat.st_gid}" else ""
-            val isDirFlag = if (file.isDirectory) "1" else "0"
-            val size = if (file.isDirectory) 0L else file.length()
-            "$perms|$octal|$owner|$size|${file.lastModified()}|$isDirFlag|${file.absolutePath}"
-        }.toTypedArray()
+        return files.map { formatEntryLine(it) }.toTypedArray()
     }
 
-    override fun exists(path: String): Boolean = File(path).exists()
+    override fun exists(path: String): Boolean = PosixFsOps.existsIncludingBrokenSymlink(path)
 
     override fun createFile(path: String): Boolean {
+        if (PosixFsOps.existsIncludingBrokenSymlink(path)) return false
         val file = File(path)
-        if (file.exists()) return false
         file.parentFile?.mkdirs()
         return file.createNewFile()
     }
 
     override fun createDirectory(path: String): Boolean {
         val dir = File(path)
-        if (dir.exists()) return dir.isDirectory
+        if (PosixFsOps.existsIncludingBrokenSymlink(path)) return dir.isDirectory
         return dir.mkdirs()
     }
 
-    override fun deleteRecursive(path: String): Boolean = File(path).deleteRecursively()
+    override fun deleteRecursive(path: String): Boolean =
+        PosixFsOps.deleteRecursivelyNoFollow(File(path))
 
     override fun rename(srcPath: String, dstPath: String): Boolean =
         File(srcPath).renameTo(File(dstPath))
@@ -63,36 +54,69 @@ class ShizukuFsUserService : IShizukuFsService.Stub() {
     }
 
     override fun statEntry(path: String): String? {
-        val file = File(path)
-        if (!file.exists()) return null
-        return formatEntryLine(file)
+        if (!PosixFsOps.existsIncludingBrokenSymlink(path)) return null
+        return formatEntryLine(File(path))
     }
 
     override fun chmod(path: String, mode: Int, recursive: Boolean): String? {
         return runCatching {
+            val masked = mode and 0xFFF
             val target = File(path)
             if (recursive && target.isDirectory) {
-                target.walkTopDown().forEach { entry ->
-                    Os.chmod(entry.absolutePath, mode and 0xFFF)
-                }
+                PosixFsOps.chmodRecursiveNoFollow(target, masked)
             } else {
-                Os.chmod(path, mode and 0xFFF)
+                Os.chmod(path, masked)
             }
             null
         }.getOrElse { it.message ?: it.javaClass.simpleName }
     }
 
     private fun formatEntryLine(file: File): String {
-        val stat = runCatching { Os.lstat(file.absolutePath) }.getOrNull()
-        val (perms, octal) = if (stat != null) {
-            PosixModeFormatter.format(stat.st_mode)
+        val lstat = runCatching { Os.lstat(file.absolutePath) }.getOrNull()
+        val isSymlink = lstat != null && OsConstants.S_ISLNK(lstat.st_mode)
+        val symlinkTarget = if (isSymlink) {
+            runCatching { Os.readlink(file.absolutePath) }.getOrNull().orEmpty()
+        } else {
+            ""
+        }
+        val targetStat = if (isSymlink) {
+            runCatching { Os.stat(file.absolutePath) }.getOrNull()
+        } else {
+            null
+        }
+        val isBroken = isSymlink && targetStat == null
+
+        val (perms, octal) = if (lstat != null) {
+            PosixModeFormatter.format(lstat.st_mode)
         } else {
             (if (file.isDirectory) "drwxr-xr-x" else "-rw-r--r--") to "----"
         }
-        val owner = if (stat != null) "${stat.st_uid}:${stat.st_gid}" else ""
-        val isDirFlag = if (file.isDirectory) "1" else "0"
-        val size = if (file.isDirectory) 0L else file.length()
-        return "$perms|$octal|$owner|$size|${file.lastModified()}|$isDirFlag|${file.absolutePath}"
+        val owner = if (lstat != null) "${lstat.st_uid}:${lstat.st_gid}" else ""
+        val isDir = when {
+            isSymlink -> targetStat != null && OsConstants.S_ISDIR(targetStat.st_mode)
+            lstat != null -> OsConstants.S_ISDIR(lstat.st_mode)
+            else -> file.isDirectory
+        }
+        val isDirFlag = if (isDir) "1" else "0"
+        val isBrokenFlag = if (isBroken) "1" else "0"
+        val size = when {
+            isDir -> 0L
+            isSymlink && targetStat != null -> targetStat.st_size
+            lstat != null -> lstat.st_size
+            else -> file.length()
+        }
+        val lastModified = if (lstat != null) lstat.st_mtime * 1000L else file.lastModified()
+        return listOf(
+            perms,
+            octal,
+            owner,
+            size.toString(),
+            lastModified.toString(),
+            isDirFlag,
+            isBrokenFlag,
+            file.absolutePath,
+            symlinkTarget
+        ).joinToString(ENTRY_FIELD_SEP)
     }
 
     override fun statvfs(path: String): LongArray? {
@@ -174,5 +198,9 @@ class ShizukuFsUserService : IShizukuFsService.Stub() {
         } catch (t: Throwable) {
             t.message ?: "Failed to create symlink"
         }
+    }
+
+    companion object {
+        const val ENTRY_FIELD_SEP = "\u0000"
     }
 }

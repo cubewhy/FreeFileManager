@@ -55,7 +55,7 @@ import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Inbox
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SdStorage
@@ -128,6 +128,7 @@ import dev.cubewhy.freefilemanager.ui.components.ChmodDialog
 import dev.cubewhy.freefilemanager.ui.components.CompressDialog
 import dev.cubewhy.freefilemanager.ui.components.ConfirmDeleteDialog
 import dev.cubewhy.freefilemanager.ui.components.CreateEntryDialog
+import dev.cubewhy.freefilemanager.ui.components.CreateSymlinkDialog
 import dev.cubewhy.freefilemanager.ui.components.FileConflictDialog
 import dev.cubewhy.freefilemanager.ui.components.FileContextBottomSheet
 import dev.cubewhy.freefilemanager.ui.components.FilePane
@@ -940,6 +941,21 @@ fun FreeFileManagerScreen(
                                                 viewModel.toggleShowHidden()
                                             }
                                         )
+                                        if (viewModel.vfsManager.supportsSymlinks(activePaneState.uri)) {
+                                            DropdownMenuItem(
+                                                leadingIcon = {
+                                                    Icon(
+                                                        Icons.Default.Link,
+                                                        contentDescription = null
+                                                    )
+                                                },
+                                                text = { Text(stringResource(R.string.action_create_symlink)) },
+                                                onClick = {
+                                                    topMenuExpanded = false
+                                                    viewModel.openDialog(FileDialogState.CreateSymlink(pane = uiState.activePane))
+                                                }
+                                            )
+                                        }
                                         DropdownMenuItem(
                                             leadingIcon = {
                                                 Icon(
@@ -1399,10 +1415,20 @@ fun FreeFileManagerScreen(
 
     uiState.contextSheet?.let { sheet ->
         val isBookmarked = uiState.bookmarks.any { it.uri == sheet.node.uri }
+        val oppositePane = sheet.pane.opposite()
+        val oppositeSupportsSymlink =
+            viewModel.vfsManager.supportsSymlinks(uiState.paneState(oppositePane).uri)
+        val currentSupportsSymlink =
+            viewModel.vfsManager.supportsSymlinks(uiState.paneState(sheet.pane).uri)
+        val canCreateSymlink = sheet.node.uri.scheme == VfsUri.SCHEME_LOCAL &&
+                (oppositeSupportsSymlink || currentSupportsSymlink)
+        val linkTargetPane = if (oppositeSupportsSymlink) oppositePane else sheet.pane
+
         FileContextBottomSheet(
             pane = sheet.pane,
             node = sheet.node,
             canChangePermissions = viewModel.vfsManager.supportsChmod(sheet.node.uri),
+            canCreateSymlink = canCreateSymlink,
             isBookmarked = isBookmarked,
             onDismiss = { viewModel.dismissContextSheet() },
             onCopy = { viewModel.copyToOppositePane(sheet.pane, listOf(sheet.node)) },
@@ -1427,7 +1453,17 @@ fun FreeFileManagerScreen(
                 viewModel.dismissContextSheet()
                 viewModel.toggleBookmark(sheet.node)
             },
-            onShare = { viewModel.shareNode(sheet.node) }
+            onShare = { viewModel.shareNode(sheet.node) },
+            onGoToTarget = { viewModel.navigateToSymlinkTarget(sheet.pane, sheet.node) },
+            onCreateSymlink = {
+                viewModel.openDialog(
+                    FileDialogState.CreateSymlink(
+                        pane = linkTargetPane,
+                        initialTargetPath = sheet.node.uri.path,
+                        initialLinkName = sheet.node.name
+                    )
+                )
+            }
         )
     }
 
@@ -1475,6 +1511,16 @@ fun FreeFileManagerScreen(
                     password = password,
                     splitSizeBytes = splitBytes
                 )
+            }
+        )
+
+        is FileDialogState.CreateSymlink -> CreateSymlinkDialog(
+            parentDisplayPath = uiState.paneState(dialog.pane).uri.displayPath(),
+            initialLinkName = dialog.initialLinkName,
+            initialTargetPath = dialog.initialTargetPath,
+            onDismiss = { viewModel.dismissDialog() },
+            onConfirm = { linkName, targetPath ->
+                viewModel.createSymlink(dialog.pane, linkName, targetPath)
             }
         )
 

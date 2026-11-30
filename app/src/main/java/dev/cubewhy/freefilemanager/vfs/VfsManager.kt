@@ -31,6 +31,14 @@ interface VfsProvider {
     fun searchFastPath(request: dev.cubewhy.freefilemanager.search.SearchRequest):
             kotlinx.coroutines.flow.Flow<dev.cubewhy.freefilemanager.search.SearchProgressState>? =
         null
+
+    fun supportsSymlinks(uri: VfsUri): Boolean = false
+
+    suspend fun readLink(uri: VfsUri): String? = null
+
+    suspend fun createSymlink(parent: VfsUri, linkName: String, targetPath: String): VfsUri {
+        throw UnsupportedOperationException("Symbolic links are not supported on this filesystem")
+    }
 }
 
 class VfsManager {
@@ -96,6 +104,11 @@ class VfsManager {
         val targetProvider = providerFor(targetDir)
         if (!targetProvider.isWritable(targetDir)) {
             throw UnsupportedOperationException("Target filesystem is read-only")
+        }
+
+        if (source.isSymlink) {
+            copySymlink(source, targetDir, targetProvider, source.name) { _, _ -> }
+            return@withContext
         }
 
         if (source.isDirectory) {
@@ -174,7 +187,7 @@ class VfsManager {
         val targetExists = provider.exists(targetUri)
         val targetIsDir = targetExists && (stat(targetUri)?.isDirectory == true)
 
-        if (!(source.isDirectory && targetIsDir)) {
+        if (!((source.isDirectory && !source.isSymlink) && targetIsDir)) {
             if (targetExists) {
                 provider.delete(targetUri)
             }
@@ -182,6 +195,12 @@ class VfsManager {
                 onProgress(resolvedName, source.size.coerceAtLeast(1L))
                 return@withContext targetUri
             }
+        }
+
+        if (source.isSymlink) {
+            copySymlink(source, parentUri, provider, resolvedName, onProgress)
+            delete(source.uri)
+            return@withContext targetUri
         }
 
         if (source.isDirectory) {
@@ -216,7 +235,9 @@ class VfsManager {
         var total = 0L
         for (node in nodes) {
             currentCoroutineContext().ensureActive()
-            if (node.isDirectory) {
+            if (node.isSymlink) {
+                total += 1L
+            } else if (node.isDirectory) {
                 val children = list(node.uri).filterNot { it.isParentEntry }
                 total += calculateTotalBytes(children)
             } else {
@@ -235,6 +256,11 @@ class VfsManager {
         val targetProvider = providerFor(targetDir)
         if (!targetProvider.isWritable(targetDir)) {
             throw UnsupportedOperationException("Target filesystem is read-only")
+        }
+
+        if (source.isSymlink) {
+            copySymlink(source, targetDir, targetProvider, source.name, onProgress)
+            return@withContext
         }
 
         if (source.isDirectory) {
@@ -317,6 +343,12 @@ class VfsManager {
     }
 
     suspend fun areFilesIdentical(a: VfsNode, b: VfsNode): Boolean = withContext(Dispatchers.IO) {
+        if (a.isSymlink || b.isSymlink) {
+            if (!a.isSymlink || !b.isSymlink) return@withContext false
+            val targetA = a.symlinkTarget ?: readLink(a.uri)
+            val targetB = b.symlinkTarget ?: readLink(b.uri)
+            return@withContext targetA != null && targetA == targetB
+        }
         if (a.isDirectory || b.isDirectory) return@withContext false
         if (a.uri == b.uri) return@withContext true
         if (a.size != b.size) return@withContext false
@@ -365,6 +397,11 @@ class VfsManager {
         val resolvedName =
             resolveTargetName(source, targetDir, conflictSession) ?: return@withContext
         val targetUri = targetProvider.resolve(targetDir, resolvedName)
+
+        if (source.isSymlink) {
+            copySymlink(source, targetDir, targetProvider, resolvedName, onProgress)
+            return@withContext
+        }
 
         if (source.isDirectory) {
             val destDir = if (targetProvider.exists(targetUri)) {
@@ -418,7 +455,7 @@ class VfsManager {
         }
 
         val targetExists = targetProvider.exists(targetUri)
-        if (source.uri.scheme == targetDir.scheme && !(source.isDirectory && targetExists)) {
+        if (source.uri.scheme == targetDir.scheme && !((source.isDirectory && !source.isSymlink) && targetExists)) {
             if (targetExists) {
                 targetProvider.delete(targetUri)
             }
@@ -426,6 +463,12 @@ class VfsManager {
                 onProgress(resolvedName, source.size.coerceAtLeast(1L))
                 return@withContext
             }
+        }
+
+        if (source.isSymlink) {
+            copySymlink(source, targetDir, targetProvider, resolvedName, onProgress)
+            delete(source.uri)
+            return@withContext
         }
 
         if (source.isDirectory) {
@@ -454,6 +497,53 @@ class VfsManager {
                 }
             }
             delete(source.uri)
+        }
+    }
+
+    private suspend fun copySymlink(
+        source: VfsNode,
+        targetDir: VfsUri,
+        targetProvider: VfsProvider,
+        resolvedName: String,
+        onProgress: (currentName: String, bytesDelta: Long) -> Unit
+    ) {
+        val targetUri = targetProvider.resolve(targetDir, resolvedName)
+        if (source.uri == targetUri) {
+            onProgress(resolvedName, 1L)
+            return
+        }
+        val linkTarget = source.symlinkTarget ?: readLink(source.uri)
+        if (linkTarget != null && targetProvider.supportsSymlinks(targetDir)) {
+            if (targetProvider.exists(targetUri)) {
+                targetProvider.delete(targetUri)
+            }
+            try {
+                targetProvider.createSymlink(targetDir, resolvedName, linkTarget)
+                onProgress(resolvedName, 1L)
+                return
+            } catch (e: java.io.IOException) {
+                if (source.isBrokenSymlink || source.isDirectory) {
+                    throw e
+                }
+            }
+        }
+        if (source.isBrokenSymlink) {
+            throw java.io.IOException("Cannot copy broken symlink to this filesystem: ${source.name}")
+        }
+        if (source.isDirectory) {
+            throw java.io.IOException("Cannot copy directory symlink to a filesystem that does not support symlinks: ${source.name}")
+        }
+        val buffer = ByteArray(64 * 1024)
+        openInputStream(source.uri).use { input ->
+            targetProvider.openOutputStream(targetUri).use { output ->
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val read = input.read(buffer)
+                    if (read == -1) break
+                    output.write(buffer, 0, read)
+                    onProgress(resolvedName, read.toLong())
+                }
+            }
         }
     }
 
@@ -489,6 +579,37 @@ class VfsManager {
                 }
             }
         }
+    }
+
+    fun supportsSymlinks(uri: VfsUri): Boolean = providerFor(uri).supportsSymlinks(uri)
+
+    suspend fun readLink(uri: VfsUri): String? = providerFor(uri).readLink(uri)
+
+    suspend fun createSymlink(parent: VfsUri, linkName: String, targetPath: String): VfsUri =
+        providerFor(parent).createSymlink(parent, linkName, targetPath)
+
+    suspend fun resolveSymlinkTarget(node: VfsNode): VfsUri? {
+        if (node.uri.scheme != VfsUri.SCHEME_LOCAL) return null
+        val rawTarget = node.symlinkTarget ?: readLink(node.uri) ?: return null
+        val combined = if (rawTarget.startsWith("/")) {
+            rawTarget
+        } else {
+            val parentPath = java.io.File(node.uri.path).parent ?: "/"
+            if (parentPath == "/") "/$rawTarget" else "$parentPath/$rawTarget"
+        }
+        return VfsUri.local(normalizePosixPath(combined))
+    }
+
+    private fun normalizePosixPath(path: String): String {
+        val stack = ArrayDeque<String>()
+        for (segment in path.split('/')) {
+            when {
+                segment.isEmpty() || segment == "." -> Unit
+                segment == ".." -> if (stack.isNotEmpty()) stack.removeLast()
+                else -> stack.addLast(segment)
+            }
+        }
+        return if (stack.isEmpty()) "/" else "/" + stack.joinToString("/")
     }
 
     suspend fun listLight(uri: VfsUri): List<VfsNode> = providerFor(uri).listLight(uri)

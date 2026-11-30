@@ -119,6 +119,11 @@ sealed interface FileDialogState {
     data class Chmod(val node: VfsNode) : FileDialogState
     data class GoToPath(val pane: PaneSide, val initialPath: String) : FileDialogState
     data class Rename(val pane: PaneSide, val node: VfsNode) : FileDialogState
+    data class CreateSymlink(
+        val pane: PaneSide,
+        val initialTargetPath: String = "",
+        val initialLinkName: String = ""
+    ) : FileDialogState
 }
 
 data class FileManagerUiState(
@@ -1273,6 +1278,11 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
         if (state.activePane != side) activatePane(side)
 
+        if (node.isBrokenSymlink) {
+            emitString(R.string.msg_broken_symlink)
+            return
+        }
+
         if (node.isDirectory || node.isParentEntry) {
             navigate(side, node.uri)
             return
@@ -1283,6 +1293,66 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             openWithOpener(side, node, opener)
         } else {
             _uiState.update { it.copy(dialog = FileDialogState.OpenWith(side, node)) }
+        }
+    }
+
+    fun createSymlink(side: PaneSide, linkName: String, targetPath: String) {
+        val trimmedName = linkName.trim()
+        val trimmedTarget = targetPath.trim()
+        if (trimmedName.isEmpty() ||
+            trimmedName == "." ||
+            trimmedName == ".." ||
+            trimmedName.contains('/') ||
+            trimmedName.contains('\\') ||
+            trimmedName.contains('\u0000') ||
+            trimmedTarget.isEmpty() ||
+            trimmedTarget.contains('\u0000')
+        ) {
+            emitString(R.string.msg_invalid_symlink_args)
+            return
+        }
+        val parentUri = _uiState.value.paneState(side).uri
+        dismissDialog()
+        if (!vfsManager.isWritable(parentUri) || !vfsManager.supportsSymlinks(parentUri)) {
+            emitString(R.string.msg_symlink_not_supported)
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                vfsManager.createSymlink(parentUri, trimmedName, trimmedTarget)
+            }.onSuccess { createdUri ->
+                refreshPane(side, showSpinner = false, highlightUris = setOf(createdUri))
+                refreshPane(side.opposite(), showSpinner = false)
+                emitString(R.string.msg_symlink_created)
+            }.onFailure { err ->
+                emitMessage(err.message ?: "Error")
+            }
+        }
+    }
+
+    fun navigateToSymlinkTarget(side: PaneSide, node: VfsNode) {
+        dismissContextSheet()
+        viewModelScope.launch {
+            val targetUri = runCatching { vfsManager.resolveSymlinkTarget(node) }.getOrNull()
+            if (targetUri == null) {
+                emitString(R.string.msg_broken_symlink)
+                return@launch
+            }
+            val targetNode = runCatching { vfsManager.stat(targetUri) }.getOrNull()
+            if (targetNode == null || targetNode.isBrokenSymlink) {
+                emitString(R.string.msg_broken_symlink)
+                return@launch
+            }
+            if (targetNode.isDirectory) {
+                navigate(side, targetUri, recordHistory = true)
+            } else {
+                val parentUri = vfsManager.parentOf(targetUri)
+                if (parentUri != null) {
+                    navigate(side, parentUri, recordHistory = true, highlightUri = targetUri)
+                } else {
+                    emitString(R.string.msg_broken_symlink)
+                }
+            }
         }
     }
 

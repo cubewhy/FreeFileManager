@@ -119,23 +119,7 @@ class RootFsBackend : FsBackend {
             .mapNotNull { parseStatLine(it, normalized) }
             .toMutableList()
 
-        val symlinks = entries.filter { it.permissions.startsWith("l") }
-        if (symlinks.isNotEmpty()) {
-            val checkCmd = buildString {
-                append("for p in")
-                symlinks.forEach { append(' ').append(shellQuote(it.path)) }
-                append("; do [ -d \"\$p\" ] && printf '%s\\n' \"\$p\"; done")
-            }
-            val dirLinks = exec(checkCmd).out.asSequence()
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .toSet()
-            for (i in entries.indices) {
-                if (entries[i].path in dirLinks) {
-                    entries[i] = entries[i].copy(isDirectory = true, size = 0L)
-                }
-            }
-        }
+        resolveSymlinks(entries)
         entries
     }
 
@@ -143,7 +127,43 @@ class RootFsBackend : FsBackend {
         val result = exec("stat -c '$STAT_FORMAT' ${shellQuote(path)}")
         if (!result.isSuccess || result.out.isEmpty()) return@withContext null
         val first = result.out.firstOrNull { it.isNotBlank() } ?: return@withContext null
-        parseStatLine(first, baseDir = null)
+        val entry = parseStatLine(first, baseDir = null) ?: return@withContext null
+        if (!entry.permissions.startsWith("l")) return@withContext entry
+        val list = mutableListOf(entry)
+        resolveSymlinks(list)
+        list[0]
+    }
+
+    private fun resolveSymlinks(entries: MutableList<FsEntry>) {
+        val symlinkIndices = entries.indices.filter { entries[it].permissions.startsWith("l") }
+        if (symlinkIndices.isEmpty()) return
+
+        for (chunk in symlinkIndices.chunked(128)) {
+            val cmd = buildString {
+                append("i=0; for p in")
+                chunk.forEach { idx -> append(' ').append(shellQuote(entries[idx].path)) }
+                append("; do ")
+                append("t=$(readlink \"\$p\" 2>/dev/null); ")
+                append("if [ -d \"\$p\" ]; then s=d; elif [ -e \"\$p\" ]; then s=f; else s=b; fi; ")
+                append("printf '%d|%s|%s\\n' \"\$i\" \"\$s\" \"\$t\"; ")
+                append("i=\$((i+1)); done")
+            }
+            for (line in exec(cmd).out) {
+                val parts = line.split('|', limit = 3)
+                if (parts.size < 3) continue
+                val localIdx = parts[0].toIntOrNull() ?: continue
+                val entryIdx = chunk.getOrNull(localIdx) ?: continue
+                val state = parts[1]
+                val target = parts[2].takeIf { it.isNotEmpty() }
+                val current = entries[entryIdx]
+                entries[entryIdx] = current.copy(
+                    isDirectory = state == "d",
+                    size = if (state == "d") 0L else current.size,
+                    symlinkTarget = target,
+                    isBrokenSymlink = state == "b"
+                )
+            }
+        }
     }
 
     override suspend fun exists(path: String): Boolean = withContext(Dispatchers.IO) {
@@ -666,6 +686,8 @@ class RootFsBackend : FsBackend {
         lastModified = lastModified,
         mode = parseMode(permissions, octalMode),
         owner = owner,
+        symlinkTarget = symlinkTarget,
+        isBrokenSymlink = isBrokenSymlink
     )
 
     private fun parseMode(permissions: String, octalMode: String): Int? {

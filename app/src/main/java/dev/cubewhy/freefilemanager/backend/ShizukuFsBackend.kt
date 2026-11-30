@@ -96,21 +96,7 @@ class ShizukuFsBackend(private val context: Context) : FsBackend {
 
     override suspend fun list(path: String): List<FsEntry> = withContext(Dispatchers.IO) {
         val svc = requireService()
-        svc.listEntries(path).mapNotNull { line ->
-            val parts = line.split('|', limit = 7)
-            if (parts.size < 7) return@mapNotNull null
-            val fullPath = parts[6]
-            FsEntry(
-                path = fullPath,
-                name = fullPath.substringAfterLast('/'),
-                isDirectory = parts[5] == "1",
-                size = parts[3].toLongOrNull() ?: 0L,
-                lastModified = parts[4].toLongOrNull() ?: 0L,
-                permissions = parts[0],
-                octalMode = parts[1],
-                owner = parts[2]
-            )
-        }
+        svc.listEntries(path).mapNotNull { parseLine(it) }
     }
 
     override suspend fun exists(path: String): Boolean = withContext(Dispatchers.IO) {
@@ -164,9 +150,10 @@ class ShizukuFsBackend(private val context: Context) : FsBackend {
         }
 
     private fun parseLine(line: String): FsEntry? {
-        val parts = line.split('|', limit = 7)
-        if (parts.size < 7) return null
-        val fullPath = parts[6]
+        val parts = line.split(ShizukuFsUserService.ENTRY_FIELD_SEP, limit = 9)
+        if (parts.size < 9) return null
+        val fullPath = parts[7]
+        val target = parts[8].takeIf { it.isNotEmpty() }
         return FsEntry(
             path = fullPath,
             name = fullPath.substringAfterLast('/'),
@@ -175,7 +162,9 @@ class ShizukuFsBackend(private val context: Context) : FsBackend {
             lastModified = parts[4].toLongOrNull() ?: 0L,
             permissions = parts[0],
             octalMode = parts[1],
-            owner = parts[2]
+            owner = parts[2],
+            symlinkTarget = target,
+            isBrokenSymlink = parts[6] == "1"
         )
     }
 

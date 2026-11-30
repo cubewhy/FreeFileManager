@@ -68,8 +68,13 @@ data class VfsNode(
     val lastModified: Long = 0L,
     val isParentEntry: Boolean = false,
     val mode: Int? = null,
-    val owner: String = ""
+    val owner: String = "",
+    val symlinkTarget: String? = null,
+    val isBrokenSymlink: Boolean = false
 ) {
+    val isSymlink: Boolean
+        get() = symlinkTarget != null || (mode != null && (mode and 0xF000) == 0xA000)
+
     val permissions: String
         get() = mode?.toPermissionsString(isDirectory) ?: ""
 
