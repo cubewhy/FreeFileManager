@@ -1,6 +1,8 @@
 package dev.cubewhy.freefilemanager.backend
 
+import android.system.ErrnoException
 import android.system.Os
+import android.system.OsConstants
 import dev.cubewhy.freefilemanager.vfs.DiskUsage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -133,6 +135,36 @@ class StandardFsBackend : FsBackend {
                 Os.chmod(path, mode and 0xFFF)
             }
         }
+
+    override suspend fun readLink(path: String): String? = withContext(Dispatchers.IO) {
+        readLinkSync(path)
+    }
+
+    override suspend fun createSymlink(targetPath: String, linkPath: String) =
+        withContext(Dispatchers.IO) {
+            try {
+                Os.symlink(targetPath, linkPath)
+            } catch (e: ErrnoException) {
+                if (e.errno == OsConstants.EPERM ||
+                    e.errno == OsConstants.EOPNOTSUPP ||
+                    e.errno == OsConstants.ENOSYS ||
+                    e.errno == OsConstants.EROFS
+                ) {
+                    throw IOException(
+                        "Filesystem does not support symlinks (${Os.strerror(e.errno)})",
+                        e
+                    )
+                }
+                throw IOException(e.message ?: "Failed to create symlink", e)
+            }
+        }
+
+    private fun readLinkSync(path: String): String? {
+        return runCatching {
+            val lstat = Os.lstat(path)
+            if (OsConstants.S_ISLNK(lstat.st_mode)) Os.readlink(path) else null
+        }.getOrNull()
+    }
 
     override suspend fun diskUsage(path: String): DiskUsage? = withContext(Dispatchers.IO) {
         LocalDiskUsageHelper.query(path)

@@ -36,6 +36,11 @@ interface FsBackend {
     suspend fun delete(path: String)
     suspend fun move(srcPath: String, dstPath: String): Boolean
     suspend fun chmod(path: String, mode: Int, recursive: Boolean)
+    suspend fun readLink(path: String): String? = null
+
+    suspend fun createSymlink(targetPath: String, linkPath: String) {
+        throw UnsupportedOperationException("Backend does not support creating symlinks")
+    }
     suspend fun diskUsage(path: String): dev.cubewhy.freefilemanager.vfs.DiskUsage? = null
 
     fun searchFastPath(request: dev.cubewhy.freefilemanager.search.SearchRequest):

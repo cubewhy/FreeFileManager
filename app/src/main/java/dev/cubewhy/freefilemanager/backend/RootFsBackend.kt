@@ -644,6 +644,26 @@ class RootFsBackend : FsBackend {
         )
     }
 
+    override suspend fun readLink(path: String): String? = withContext(Dispatchers.IO) {
+        val shell = requireRootShell()
+        val res = shell.newJob()
+            .add("readlink ${shellQuote(path)} 2>/dev/null")
+            .exec()
+        if (res.isSuccess) res.out.firstOrNull()?.takeIf { it.isNotEmpty() } else null
+    }
+
+    override suspend fun createSymlink(targetPath: String, linkPath: String) =
+        withContext(Dispatchers.IO) {
+            val shell = requireRootShell()
+            val res = shell.newJob()
+                .add("ln -s -- ${shellQuote(targetPath)} ${shellQuote(linkPath)} 2>&1")
+                .exec()
+            if (!res.isSuccess) {
+                val err = (res.out + res.err).joinToString("\n").trim()
+                throw IOException(err.ifEmpty { "Failed to create symlink" })
+            }
+        }
+
     private fun FsEntry.toVfsNode(): VfsNode = VfsNode(
         uri = VfsUri.local(path),
         name = name,
@@ -652,7 +672,7 @@ class RootFsBackend : FsBackend {
         lastModified = lastModified,
         permissions = permissions,
         octalMode = octalMode,
-        owner = owner
+        owner = owner,
     )
 
     private fun Shell.Result.errorMessage(fallback: String): String =

@@ -17,4 +17,6 @@ interface IShizukuFsService {
     long[] statvfs(String path) = 11;
     String installApkFromFd(in ParcelFileDescriptor pfd, long size, in String[] args) = 12;
     String uninstallPackage(String packageName) = 13;
+    String readLink(String path) = 14;
+    String createSymlink(String targetPath, String linkPath) = 15;
 }

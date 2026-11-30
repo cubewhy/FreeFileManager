@@ -151,4 +151,28 @@ class ShizukuFsUserService : IShizukuFsService.Stub() {
             "-1\n${err.message ?: "Shizuku uninstall failed"}"
         }
     }
+
+    override fun readLink(path: String): String? {
+        return try {
+            val lstat = Os.lstat(path)
+            if (android.system.OsConstants.S_ISLNK(lstat.st_mode)) {
+                Os.readlink(path)
+            } else {
+                null
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    override fun createSymlink(targetPath: String, linkPath: String): String {
+        return try {
+            Os.symlink(targetPath, linkPath)
+            ""
+        } catch (e: android.system.ErrnoException) {
+            Os.strerror(e.errno) ?: (e.message ?: "errno=${e.errno}")
+        } catch (t: Throwable) {
+            t.message ?: "Failed to create symlink"
+        }
+    }
 }

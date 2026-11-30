@@ -202,4 +202,16 @@ class ShizukuFsBackend(private val context: Context) : FsBackend {
         val service = requireService()
         service.uninstallPackage(packageName)
     }
+
+    override suspend fun readLink(path: String): String? = withContext(Dispatchers.IO) {
+        requireService().readLink(path)?.takeIf { it.isNotEmpty() }
+    }
+
+    override suspend fun createSymlink(targetPath: String, linkPath: String) =
+        withContext(Dispatchers.IO) {
+            val error = requireService().createSymlink(targetPath, linkPath)
+            if (error.isNotEmpty()) {
+                throw IOException(error)
+            }
+        }
 }
