@@ -47,11 +47,11 @@ import dev.cubewhy.freefilemanager.viewer.ArchiveOpener
 import dev.cubewhy.freefilemanager.viewer.AudioPlayerOpener
 import dev.cubewhy.freefilemanager.viewer.FileOpener
 import dev.cubewhy.freefilemanager.viewer.FileOpenerRegistry
-import dev.cubewhy.freefilemanager.viewer.HexViewerOpener
+import dev.cubewhy.freefilemanager.hex.HexViewerOpener
 import dev.cubewhy.freefilemanager.viewer.ImageViewerOpener
 import dev.cubewhy.freefilemanager.viewer.NavigationOpener
 import dev.cubewhy.freefilemanager.viewer.TextEditorFileOpener
-import dev.cubewhy.freefilemanager.viewer.TextEditorOpener
+import dev.cubewhy.freefilemanager.editor.TextEditorOpener
 import dev.cubewhy.freefilemanager.viewer.ViewerOpener
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
