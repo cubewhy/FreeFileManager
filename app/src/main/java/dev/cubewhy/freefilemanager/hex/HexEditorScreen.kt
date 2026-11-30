@@ -132,6 +132,22 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
 
+private enum class HexEditMode {
+    OVERWRITE,
+    INSERT;
+
+    fun toggle(): HexEditMode = when (this) {
+        OVERWRITE -> INSERT
+        INSERT -> OVERWRITE
+    }
+
+    val shortLabel: String
+        get() = when (this) {
+            OVERWRITE -> "OVR"
+            INSERT -> "INS"
+        }
+}
+
 private sealed interface HexDialogState {
     data object None : HexDialogState
     data object Search : HexDialogState
@@ -272,10 +288,11 @@ fun HexEditorScreen(
     var canUndo by remember(node.uri) { mutableStateOf(false) }
     var canRedo by remember(node.uri) { mutableStateOf(false) }
 
-    // Cursor & synchronized selection
+    // Cursor, edit mode & synchronized selection
     var cursorOffset by remember(node.uri) { mutableLongStateOf(0L) }
     var activeNibble by remember(node.uri) { mutableIntStateOf(0) }
     var paneFocus by remember(node.uri) { mutableStateOf(HexPaneFocus.HEX) }
+    var editMode by remember(node.uri) { mutableStateOf(HexEditMode.OVERWRITE) }
     var selectionAnchor by remember(node.uri) { mutableStateOf<Long?>(null) }
     var selectionEnd by remember(node.uri) { mutableStateOf<Long?>(null) }
 
@@ -330,6 +347,11 @@ fun HexEditorScreen(
     var searchJob by remember { mutableStateOf<Job?>(null) }
     var searchProgress by remember { mutableStateOf<Float?>(null) }
 
+    // When writable, cursorOffset == size represents the virtual EOF append position.
+    fun maxCursorOffset(size: Long = fileSize, writable: Boolean = isWritable): Long {
+        return if (writable) size else (size - 1L).coerceAtLeast(0L)
+    }
+
     fun syncDocMeta(doc: HexDocument) {
         fileSize = doc.size
         isDirty = doc.isDirty
@@ -338,10 +360,15 @@ fun HexEditorScreen(
         docVersion++
         if (fileSize == 0L) {
             cursorOffset = 0L
+            activeNibble = 0
             selectionAnchor = null
             selectionEnd = null
         } else {
-            cursorOffset = cursorOffset.coerceIn(0L, fileSize - 1L)
+            val maxOff = maxCursorOffset(fileSize, doc.isWritable)
+            cursorOffset = cursorOffset.coerceIn(0L, maxOff)
+            if (cursorOffset >= fileSize) {
+                activeNibble = 0
+            }
         }
     }
 
@@ -378,19 +405,31 @@ fun HexEditorScreen(
     }
 
     fun moveCursor(target: Long, extendSelection: Boolean = false) {
-        val max = (fileSize - 1L).coerceAtLeast(0L)
-        val next = target.coerceIn(0L, max)
         if (extendSelection && fileSize > 0L) {
+            val maxSel = fileSize - 1L
+            val next = target.coerceIn(0L, maxSel)
             if (selectionAnchor == null) {
-                selectionAnchor = cursorOffset
+                selectionAnchor = cursorOffset.coerceIn(0L, maxSel)
             }
             selectionEnd = next
-        } else {
-            clearSelection()
+            cursorOffset = next
+            activeNibble = 0
+            ensureVisible(next)
+            return
         }
+        clearSelection()
+        val next = target.coerceIn(0L, maxCursorOffset())
         cursorOffset = next
         activeNibble = 0
         ensureVisible(next)
+    }
+
+    fun toggleEditMode() {
+        if (!isWritable) {
+            onMessage(readOnlyMsg)
+            return
+        }
+        editMode = editMode.toggle()
     }
 
     fun switchPaneFocus(nextFocus: HexPaneFocus, requestInput: Boolean = true) {
@@ -411,28 +450,53 @@ fun HexEditorScreen(
             return
         }
         clearSelection()
-        if (doc.size == 0L) {
-            doc.insertBytes(0L, byteArrayOf((nibble shl 4).toByte()))
-            cursorOffset = 0L
+        val maskedNibble = nibble and 0x0F
+
+        // Append a new byte when the file is empty or the cursor is at EOF (in either mode).
+        if (doc.size == 0L || cursorOffset >= doc.size) {
+            val appendPos = doc.size
+            doc.insertBytes(appendPos, byteArrayOf((maskedNibble shl 4).toByte()))
+            cursorOffset = appendPos
             activeNibble = 1
             syncDocMeta(doc)
+            ensureVisible(cursorOffset)
             return
         }
+
+        if (editMode == HexEditMode.INSERT) {
+            if (activeNibble == 0) {
+                // Insert a new byte at cursorOffset with the typed high nibble; stay to fill low nibble.
+                doc.insertBytes(cursorOffset, byteArrayOf((maskedNibble shl 4).toByte()))
+                activeNibble = 1
+                syncDocMeta(doc)
+                ensureVisible(cursorOffset)
+            } else {
+                val curByte = doc.readByte(cursorOffset) ?: 0
+                val newByte = (curByte and 0xF0) or maskedNibble
+                doc.overwriteByte(cursorOffset, newByte.toByte())
+                activeNibble = 0
+                cursorOffset = (cursorOffset + 1L).coerceAtMost(doc.size)
+                syncDocMeta(doc)
+                ensureVisible(cursorOffset)
+            }
+            return
+        }
+
+        // Overwrite mode on an existing byte
         val curByte = doc.readByte(cursorOffset) ?: 0
         val newByte = if (activeNibble == 0) {
-            ((nibble and 0x0F) shl 4) or (curByte and 0x0F)
+            (maskedNibble shl 4) or (curByte and 0x0F)
         } else {
-            (curByte and 0xF0) or (nibble and 0x0F)
+            (curByte and 0xF0) or maskedNibble
         }
         doc.overwriteByte(cursorOffset, newByte.toByte())
         if (activeNibble == 0) {
             activeNibble = 1
         } else {
             activeNibble = 0
-            if (cursorOffset + 1L < doc.size) {
-                cursorOffset++
-                ensureVisible(cursorOffset)
-            }
+            // Advance past the last byte into EOF so continued typing appends seamlessly.
+            cursorOffset = (cursorOffset + 1L).coerceAtMost(doc.size)
+            ensureVisible(cursorOffset)
         }
         syncDocMeta(doc)
     }
@@ -446,18 +510,25 @@ fun HexEditorScreen(
         val bytes = text.toByteArray(Charsets.UTF_8)
         if (bytes.isEmpty()) return
         clearSelection()
-        if (doc.size == 0L) {
-            doc.insertBytes(0L, bytes)
-            cursorOffset = (bytes.size - 1L).coerceAtLeast(0L)
+        val start = cursorOffset.coerceIn(0L, doc.size)
+
+        if (editMode == HexEditMode.INSERT || start >= doc.size) {
+            doc.insertBytes(start, bytes)
         } else {
-            val start = cursorOffset
-            doc.overwriteBytes(start, bytes)
-            cursorOffset =
-                (start + bytes.size.toLong()).coerceAtMost((doc.size - 1L).coerceAtLeast(0L))
-            ensureVisible(cursorOffset)
+            val remaining = doc.size - start
+            if (bytes.size.toLong() <= remaining) {
+                doc.overwriteBytes(start, bytes)
+            } else {
+                val overwriteLen = remaining.toInt()
+                doc.overwriteBytes(start, bytes.copyOfRange(0, overwriteLen))
+                doc.insertBytes(doc.size, bytes.copyOfRange(overwriteLen, bytes.size))
+            }
         }
+
+        cursorOffset = (start + bytes.size.toLong()).coerceAtMost(doc.size)
         activeNibble = 0
         syncDocMeta(doc)
+        ensureVisible(cursorOffset)
     }
 
     fun performDelete(backspace: Boolean = false) {
@@ -470,7 +541,7 @@ fun HexEditorScreen(
         if (sel != null) {
             val len = sel.last - sel.first + 1L
             doc.deleteRange(sel.first, len)
-            cursorOffset = sel.first.coerceAtMost((doc.size - 1L).coerceAtLeast(0L))
+            cursorOffset = sel.first.coerceAtMost(maxCursorOffset(doc.size, doc.isWritable))
             activeNibble = 0
             clearSelection()
             syncDocMeta(doc)
@@ -479,18 +550,30 @@ fun HexEditorScreen(
         if (doc.size == 0L) return
         if (backspace) {
             if (paneFocus == HexPaneFocus.HEX && activeNibble == 1) {
-                activeNibble = 0
+                if (editMode == HexEditMode.INSERT && cursorOffset < doc.size) {
+                    // Remove the half-entered newly inserted byte.
+                    doc.deleteRange(cursorOffset, 1L)
+                    activeNibble = 0
+                    cursorOffset = cursorOffset.coerceAtMost(doc.size)
+                    syncDocMeta(doc)
+                } else {
+                    activeNibble = 0
+                }
                 return
             }
             if (cursorOffset > 0L) {
-                val target = cursorOffset - 1L
+                val target = (cursorOffset - 1L).coerceAtMost(doc.size - 1L)
                 doc.deleteRange(target, 1L)
                 cursorOffset = target
+                activeNibble = 0
                 syncDocMeta(doc)
+                ensureVisible(cursorOffset)
             }
         } else {
+            // Forward delete does nothing when cursor is at EOF.
+            if (cursorOffset >= doc.size) return
             doc.deleteRange(cursorOffset, 1L)
-            cursorOffset = cursorOffset.coerceAtMost((doc.size - 1L).coerceAtLeast(0L))
+            cursorOffset = cursorOffset.coerceAtMost(maxCursorOffset(doc.size, doc.isWritable))
             activeNibble = 0
             syncDocMeta(doc)
         }
@@ -502,10 +585,10 @@ fun HexEditorScreen(
             onMessage(readOnlyMsg)
             return
         }
-        val sel = selectionRange
-        val start = sel?.first ?: cursorOffset
-        val len = if (sel != null) (sel.last - sel.first + 1L) else 1L
         if (doc.size == 0L) return
+        if (selectionRange == null && cursorOffset >= doc.size) return
+        val start = selectionRange?.first ?: cursorOffset
+        val len = if (selectionRange != null) (selectionRange.last - selectionRange.first + 1L) else 1L
         doc.zeroFill(start, len)
         clearSelection()
         syncDocMeta(doc)
@@ -515,6 +598,7 @@ fun HexEditorScreen(
         val doc = document ?: return null
         if (doc.size == 0L) return null
         val sel = selectionRange
+        if (sel == null && cursorOffset >= doc.size) return null
         val start = sel?.first ?: cursorOffset
         val len = if (sel != null) (sel.last - sel.first + 1L) else 1L
         if (len > MAX_CLIPBOARD_BYTES) {
@@ -575,7 +659,8 @@ fun HexEditorScreen(
             val hit = if (forward) {
                 doc.searchNext(state.pattern, startOffset) { searchProgress = it }
             } else {
-                doc.searchPrevious(state.pattern, startOffset) { searchProgress = it }
+                val safeBackStart = startOffset.coerceAtMost((doc.size - 1L).coerceAtLeast(0L))
+                doc.searchPrevious(state.pattern, safeBackStart) { searchProgress = it }
             }
             searchProgress = null
             if (hit != null) {
@@ -724,6 +809,11 @@ fun HexEditorScreen(
                         true
                     }
 
+                    event.key == Key.Insert -> {
+                        toggleEditMode()
+                        true
+                    }
+
                     event.key == Key.F3 -> {
                         activeSearch?.let { st ->
                             if (shift) {
@@ -783,10 +873,9 @@ fun HexEditorScreen(
                     }
 
                     event.key == Key.MoveEnd -> {
-                        val rowEnd = ((cursorOffset / bpr) * bpr + bpr - 1L).coerceAtMost(
-                            (fileSize - 1L).coerceAtLeast(0L)
-                        )
-                        moveCursor(if (ctrl) (fileSize - 1L).coerceAtLeast(0L) else rowEnd, shift)
+                        val maxOff = maxCursorOffset()
+                        val rowEnd = ((cursorOffset / bpr) * bpr + bpr - 1L).coerceAtMost(maxOff)
+                        moveCursor(if (ctrl) maxOff else rowEnd, shift)
                         true
                     }
 
@@ -1145,7 +1234,11 @@ fun HexEditorScreen(
                                 .padding(horizontal = 8.dp, vertical = 6.dp)
                         ) {
                             Text(
-                                text = formattedAddress,
+                                text = if (isWritable && cursorOffset >= fileSize) {
+                                    "$formattedAddress (EOF)"
+                                } else {
+                                    formattedAddress
+                                },
                                 fontSize = 12.sp,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Medium,
@@ -1204,29 +1297,63 @@ fun HexEditorScreen(
                                 )
                             }
                         } else {
-                            // Pane switch pill: switches between built-in Hex keypad & system IME for ASCII
-                            Surface(
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                shape = RoundedCornerShape(6.dp),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .clickable {
-                                        switchPaneFocus(
-                                            if (paneFocus == HexPaneFocus.HEX) HexPaneFocus.ASCII else HexPaneFocus.HEX,
-                                            requestInput = true
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                // Edit mode toggle pill: Overwrite (OVR) vs Insert (INS)
+                                if (isWritable) {
+                                    val isInsert = editMode == HexEditMode.INSERT
+                                    Surface(
+                                        color = if (isInsert) {
+                                            MaterialTheme.colorScheme.tertiaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHighest
+                                        },
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable { toggleEditMode() }
+                                    ) {
+                                        Text(
+                                            text = editMode.shortLabel,
+                                            fontSize = 11.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isInsert) {
+                                                MaterialTheme.colorScheme.onTertiaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                                         )
                                     }
-                            ) {
-                                Text(
-                                    text = stringResource(
-                                        if (paneFocus == HexPaneFocus.HEX) R.string.hex_mode_hex else R.string.hex_mode_ascii
-                                    ),
-                                    fontSize = 11.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
+                                }
+
+                                // Pane switch pill: switches between built-in Hex keypad & system IME for ASCII
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    shape = RoundedCornerShape(6.dp),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            switchPaneFocus(
+                                                if (paneFocus == HexPaneFocus.HEX) HexPaneFocus.ASCII else HexPaneFocus.HEX,
+                                                requestInput = true
+                                            )
+                                        }
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            if (paneFocus == HexPaneFocus.HEX) R.string.hex_mode_hex else R.string.hex_mode_ascii
+                                        ),
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1234,6 +1361,7 @@ fun HexEditorScreen(
                     // Built-in Hex Keypad (only in HEX mode, auto-hidden when selection is active or in ASCII mode)
                     AnimatedVisibility(visible = showHexKeypad) {
                         HexKeypad(
+                            editMode = editMode,
                             onNibble = { inputHexNibble(it) },
                             onLeft = { moveCursor(cursorOffset - 1L) },
                             onRight = { moveCursor(cursorOffset + 1L) },
@@ -1241,6 +1369,7 @@ fun HexEditorScreen(
                             onDown = { moveCursor(cursorOffset + bytesPerRowState.toLong()) },
                             onBackspace = { performDelete(backspace = true) },
                             onDelete = { performDelete(backspace = false) },
+                            onToggleEditMode = { toggleEditMode() },
                             onSwitchToAscii = {
                                 switchPaneFocus(HexPaneFocus.ASCII, requestInput = true)
                             }
@@ -1311,13 +1440,20 @@ fun HexEditorScreen(
 
                 val latestMetrics by rememberUpdatedState(metrics)
                 val latestFileSize by rememberUpdatedState(fileSize)
+                val latestIsWritable by rememberUpdatedState(isWritable)
                 val latestCursorOffset by rememberUpdatedState(cursorOffset)
                 val latestSelectionRange by rememberUpdatedState(selectionRange)
                 val latestKeypadEnabled by rememberUpdatedState(keypadUserEnabled)
 
-                fun hitTestPointer(pos: Offset, lockedPane: HexPaneFocus?): ByteHit? {
+                fun hitTestPointer(
+                    pos: Offset,
+                    lockedPane: HexPaneFocus?,
+                    allowEof: Boolean
+                ): ByteHit? {
                     val totalSize = latestFileSize
-                    if (totalSize <= 0L) return null
+                    val writable = latestIsWritable
+                    if (!allowEof && totalSize <= 0L) return null
+                    if (allowEof && !writable && totalSize <= 0L) return null
                     val visible = listState.layoutInfo.visibleItemsInfo
                     if (visible.isEmpty()) return null
 
@@ -1375,7 +1511,8 @@ fun HexEditorScreen(
                     }
 
                     val rawOffset = matchedItem.index.toLong() * bpr + col
-                    val clampedOffset = rawOffset.coerceIn(0L, totalSize - 1L)
+                    val maxOffset = if (allowEof && writable) totalSize else (totalSize - 1L)
+                    val clampedOffset = rawOffset.coerceIn(0L, maxOffset.coerceAtLeast(0L))
                     return ByteHit(clampedOffset, targetPane)
                 }
 
@@ -1408,7 +1545,7 @@ fun HexEditorScreen(
                             }
                             if (delta != 0f) {
                                 listState.scrollBy(delta)
-                                hitTestPointer(pos, activeDragPane)?.let { hit ->
+                                hitTestPointer(pos, activeDragPane, allowEof = false)?.let { hit ->
                                     selectionEnd = hit.offset
                                     cursorOffset = hit.offset
                                 }
@@ -1426,14 +1563,21 @@ fun HexEditorScreen(
                         .pointerInput(Unit) {
                             detectTapGestures(
                                 onTap = { tapPos ->
-                                    val hit = hitTestPointer(tapPos, lockedPane = null)
-                                        ?: return@detectTapGestures
+                                    val hit = hitTestPointer(
+                                        tapPos,
+                                        lockedPane = null,
+                                        allowEof = true
+                                    ) ?: return@detectTapGestures
                                     if (latestSelectionRange != null) {
                                         clearSelection()
                                     }
                                     val previousPane = paneFocus
                                     paneFocus = hit.pane
-                                    if (latestCursorOffset == hit.offset && hit.pane == HexPaneFocus.HEX && previousPane == HexPaneFocus.HEX) {
+                                    if (latestCursorOffset == hit.offset &&
+                                        hit.pane == HexPaneFocus.HEX &&
+                                        previousPane == HexPaneFocus.HEX &&
+                                        hit.offset < latestFileSize
+                                    ) {
                                         activeNibble = 1 - activeNibble
                                     } else {
                                         cursorOffset = hit.offset
@@ -1448,8 +1592,11 @@ fun HexEditorScreen(
                         .pointerInput(Unit) {
                             detectDragGesturesAfterLongPress(
                                 onDragStart = { startOffset ->
-                                    val hit = hitTestPointer(startOffset, lockedPane = null)
-                                        ?: return@detectDragGesturesAfterLongPress
+                                    val hit = hitTestPointer(
+                                        startOffset,
+                                        lockedPane = null,
+                                        allowEof = false
+                                    ) ?: return@detectDragGesturesAfterLongPress
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     inlineSelectionMenuExpanded = false
                                     bottomSelectionMenuExpanded = false
@@ -1466,7 +1613,11 @@ fun HexEditorScreen(
                                         activeDragPane ?: return@detectDragGesturesAfterLongPress
                                     change.consume()
                                     activeDragPos = change.position
-                                    hitTestPointer(change.position, locked)?.let { hit ->
+                                    hitTestPointer(
+                                        change.position,
+                                        locked,
+                                        allowEof = false
+                                    )?.let { hit ->
                                         if (selectionEnd != hit.offset) {
                                             selectionEnd = hit.offset
                                             cursorOffset = hit.offset
@@ -1505,7 +1656,7 @@ fun HexEditorScreen(
                             )
                         }
 
-                        doc == null || fileSize == 0L -> {
+                        doc == null || (fileSize == 0L && !isWritable) -> {
                             Text(
                                 text = stringResource(R.string.hex_empty_file),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1515,7 +1666,8 @@ fun HexEditorScreen(
 
                         else -> {
                             val bpr = metrics.bytesPerRow
-                            val rowCount = ((fileSize + bpr - 1L) / bpr)
+                            val totalSlots = if (isWritable) fileSize + 1L else fileSize
+                            val rowCount = ((totalSlots + bpr - 1L) / bpr)
                                 .coerceAtMost(Int.MAX_VALUE.toLong())
                                 .toInt()
 
@@ -1528,18 +1680,21 @@ fun HexEditorScreen(
                                     key = { rowIndex -> rowIndex.toLong() * bpr }
                                 ) { rowIndex ->
                                     val rowOffset = rowIndex.toLong() * bpr
-                                    val rowData = remember(docVersion, rowOffset, bpr) {
-                                        doc.readRange(rowOffset, bpr)
+                                    val rowData = remember(docVersion, rowOffset, bpr, fileSize) {
+                                        if (rowOffset < fileSize) doc.readRange(rowOffset, bpr) else null
                                     }
 
                                     HexEditorRow(
                                         rowIndex = rowIndex,
                                         rowOffset = rowOffset,
                                         rowData = rowData,
+                                        fileSize = fileSize,
+                                        isWritable = isWritable,
                                         metrics = metrics,
                                         cursorOffset = cursorOffset,
                                         activeNibble = activeNibble,
                                         paneFocus = paneFocus,
+                                        editMode = editMode,
                                         selectionRange = selectionRange,
                                         searchMatchRange = activeSearch?.matchRange
                                     )
@@ -1614,17 +1769,23 @@ fun HexEditorScreen(
         )
 
         HexDialogState.SelectRange -> HexSelectRangeDialog(
-            initialStart = selectionRange?.first ?: cursorOffset,
-            initialEnd = selectionRange?.last ?: cursorOffset,
+            initialStart = selectionRange?.first
+                ?: cursorOffset.coerceAtMost((fileSize - 1L).coerceAtLeast(0L)),
+            initialEnd = selectionRange?.last
+                ?: cursorOffset.coerceAtMost((fileSize - 1L).coerceAtLeast(0L)),
             fileSize = fileSize,
             onDismiss = { dialogState = HexDialogState.None },
             onConfirm = { start, end ->
                 dialogState = HexDialogState.None
-                selectionAnchor = start
-                selectionEnd = end
-                cursorOffset = start
+                if (fileSize <= 0L) return@HexSelectRangeDialog
+                val maxSel = fileSize - 1L
+                val clampedStart = start.coerceIn(0L, maxSel)
+                val clampedEnd = end.coerceIn(0L, maxSel)
+                selectionAnchor = clampedStart
+                selectionEnd = clampedEnd
+                cursorOffset = clampedStart
                 activeNibble = 0
-                ensureVisible(start)
+                ensureVisible(clampedStart)
             }
         )
 
@@ -1657,15 +1818,25 @@ fun HexEditorScreen(
             onConfirm = { bytes, insertMode ->
                 dialogState = HexDialogState.None
                 val doc = document ?: return@HexPasteFromDialog
-                val start = selectionRange?.first ?: cursorOffset
-                if (insertMode) {
+                if (bytes.isEmpty()) return@HexPasteFromDialog
+                val start = (selectionRange?.first ?: cursorOffset).coerceIn(0L, doc.size)
+                val shouldInsert = insertMode || editMode == HexEditMode.INSERT || start >= doc.size
+                if (shouldInsert) {
                     doc.insertBytes(start, bytes)
                 } else {
-                    doc.overwriteBytes(start, bytes)
+                    val remaining = doc.size - start
+                    if (bytes.size.toLong() <= remaining) {
+                        doc.overwriteBytes(start, bytes)
+                    } else {
+                        val overwriteLen = remaining.toInt()
+                        doc.overwriteBytes(start, bytes.copyOfRange(0, overwriteLen))
+                        doc.insertBytes(doc.size, bytes.copyOfRange(overwriteLen, bytes.size))
+                    }
                 }
                 clearSelection()
-                cursorOffset =
-                    (start + bytes.size - 1L).coerceIn(0L, (doc.size - 1L).coerceAtLeast(0L))
+                cursorOffset = (start + bytes.size.toLong()).coerceAtMost(
+                    maxCursorOffset(doc.size, doc.isWritable)
+                )
                 activeNibble = 0
                 syncDocMeta(doc)
                 ensureVisible(cursorOffset)
@@ -1701,7 +1872,7 @@ private fun computeAdaptiveMetrics(
     charW: Dp,
     fileSize: Long
 ): HexLayoutMetrics {
-    val addrDigits = if (fileSize > 0xFFFF_FFFFL) 10 else 8
+    val addrDigits = if (fileSize >= 0xFFFF_FFFFL) 10 else 8
     val outerPad = 8.dp
     val basePaneGap = 10.dp
     val addrWidth = charW * addrDigits + 4.dp
@@ -1828,11 +1999,14 @@ private fun HexByteRuler(
 private fun HexEditorRow(
     rowIndex: Int,
     rowOffset: Long,
-    rowData: HexRowData,
+    rowData: HexRowData?,
+    fileSize: Long,
+    isWritable: Boolean,
     metrics: HexLayoutMetrics,
     cursorOffset: Long,
     activeNibble: Int,
     paneFocus: HexPaneFocus,
+    editMode: HexEditMode,
     selectionRange: LongRange?,
     searchMatchRange: LongRange?
 ) {
@@ -1849,6 +2023,9 @@ private fun HexEditorRow(
     val selectionFg = MaterialTheme.colorScheme.onPrimaryContainer
     val searchBg = Color(0x66FFB300)
     val cursorColor = MaterialTheme.colorScheme.primary
+    val insertCaretColor = MaterialTheme.colorScheme.tertiary
+    val byteCount = rowData?.bytes?.size ?: 0
+    val isInsertCaret = editMode == HexEditMode.INSERT && activeNibble == 0
 
     Row(
         modifier = Modifier
@@ -1878,13 +2055,14 @@ private fun HexEditorRow(
                     Spacer(modifier = Modifier.width(metrics.hexGap))
                     if (col % 4 == 0) Spacer(modifier = Modifier.width(metrics.groupGap))
                 }
-                if (col < rowData.bytes.size) {
-                    val byteOff = rowOffset + col
+                val byteOff = rowOffset + col
+                if (rowData != null && col < byteCount) {
                     val value = rowData.bytes[col].toInt() and 0xFF
                     val isMod = rowData.modified[col]
                     val isSel = selectionRange != null && byteOff in selectionRange
                     val isMatch = searchMatchRange != null && byteOff in searchMatchRange
                     val isCur = byteOff == cursorOffset
+                    val showInsertBar = isCur && isInsertCaret
 
                     val cellBg = when {
                         isSel -> selectionBg
@@ -1899,11 +2077,19 @@ private fun HexEditorRow(
                         else -> MaterialTheme.colorScheme.onSurface
                     }
 
-                    val borderMod = if (isCur) {
+                    val borderMod = if (isCur && !showInsertBar) {
                         Modifier.border(
                             width = if (paneFocus == HexPaneFocus.HEX) 1.5.dp else 1.dp,
                             color = if (paneFocus == HexPaneFocus.HEX) cursorColor else cursorColor.copy(
                                 alpha = 0.45f
+                            ),
+                            shape = RoundedCornerShape(4.dp)
+                        )
+                    } else if (showInsertBar) {
+                        Modifier.border(
+                            width = 1.dp,
+                            color = insertCaretColor.copy(
+                                alpha = if (paneFocus == HexPaneFocus.HEX) 0.45f else 0.25f
                             ),
                             shape = RoundedCornerShape(4.dp)
                         )
@@ -1918,8 +2104,20 @@ private fun HexEditorRow(
                             .padding(vertical = 4.dp),
                         contentAlignment = Alignment.Center
                     ) {
+                        if (showInsertBar) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .width(2.dp)
+                                    .height(16.dp)
+                                    .background(
+                                        if (paneFocus == HexPaneFocus.HEX) insertCaretColor
+                                        else insertCaretColor.copy(alpha = 0.45f)
+                                    )
+                            )
+                        }
                         val hexStr = "%02X".format(value)
-                        if (isCur && paneFocus == HexPaneFocus.HEX) {
+                        if (isCur && paneFocus == HexPaneFocus.HEX && !showInsertBar) {
                             Row {
                                 Text(
                                     text = hexStr[0].toString(),
@@ -1953,6 +2151,49 @@ private fun HexEditorRow(
                             )
                         }
                     }
+                } else if (isWritable && byteOff == fileSize) {
+                    // Virtual EOF slot for appending bytes at the end of the file
+                    val isCur = byteOff == cursorOffset
+                    val accent = if (editMode == HexEditMode.INSERT) insertCaretColor else cursorColor
+                    val borderMod = if (isCur) {
+                        Modifier.border(
+                            width = if (paneFocus == HexPaneFocus.HEX) 1.5.dp else 1.dp,
+                            color = if (paneFocus == HexPaneFocus.HEX) accent else accent.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(4.dp)
+                        )
+                    } else Modifier
+
+                    Box(
+                        modifier = Modifier
+                            .width(metrics.hexCellWidth)
+                            .clip(RoundedCornerShape(4.dp))
+                            .then(borderMod)
+                            .padding(vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isCur && isInsertCaret) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .width(2.dp)
+                                    .height(16.dp)
+                                    .background(
+                                        if (paneFocus == HexPaneFocus.HEX) insertCaretColor
+                                        else insertCaretColor.copy(alpha = 0.45f)
+                                    )
+                            )
+                        }
+                        Text(
+                            text = "--",
+                            fontSize = 13.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = if (isCur) FontWeight.Bold else FontWeight.Normal,
+                            color = if (isCur) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                alpha = 0.25f
+                            ),
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 } else {
                     Spacer(modifier = Modifier.width(metrics.hexCellWidth))
                 }
@@ -1964,14 +2205,15 @@ private fun HexEditorRow(
         // Right: Synchronized ASCII view
         Row(verticalAlignment = Alignment.CenterVertically) {
             for (col in 0 until metrics.bytesPerRow) {
-                if (col < rowData.bytes.size) {
-                    val byteOff = rowOffset + col
+                val byteOff = rowOffset + col
+                if (rowData != null && col < byteCount) {
                     val value = rowData.bytes[col].toInt() and 0xFF
                     val ch = if (value in 0x20..0x7E) value.toChar() else '.'
                     val isMod = rowData.modified[col]
                     val isSel = selectionRange != null && byteOff in selectionRange
                     val isMatch = searchMatchRange != null && byteOff in searchMatchRange
                     val isCur = byteOff == cursorOffset
+                    val showInsertBar = isCur && isInsertCaret
 
                     val cellBg = when {
                         isSel -> selectionBg
@@ -1989,11 +2231,19 @@ private fun HexEditorRow(
                         else -> MaterialTheme.colorScheme.onSurface
                     }
 
-                    val borderMod = if (isCur) {
+                    val borderMod = if (isCur && !showInsertBar) {
                         Modifier.border(
                             width = if (paneFocus == HexPaneFocus.ASCII) 1.5.dp else 1.dp,
                             color = if (paneFocus == HexPaneFocus.ASCII) cursorColor else cursorColor.copy(
                                 alpha = 0.45f
+                            ),
+                            shape = RoundedCornerShape(3.dp)
+                        )
+                    } else if (showInsertBar) {
+                        Modifier.border(
+                            width = 1.dp,
+                            color = insertCaretColor.copy(
+                                alpha = if (paneFocus == HexPaneFocus.ASCII) 0.45f else 0.25f
                             ),
                             shape = RoundedCornerShape(3.dp)
                         )
@@ -2008,12 +2258,63 @@ private fun HexEditorRow(
                             .padding(vertical = 4.dp),
                         contentAlignment = Alignment.Center
                     ) {
+                        if (showInsertBar) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .width(2.dp)
+                                    .height(16.dp)
+                                    .background(
+                                        if (paneFocus == HexPaneFocus.ASCII) insertCaretColor
+                                        else insertCaretColor.copy(alpha = 0.45f)
+                                    )
+                            )
+                        }
                         Text(
                             text = ch.toString(),
                             fontSize = 13.sp,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = if (isMod || isCur) FontWeight.Bold else FontWeight.Normal,
                             color = cellFg,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                } else if (isWritable && byteOff == fileSize) {
+                    // Virtual EOF slot in ASCII pane
+                    val isCur = byteOff == cursorOffset
+                    val accent = if (editMode == HexEditMode.INSERT) insertCaretColor else cursorColor
+                    val borderMod = if (isCur) {
+                        Modifier.border(
+                            width = if (paneFocus == HexPaneFocus.ASCII) 1.5.dp else 1.dp,
+                            color = if (paneFocus == HexPaneFocus.ASCII) accent else accent.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(3.dp)
+                        )
+                    } else Modifier
+
+                    Box(
+                        modifier = Modifier
+                            .width(metrics.asciiCellWidth)
+                            .clip(RoundedCornerShape(3.dp))
+                            .then(borderMod)
+                            .padding(vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isCur && isInsertCaret) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .width(2.dp)
+                                    .height(16.dp)
+                                    .background(
+                                        if (paneFocus == HexPaneFocus.ASCII) insertCaretColor
+                                        else insertCaretColor.copy(alpha = 0.45f)
+                                    )
+                            )
+                        }
+                        Text(
+                            text = " ",
+                            fontSize = 13.sp,
+                            fontFamily = FontFamily.Monospace,
                             textAlign = TextAlign.Center
                         )
                     }
@@ -2073,6 +2374,7 @@ private fun SelectionActionDropdown(
 
 @Composable
 private fun HexKeypad(
+    editMode: HexEditMode,
     onNibble: (Int) -> Unit,
     onLeft: () -> Unit,
     onRight: () -> Unit,
@@ -2080,6 +2382,7 @@ private fun HexKeypad(
     onDown: () -> Unit,
     onBackspace: () -> Unit,
     onDelete: () -> Unit,
+    onToggleEditMode: () -> Unit,
     onSwitchToAscii: () -> Unit
 ) {
     Column(
@@ -2160,10 +2463,17 @@ private fun HexKeypad(
                 onClick = onRight
             )
             HexKeyButton(
+                label = editMode.shortLabel,
+                fontSizeSp = 12,
+                activeAccent = editMode == HexEditMode.INSERT,
+                modifier = Modifier.weight(1f),
+                onClick = onToggleEditMode
+            )
+            HexKeyButton(
                 label = "ASC",
                 fontSizeSp = 12,
                 tonal = true,
-                modifier = Modifier.weight(2f),
+                modifier = Modifier.weight(1f),
                 onClick = onSwitchToAscii
             )
         }
@@ -2176,10 +2486,21 @@ private fun HexKeyButton(
     modifier: Modifier = Modifier,
     fontSizeSp: Int = 15,
     tonal: Boolean = false,
+    activeAccent: Boolean = false,
     onClick: () -> Unit
 ) {
+    val bgColor = when {
+        activeAccent -> MaterialTheme.colorScheme.tertiaryContainer
+        tonal -> MaterialTheme.colorScheme.secondaryContainer
+        else -> MaterialTheme.colorScheme.surface
+    }
+    val fgColor = when {
+        activeAccent -> MaterialTheme.colorScheme.onTertiaryContainer
+        tonal -> MaterialTheme.colorScheme.onSecondaryContainer
+        else -> MaterialTheme.colorScheme.onSurface
+    }
     Surface(
-        color = if (tonal) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+        color = bgColor,
         shape = RoundedCornerShape(8.dp),
         tonalElevation = 1.dp,
         modifier = modifier
@@ -2193,11 +2514,7 @@ private fun HexKeyButton(
                 fontSize = fontSizeSp.sp,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.SemiBold,
-                color = if (tonal) {
-                    MaterialTheme.colorScheme.onSecondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                }
+                color = fgColor
             )
         }
     }
