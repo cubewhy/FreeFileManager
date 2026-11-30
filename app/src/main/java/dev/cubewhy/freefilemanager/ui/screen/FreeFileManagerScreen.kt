@@ -7,6 +7,9 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -85,6 +88,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -94,15 +98,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -153,6 +163,7 @@ fun FreeFileManagerScreen(
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val viewConfiguration = LocalViewConfiguration.current
 
     var topMenuExpanded by remember { mutableStateOf(false) }
     var drawerMenuExpanded by remember { mutableStateOf(false) }
@@ -218,6 +229,69 @@ fun FreeFileManagerScreen(
         }
     }
 
+    val defaultQuickSheetHeightPx = remember(density) { with(density) { 420.dp.toPx() } }
+    val quickSheetFlingVelocityPx = remember(density) { with(density) { 140.dp.toPx() } }
+    val dragHandleCenterOffsetPx = remember(density) { with(density) { 24.dp.toPx() } }
+    var rootHeightPx by remember { mutableFloatStateOf(0f) }
+    var rootTopInRootPx by remember { mutableFloatStateOf(0f) }
+    var bottomBarTopInRootPx by remember { mutableFloatStateOf(0f) }
+    var lastDragFingerYInRootPx by remember { mutableStateOf<Float?>(null) }
+    var quickSheetHeightPx by remember { mutableFloatStateOf(defaultQuickSheetHeightPx) }
+    val quickSheetOffsetY = remember { Animatable(defaultQuickSheetHeightPx) }
+    var isDraggingQuickSheet by remember { mutableStateOf(false) }
+
+    val computeOffsetForFinger: (Float, Float) -> Float = { fingerYInRoot, sheetHeight ->
+        if (rootHeightPx > 0f) {
+            val expandedTopY = rootHeightPx - sheetHeight
+            (fingerYInRoot - dragHandleCenterOffsetPx - expandedTopY).coerceIn(0f, sheetHeight)
+        } else {
+            sheetHeight
+        }
+    }
+
+    val isQuickSheetMounted = uiState.showQuickSheet ||
+            isDraggingQuickSheet ||
+            quickSheetOffsetY.value < quickSheetHeightPx - 0.5f
+
+    LaunchedEffect(uiState.showQuickSheet, isDraggingQuickSheet) {
+        if (isDraggingQuickSheet) return@LaunchedEffect
+        if (uiState.showQuickSheet) {
+            if (quickSheetOffsetY.value > quickSheetHeightPx) {
+                quickSheetOffsetY.snapTo(quickSheetHeightPx)
+            }
+            quickSheetOffsetY.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        } else if (quickSheetOffsetY.value < quickSheetHeightPx) {
+            quickSheetOffsetY.animateTo(
+                targetValue = quickSheetHeightPx,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
+    }
+
+    val dismissQuickSheetAnimated: () -> Unit = {
+        scope.launch {
+            quickSheetOffsetY.animateTo(
+                targetValue = quickSheetHeightPx,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+            if (uiState.showQuickSheet) {
+                viewModel.dismissQuickSheet()
+            }
+        }
+    }
+
     val activePaneState = uiState.activePaneState
     val editorState by viewModel.textEditorSession.state.collectAsState()
     val hasOverlay = uiState.showSettings ||
@@ -225,7 +299,15 @@ fun FreeFileManagerScreen(
             uiState.activeViewer != null ||
             editorState.isVisible
 
-    PredictiveBackHandler(enabled = !hasOverlay && drawerState.isOpen) { events ->
+    PredictiveBackHandler(enabled = !hasOverlay && isQuickSheetMounted) { events ->
+        try {
+            events.collect {}
+            dismissQuickSheetAnimated()
+        } catch (_: CancellationException) {
+        }
+    }
+
+    PredictiveBackHandler(enabled = !hasOverlay && !isQuickSheetMounted && drawerState.isOpen) { events ->
         try {
             events.collect {}
             scope.launch { drawerState.close() }
@@ -233,7 +315,9 @@ fun FreeFileManagerScreen(
         }
     }
 
-    PredictiveBackHandler(enabled = !hasOverlay && !drawerState.isOpen && uiState.isMultiSelectMode) { events ->
+    PredictiveBackHandler(
+        enabled = !hasOverlay && !isQuickSheetMounted && !drawerState.isOpen && uiState.isMultiSelectMode
+    ) { events ->
         try {
             events.collect {}
             viewModel.exitMultiSelect()
@@ -242,7 +326,7 @@ fun FreeFileManagerScreen(
     }
 
     PredictiveBackHandler(
-        enabled = !hasOverlay && !drawerState.isOpen && !uiState.isMultiSelectMode && uiState.isFilterVisible
+        enabled = !hasOverlay && !isQuickSheetMounted && !drawerState.isOpen && !uiState.isMultiSelectMode && uiState.isFilterVisible
     ) { events ->
         try {
             events.collect {}
@@ -253,6 +337,7 @@ fun FreeFileManagerScreen(
 
     PredictiveBackHandler(
         enabled = !hasOverlay &&
+                !isQuickSheetMounted &&
                 !drawerState.isOpen &&
                 !uiState.isMultiSelectMode &&
                 !uiState.isFilterVisible &&
@@ -271,7 +356,6 @@ fun FreeFileManagerScreen(
 
     val pathScrollState = rememberScrollState()
     val statsScrollState = rememberScrollState()
-    val swipeUpThresholdPx = with(density) { 28.dp.toPx() }
 
     val openGoToPathDialog = {
         viewModel.openDialog(
@@ -282,7 +366,12 @@ fun FreeFileManagerScreen(
         )
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onSizeChanged { rootHeightPx = it.height.toFloat() }
+            .onGloballyPositioned { rootTopInRootPx = it.positionInRoot().y }
+    ) {
         ModalNavigationDrawer(
             modifier = Modifier.fillMaxSize(),
             drawerState = drawerState,
@@ -932,28 +1021,90 @@ fun FreeFileManagerScreen(
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainer,
                         tonalElevation = 3.dp,
-                        modifier = Modifier.pointerInput(swipeUpThresholdPx) {
-                            awaitEachGesture {
-                                val down = awaitFirstDown(
-                                    requireUnconsumed = false,
-                                    pass = PointerEventPass.Initial
-                                )
-                                val startPos = down.position
-                                while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                                    val change = event.changes.firstOrNull { it.id == down.id }
-                                        ?: break
-                                    if (!change.pressed) break
-                                    val dx = change.position.x - startPos.x
-                                    val dy = change.position.y - startPos.y
-                                    if (dy < -swipeUpThresholdPx && abs(dy) > abs(dx) * 1.5f) {
-                                        change.consume()
-                                        viewModel.openQuickSheet()
-                                        break
+                        modifier = Modifier
+                            .onGloballyPositioned { bottomBarTopInRootPx = it.positionInRoot().y }
+                            .pointerInput(viewConfiguration.touchSlop, quickSheetFlingVelocityPx) {
+                                val velocityTracker = VelocityTracker()
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(
+                                        requireUnconsumed = false,
+                                        pass = PointerEventPass.Initial
+                                    )
+                                    val startPos = down.position
+                                    var dragging = false
+                                    velocityTracker.resetTracking()
+                                    val downFingerYInRoot = (bottomBarTopInRootPx - rootTopInRootPx) + down.position.y
+                                    velocityTracker.addPosition(down.uptimeMillis,
+                                        Offset(down.position.x, downFingerYInRoot)
+                                    )
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                            ?: break
+                                        val fingerYInRoot = (bottomBarTopInRootPx - rootTopInRootPx) + change.position.y
+                                        velocityTracker.addPosition(change.uptimeMillis, Offset(change.position.x, fingerYInRoot))
+                                        if (!change.pressed) {
+                                            if (dragging) {
+                                                isDraggingQuickSheet = false
+                                                lastDragFingerYInRootPx = null
+                                                val velocityY = velocityTracker.calculateVelocity().y
+                                                val shouldOpen = velocityY < -quickSheetFlingVelocityPx ||
+                                                        (velocityY <= quickSheetFlingVelocityPx &&
+                                                                quickSheetOffsetY.value < quickSheetHeightPx * 0.78f)
+                                                if (shouldOpen) {
+                                                    if (!uiState.showQuickSheet) {
+                                                        viewModel.openQuickSheet()
+                                                    }
+                                                    scope.launch {
+                                                        quickSheetOffsetY.animateTo(
+                                                            targetValue = 0f,
+                                                            animationSpec = spring(
+                                                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                                                stiffness = Spring.StiffnessMediumLow
+                                                            )
+                                                        )
+                                                    }
+                                                } else {
+                                                    scope.launch {
+                                                        quickSheetOffsetY.animateTo(
+                                                            targetValue = quickSheetHeightPx,
+                                                            animationSpec = spring(
+                                                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                                                stiffness = Spring.StiffnessMediumLow
+                                                            )
+                                                        )
+                                                        if (uiState.showQuickSheet) {
+                                                            viewModel.dismissQuickSheet()
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            break
+                                        }
+                                        val dx = change.position.x - startPos.x
+                                        val dy = change.position.y - startPos.y
+                                        if (!dragging) {
+                                            if (dy < -viewConfiguration.touchSlop && abs(dy) > abs(dx) * 1.25f) {
+                                                dragging = true
+                                                isDraggingQuickSheet = true
+                                                lastDragFingerYInRootPx = fingerYInRoot
+                                                change.consume()
+                                                val nextOffset = computeOffsetForFinger(fingerYInRoot, quickSheetHeightPx)
+                                                scope.launch {
+                                                    quickSheetOffsetY.snapTo(nextOffset)
+                                                }
+                                            }
+                                        } else {
+                                            lastDragFingerYInRootPx = fingerYInRoot
+                                            change.consume()
+                                            val nextOffset = computeOffsetForFinger(fingerYInRoot, quickSheetHeightPx)
+                                            scope.launch {
+                                                quickSheetOffsetY.snapTo(nextOffset)
+                                            }
+                                        }
                                     }
                                 }
                             }
-                        }
                     ) {
                         Column(
                             modifier = Modifier
@@ -1118,6 +1269,46 @@ fun FreeFileManagerScreen(
             }
         }
 
+        if (isQuickSheetMounted) {
+            HistoryBookmarksBottomSheet(
+                offsetY = quickSheetOffsetY,
+                sheetHeightPx = quickSheetHeightPx,
+                flingVelocityPx = quickSheetFlingVelocityPx,
+                onSheetHeightChanged = { newHeight ->
+                    if (newHeight > 0f && abs(newHeight - quickSheetHeightPx) > 0.5f) {
+                        val visibleHeight = (quickSheetHeightPx - quickSheetOffsetY.value)
+                            .coerceIn(0f, quickSheetHeightPx)
+                        val wasClosed = !uiState.showQuickSheet &&
+                                !isDraggingQuickSheet &&
+                                visibleHeight <= 0.5f
+                        quickSheetHeightPx = newHeight
+                        val fingerY = lastDragFingerYInRootPx
+                        if (wasClosed) {
+                            scope.launch { quickSheetOffsetY.snapTo(newHeight) }
+                        } else if (isDraggingQuickSheet && fingerY != null) {
+                            val adjustedOffset = computeOffsetForFinger(fingerY, newHeight)
+                            scope.launch { quickSheetOffsetY.snapTo(adjustedOffset) }
+                        } else if (isDraggingQuickSheet) {
+                            val adjustedOffset = (newHeight - visibleHeight).coerceIn(0f, newHeight)
+                            scope.launch { quickSheetOffsetY.snapTo(adjustedOffset) }
+                        }
+                    }
+                },
+                onDragStateChanged = { isDraggingQuickSheet = it },
+                initialTab = uiState.quickSheetInitialTab,
+                preselectedBookmarkUri = uiState.quickSheetPreselectedBookmark,
+                history = uiState.navigationHistory,
+                bookmarks = uiState.bookmarks,
+                onTabChanged = { viewModel.setQuickSheetTab(it) },
+                onDismiss = dismissQuickSheetAnimated,
+                onNavigateHistory = { uri -> viewModel.navigate(uiState.activePane, uri) },
+                onRemoveHistoryItem = { uri -> viewModel.removeNavigationHistoryItem(uri) },
+                onClearHistory = { viewModel.clearNavigationHistory() },
+                onOpenBookmark = { bookmark -> viewModel.openBookmark(bookmark) },
+                onDeleteBookmarks = { uris -> viewModel.removeBookmarks(uris) }
+            )
+        }
+
         if (uiState.showSettings) {
             PredictiveBackContainer(onBack = { viewModel.closeSettings() }) {
                 SettingsScreen(
@@ -1200,22 +1391,6 @@ fun FreeFileManagerScreen(
                 onCancel = { viewModel.cancelCurrentTask() }
             )
         }
-    }
-
-    if (uiState.showQuickSheet) {
-        HistoryBookmarksBottomSheet(
-            initialTab = uiState.quickSheetInitialTab,
-            preselectedBookmarkUri = uiState.quickSheetPreselectedBookmark,
-            history = uiState.navigationHistory,
-            bookmarks = uiState.bookmarks,
-            onTabChanged = { viewModel.setQuickSheetTab(it) },
-            onDismiss = { viewModel.dismissQuickSheet() },
-            onNavigateHistory = { uri -> viewModel.navigate(uiState.activePane, uri) },
-            onRemoveHistoryItem = { uri -> viewModel.removeNavigationHistoryItem(uri) },
-            onClearHistory = { viewModel.clearNavigationHistory() },
-            onOpenBookmark = { bookmark -> viewModel.openBookmark(bookmark) },
-            onDeleteBookmarks = { uris -> viewModel.removeBookmarks(uris) }
-        )
     }
 
     uiState.contextSheet?.let { sheet ->

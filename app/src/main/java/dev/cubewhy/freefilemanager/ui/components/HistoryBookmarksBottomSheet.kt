@@ -1,13 +1,22 @@
 package dev.cubewhy.freefilemanager.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -28,6 +37,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -35,6 +45,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -44,23 +55,37 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.cubewhy.freefilemanager.R
 import dev.cubewhy.freefilemanager.vfs.Bookmark
 import dev.cubewhy.freefilemanager.vfs.VfsUri
+import kotlinx.coroutines.launch
 
 enum class QuickSheetTab { HISTORY, BOOKMARKS }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HistoryBookmarksBottomSheet(
+    offsetY: Animatable<Float, AnimationVector1D>,
+    sheetHeightPx: Float,
+    flingVelocityPx: Float,
+    onSheetHeightChanged: (Float) -> Unit,
+    onDragStateChanged: (Boolean) -> Unit,
     initialTab: QuickSheetTab,
     preselectedBookmarkUri: VfsUri?,
     history: List<VfsUri>,
@@ -73,7 +98,7 @@ fun HistoryBookmarksBottomSheet(
     onOpenBookmark: (Bookmark) -> Unit,
     onDeleteBookmarks: (Set<VfsUri>) -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.ordinal) }
     var isBookmarkSelectMode by remember(preselectedBookmarkUri) {
         mutableStateOf(preselectedBookmarkUri != null)
@@ -82,76 +107,189 @@ fun HistoryBookmarksBottomSheet(
         mutableStateOf(preselectedBookmarkUri?.let { setOf(it) } ?: emptySet())
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .heightIn(min = 320.dp, max = 520.dp)
-        ) {
-            PrimaryTabRow(selectedTabIndex = selectedTab) {
-                Tab(
-                    selected = selectedTab == QuickSheetTab.HISTORY.ordinal,
-                    onClick = {
-                        selectedTab = QuickSheetTab.HISTORY.ordinal
-                        isBookmarkSelectMode = false
-                        selectedBookmarks = emptySet()
-                        onTabChanged(QuickSheetTab.HISTORY)
-                    },
-                    text = { Text(stringResource(R.string.sheet_tab_history)) }
-                )
-                Tab(
-                    selected = selectedTab == QuickSheetTab.BOOKMARKS.ordinal,
-                    onClick = {
-                        selectedTab = QuickSheetTab.BOOKMARKS.ordinal
-                        onTabChanged(QuickSheetTab.BOOKMARKS)
-                    },
-                    text = { Text(stringResource(R.string.sheet_tab_bookmarks)) }
+    val settleSheet: (Float) -> Unit = { velocityY ->
+        onDragStateChanged(false)
+        val shouldDismiss = velocityY > flingVelocityPx ||
+                (velocityY >= -flingVelocityPx && offsetY.value > sheetHeightPx * 0.28f)
+        if (shouldDismiss) {
+            onDismiss()
+        } else {
+            scope.launch {
+                offsetY.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
                 )
             }
+        }
+    }
 
-            if (selectedTab == QuickSheetTab.HISTORY.ordinal) {
-                HistoryTabContent(
-                    history = history,
-                    onNavigate = {
-                        onDismiss()
-                        onNavigateHistory(it)
-                    },
-                    onRemoveItem = onRemoveHistoryItem,
-                    onClearAll = onClearHistory
-                )
-            } else {
-                BookmarksTabContent(
-                    bookmarks = bookmarks,
-                    isMultiSelectMode = isBookmarkSelectMode,
-                    selectedUris = selectedBookmarks,
-                    onEnterMultiSelect = { initial ->
-                        isBookmarkSelectMode = true
-                        selectedBookmarks = initial
-                    },
-                    onExitMultiSelect = {
-                        isBookmarkSelectMode = false
-                        selectedBookmarks = emptySet()
-                    },
-                    onSelectionChange = { next, commitExitIfEmpty ->
-                        selectedBookmarks = next
-                        if (commitExitIfEmpty && next.isEmpty()) {
-                            isBookmarkSelectMode = false
-                        }
-                    },
-                    onOpenBookmark = {
-                        onDismiss()
-                        onOpenBookmark(it)
-                    },
-                    onDeleteSelected = { uris ->
-                        onDeleteBookmarks(uris)
-                        isBookmarkSelectMode = false
-                        selectedBookmarks = emptySet()
+    val nestedScrollConnection = remember(sheetHeightPx, flingVelocityPx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y < 0f && offsetY.value > 0f) {
+                    val next = (offsetY.value + available.y).coerceIn(0f, sheetHeightPx)
+                    val consumed = next - offsetY.value
+                    scope.launch { offsetY.snapTo(next) }
+                    return Offset(0f, consumed)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (source == NestedScrollSource.UserInput && available.y > 0f) {
+                    onDragStateChanged(true)
+                    val next = (offsetY.value + available.y).coerceIn(0f, sheetHeightPx)
+                    val deltaConsumed = next - offsetY.value
+                    scope.launch { offsetY.snapTo(next) }
+                    return Offset(0f, deltaConsumed)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (offsetY.value > 0f) {
+                    settleSheet(available.y)
+                    return available
+                }
+                return Velocity.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (offsetY.value > 0f) {
+                    settleSheet(available.y)
+                    return available
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val progress = if (sheetHeightPx > 0f) {
+                        (1f - offsetY.value / sheetHeightPx).coerceIn(0f, 1f)
+                    } else {
+                        0f
                     }
+                    alpha = progress * 0.32f
+                }
+                .background(Color.Black)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
                 )
+        )
+
+        Surface(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .onSizeChanged { onSheetHeightChanged(it.height.toFloat()) }
+                .graphicsLayer {
+                    translationY = offsetY.value
+                }
+                .nestedScroll(nestedScrollConnection),
+            shape = BottomSheetDefaults.ExpandedShape,
+            color = BottomSheetDefaults.ContainerColor,
+            tonalElevation = BottomSheetDefaults.Elevation
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .heightIn(min = 320.dp, max = 520.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .draggable(
+                            orientation = Orientation.Vertical,
+                            state = rememberDraggableState { delta ->
+                                scope.launch {
+                                    val next = (offsetY.value + delta).coerceIn(0f, sheetHeightPx)
+                                    offsetY.snapTo(next)
+                                }
+                            },
+                            onDragStarted = { onDragStateChanged(true) },
+                            onDragStopped = { velocity -> settleSheet(velocity) }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    BottomSheetDefaults.DragHandle()
+                }
+
+                PrimaryTabRow(selectedTabIndex = selectedTab) {
+                    Tab(
+                        selected = selectedTab == QuickSheetTab.HISTORY.ordinal,
+                        onClick = {
+                            selectedTab = QuickSheetTab.HISTORY.ordinal
+                            isBookmarkSelectMode = false
+                            selectedBookmarks = emptySet()
+                            onTabChanged(QuickSheetTab.HISTORY)
+                        },
+                        text = { Text(stringResource(R.string.sheet_tab_history)) }
+                    )
+                    Tab(
+                        selected = selectedTab == QuickSheetTab.BOOKMARKS.ordinal,
+                        onClick = {
+                            selectedTab = QuickSheetTab.BOOKMARKS.ordinal
+                            onTabChanged(QuickSheetTab.BOOKMARKS)
+                        },
+                        text = { Text(stringResource(R.string.sheet_tab_bookmarks)) }
+                    )
+                }
+
+                if (selectedTab == QuickSheetTab.HISTORY.ordinal) {
+                    HistoryTabContent(
+                        history = history,
+                        onNavigate = {
+                            onDismiss()
+                            onNavigateHistory(it)
+                        },
+                        onRemoveItem = onRemoveHistoryItem,
+                        onClearAll = onClearHistory
+                    )
+                } else {
+                    BookmarksTabContent(
+                        bookmarks = bookmarks,
+                        isMultiSelectMode = isBookmarkSelectMode,
+                        selectedUris = selectedBookmarks,
+                        onEnterMultiSelect = { initial ->
+                            isBookmarkSelectMode = true
+                            selectedBookmarks = initial
+                        },
+                        onExitMultiSelect = {
+                            isBookmarkSelectMode = false
+                            selectedBookmarks = emptySet()
+                        },
+                        onSelectionChange = { next, commitExitIfEmpty ->
+                            selectedBookmarks = next
+                            if (commitExitIfEmpty && next.isEmpty()) {
+                                isBookmarkSelectMode = false
+                            }
+                        },
+                        onOpenBookmark = {
+                            onDismiss()
+                            onOpenBookmark(it)
+                        },
+                        onDeleteSelected = { uris ->
+                            onDeleteBookmarks(uris)
+                            isBookmarkSelectMode = false
+                            selectedBookmarks = emptySet()
+                        }
+                    )
+                }
             }
         }
     }
