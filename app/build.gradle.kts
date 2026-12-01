@@ -51,6 +51,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
+
         release {
             val releaseSigning = signingConfigs.findByName("release")
             if (releaseSigning?.storeFile != null) {
