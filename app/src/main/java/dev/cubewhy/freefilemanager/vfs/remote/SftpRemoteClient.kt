@@ -10,10 +10,10 @@ import com.jcraft.jsch.UserInfo
 import dev.cubewhy.freefilemanager.vfs.DiskUsage
 import dev.cubewhy.freefilemanager.vfs.remote.protocols.SftpAuth
 import dev.cubewhy.freefilemanager.vfs.remote.protocols.SftpOptions
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking

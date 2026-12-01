@@ -55,7 +55,6 @@
 -dontwarn javax.el.**
 -dontwarn net.engio.mbassy.dispatch.el.**
 
-
 -dontwarn org.slf4j.**
 -dontwarn javax.naming.**
 -dontwarn javax.security.auth.kerberos.**
