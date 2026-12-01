@@ -1,5 +1,7 @@
 package dev.cubewhy.freefilemanager.vfs
 
+import dev.cubewhy.freefilemanager.vfs.remote.RemoteVfsProvider
+
 data class VfsUri(
     val scheme: String,
     val path: String
@@ -19,6 +21,7 @@ data class VfsUri(
             }
         }
         SCHEME_SAF -> SafVfsProvider.formatDisplayPath(this)
+        SCHEME_REMOTE -> RemoteVfsProvider.formatDisplayPath(this)
         else -> toUriString()
     }
 
@@ -26,6 +29,7 @@ data class VfsUri(
         const val SCHEME_LOCAL = "local"
         const val SCHEME_ARCHIVE = "archive"
         const val SCHEME_SAF = "saf"
+        const val SCHEME_REMOTE = "remote"
         const val ARCHIVE_SEPARATOR = "!/"
 
         fun local(path: String): VfsUri = VfsUri(SCHEME_LOCAL, path)
@@ -40,6 +44,12 @@ data class VfsUri(
             val normalized = relativePath.trim('/')
             val combined = if (normalized.isEmpty()) "$encodedTree/" else "$encodedTree/$normalized"
             return VfsUri(SCHEME_SAF, combined)
+        }
+
+        fun remote(configId: String, relativePath: String = ""): VfsUri {
+            val normalized = relativePath.trim('/')
+            val combined = if (normalized.isEmpty()) "$configId/" else "$configId/$normalized"
+            return VfsUri(SCHEME_REMOTE, combined)
         }
 
         fun parse(raw: String): VfsUri {

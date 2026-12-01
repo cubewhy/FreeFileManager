@@ -71,6 +71,20 @@ android {
         compose = true
         aidl = true
     }
+    packaging {
+        resources {
+            excludes += setOf(
+                "META-INF/DEPENDENCIES",
+                "META-INF/LICENSE",
+                "META-INF/LICENSE.txt",
+                "META-INF/NOTICE",
+                "META-INF/NOTICE.txt",
+                "META-INF/versions/9/OSGI-INF/MANIFEST.MF",
+                "META-INF/BCKEY.DSA",
+                "META-INF/BCKEY.SF"
+            )
+        }
+    }
 }
 
 dependencies {
@@ -107,6 +121,10 @@ dependencies {
     implementation(libs.zip4j)
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
+    implementation(libs.commons.net)
+    implementation(libs.jsch)
+    implementation(libs.smbj)
+    implementation(libs.okhttp)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)

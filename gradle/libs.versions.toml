@@ -21,6 +21,10 @@ xz = "1.12"
 commons-compress = "1.28.0"
 zip4j = "2.11.6"
 zstdJni = "1.6.0-1"
+commons-net = "3.13.0"
+jsch = "2.28.8"
+smbj = "0.15.0"
+okhttp = "5.5.1"
 
 [libraries]
 androidsvg = { module = "com.caverock:androidsvg-aar", version.ref = "androidsvg" }
@@ -58,6 +62,10 @@ xz = { group = "org.tukaani", name = "xz", version.ref = "xz" }
 commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commons-compress" }
 zip4j = { module = "net.lingala.zip4j:zip4j", version.ref = "zip4j" }
 zstd-jni = { module = "com.github.luben:zstd-jni", version.ref = "zstdJni" }
+commons-net = { module = "commons-net:commons-net", version.ref = "commons-net" }
+jsch = { module = "com.github.mwiede:jsch", version.ref = "jsch" }
+smbj = { module = "com.hierynomus:smbj", version.ref = "smbj" }
+okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

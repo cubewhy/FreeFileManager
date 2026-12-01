@@ -1,0 +1,433 @@
+package dev.cubewhy.freefilemanager.vfs.remote
+
+import com.jcraft.jsch.ChannelSftp
+import com.jcraft.jsch.JSch
+import com.jcraft.jsch.Session
+import com.jcraft.jsch.SftpATTRS
+import com.jcraft.jsch.SftpException
+import com.jcraft.jsch.UIKeyboardInteractive
+import com.jcraft.jsch.UserInfo
+import dev.cubewhy.freefilemanager.vfs.DiskUsage
+import dev.cubewhy.freefilemanager.vfs.remote.protocols.SftpAuth
+import dev.cubewhy.freefilemanager.vfs.remote.protocols.SftpOptions
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.FilterInputStream
+import java.io.FilterOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.Properties
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration.Companion.milliseconds
+
+class SshAuthCancelledException : IOException("SSH authentication cancelled")
+
+class SftpRemoteClient(private val displayName: String, private val options: SftpOptions) :
+    RemoteClient {
+
+    private val sessionMutex = Mutex()
+    private val metaMutex = Mutex()
+    private var session: Session? = null
+    private var metaChannel: ChannelSftp? = null
+
+    private suspend fun ensureSession(): Session = sessionMutex.withLock {
+        val current = session
+        if (current != null && current.isConnected) {
+            return@withLock current
+        }
+        closeSessionInternal()
+
+        val jsch = JSch()
+        when (val auth = options.auth) {
+            is SftpAuth.PrivateKey -> {
+                val keyBytes = auth.privateKey.toByteArray(Charsets.UTF_8)
+                val passBytes = auth.passphrase
+                    .takeIf { it.isNotEmpty() }
+                    ?.toByteArray(Charsets.UTF_8)
+                jsch.addIdentity(
+                    "ffm-key-${options.username}@${options.host}",
+                    keyBytes,
+                    null,
+                    passBytes
+                )
+            }
+
+            is SftpAuth.Password -> Unit
+        }
+
+        val newSession = jsch.getSession(options.username, options.host, options.port)
+
+        val cancelledByUser = AtomicBoolean(false)
+        val triedSavedPasswordInKbd = AtomicBoolean(false)
+        var revealJob: Job? = null
+
+        val authToken = SshAuthInteractionManager.begin(
+            host = options.host,
+            onCancel = {
+                cancelledByUser.set(true)
+                runCatching { newSession.disconnect() }
+            }
+        )
+
+        newSession.userInfo = object : UserInfo, UIKeyboardInteractive {
+            override fun getPassphrase(): String? = null
+            override fun getPassword(): String? = (options.auth as? SftpAuth.Password)?.password
+            override fun promptPassword(message: String?): Boolean = false
+            override fun promptPassphrase(message: String?): Boolean = false
+            override fun promptYesNo(message: String?): Boolean = true
+
+            override fun showMessage(message: String?) {
+                val text = message?.trim().orEmpty()
+                if (text.isEmpty()) return
+
+                runCatching { newSession.timeout = 180_000 }
+
+                val hasUrl = text.contains("https://") || text.contains("http://")
+                SshAuthInteractionManager.appendLog(text, showImmediately = hasUrl)
+
+                if (!hasUrl && revealJob == null) {
+                    revealJob = CoroutineScope(Dispatchers.Default).launch {
+                        delay(350.milliseconds)
+                        SshAuthInteractionManager.revealIfActive()
+                    }
+                }
+            }
+
+            override fun promptKeyboardInteractive(
+                destination: String?,
+                name: String?,
+                instruction: String?,
+                prompt: Array<String>?,
+                echo: BooleanArray?
+            ): Array<String>? {
+                val prompts = prompt.orEmpty()
+                val echoes = echo ?: BooleanArray(prompts.size) { true }
+
+                val savedPassword = (options.auth as? SftpAuth.Password)?.password
+                if (prompts.size == 1 &&
+                    !echoes.getOrElse(0) { true } &&
+                    !savedPassword.isNullOrEmpty() &&
+                    triedSavedPasswordInKbd.compareAndSet(false, true)
+                ) {
+                    return arrayOf(savedPassword)
+                }
+
+                val header = listOfNotNull(
+                    name?.trim()?.takeIf { it.isNotEmpty() },
+                    instruction?.trim()?.takeIf { it.isNotEmpty() }
+                ).joinToString("\n")
+
+                if (header.isNotEmpty()) {
+                    SshAuthInteractionManager.appendLog(header, showImmediately = true)
+                }
+
+                if (prompts.isEmpty()) {
+                    runCatching { newSession.timeout = 180_000 }
+                    return emptyArray()
+                }
+
+                runCatching { newSession.timeout = 180_000 }
+                val fields = prompts.mapIndexed { idx, label ->
+                    SshPromptField(prompt = label, echo = echoes.getOrElse(idx) { true })
+                }
+                val deferred = SshAuthInteractionManager.setChallenge(fields)
+                return runBlocking { deferred.await() }
+            }
+        }
+
+        try {
+            newSession.connect(15_000)
+            runCatching { newSession.timeout = 30_000 }
+        } catch (t: Throwable) {
+            runCatching { newSession.disconnect() }
+            if (cancelledByUser.get()) {
+                throw SshAuthCancelledException()
+            }
+            throw t
+        } finally {
+            revealJob?.cancel()
+            SshAuthInteractionManager.finish(authToken)
+        }
+        session = newSession
+        newSession
+    }
+
+    private suspend fun openSftpChannel(): ChannelSftp {
+        val activeSession = ensureSession()
+        val channel = activeSession.openChannel("sftp") as ChannelSftp
+        channel.connect(15_000)
+        return channel
+    }
+
+    private suspend fun <T> withMetaChannel(block: (ChannelSftp) -> T): T =
+        withContext(Dispatchers.IO) {
+            metaMutex.withLock {
+                var lastErr: Throwable? = null
+                repeat(2) { attempt ->
+                    try {
+                        val existing = metaChannel
+                        val ch =
+                            if (existing != null && existing.isConnected && session?.isConnected == true) {
+                                existing
+                            } else {
+                                runCatching { existing?.disconnect() }
+                                openSftpChannel().also { metaChannel = it }
+                            }
+                        return@withLock block(ch)
+                    } catch (e: Exception) {
+                        lastErr = e
+                        val isNoSuchFile =
+                            (e as? SftpException)?.id == ChannelSftp.SSH_FX_NO_SUCH_FILE
+                        val isAuthCancelled = e.hasCause<SshAuthCancelledException>()
+                        if (isNoSuchFile || isAuthCancelled || attempt == 1) {
+                            throw e as? IOException ?: IOException(e.message ?: "SFTP error", e)
+                        }
+                        runCatching { metaChannel?.disconnect() }
+                        metaChannel = null
+                        sessionMutex.withLock { closeSessionInternal() }
+                    }
+                }
+                throw IOException(lastErr?.message ?: "SFTP operation failed", lastErr)
+            }
+        }
+
+    private inline fun <reified Target : Throwable> Throwable.hasCause(): Boolean =
+        generateSequence(this) { it.cause }.any { it is Target }
+
+    override suspend fun testConnection() {
+        withMetaChannel { ch ->
+            val rootPath = combineRemotePath(options.basePath, "")
+            val attrs = ch.stat(rootPath)
+            if (!attrs.isDir) {
+                throw IOException("Remote base path '$rootPath' is not a directory")
+            }
+        }
+    }
+
+    override suspend fun list(relativePath: String): List<RemoteEntry> = withMetaChannel { ch ->
+        val fullPath = combineRemotePath(options.basePath, relativePath)
+        val raw = ch.ls(fullPath)
+        buildList {
+            for (item in raw) {
+                val entry = item as? ChannelSftp.LsEntry ?: continue
+                val name = entry.filename ?: continue
+                if (name == "." || name == "..") continue
+                val childPath = if (fullPath == "/") "/$name" else "$fullPath/$name"
+                add(buildRemoteEntry(ch, childPath, name, entry.attrs))
+            }
+        }
+    }
+
+    override suspend fun stat(relativePath: String): RemoteEntry? = withContext(Dispatchers.IO) {
+        val cleanRel = relativePath.trim('/')
+        if (cleanRel.isEmpty()) {
+            return@withContext RemoteEntry(name = displayName, isDirectory = true)
+        }
+        val fullPath = combineRemotePath(options.basePath, cleanRel)
+        val name = cleanRel.substringAfterLast('/')
+        try {
+            withMetaChannel { ch ->
+                val attrs = ch.lstat(fullPath)
+                buildRemoteEntry(ch, fullPath, name, attrs)
+            }
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    override suspend fun exists(relativePath: String): Boolean = stat(relativePath) != null
+
+    override suspend fun openInputStream(relativePath: String): InputStream =
+        withContext(Dispatchers.IO) {
+            val fullPath = combineRemotePath(options.basePath, relativePath)
+            val streamChannel = openSftpChannel()
+            try {
+                val raw = streamChannel.get(fullPath)
+                val closed = AtomicBoolean(false)
+                object : FilterInputStream(raw) {
+                    override fun close() {
+                        if (!closed.compareAndSet(false, true)) return
+                        try {
+                            super.close()
+                        } finally {
+                            runCatching { streamChannel.disconnect() }
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+                runCatching { streamChannel.disconnect() }
+                throw IOException(t.message ?: "Failed to read '$fullPath'", t)
+            }
+        }
+
+    override suspend fun openOutputStream(relativePath: String): OutputStream =
+        withContext(Dispatchers.IO) {
+            val fullPath = combineRemotePath(options.basePath, relativePath)
+            val streamChannel = openSftpChannel()
+            try {
+                val raw = streamChannel.put(fullPath, ChannelSftp.OVERWRITE)
+                val closed = AtomicBoolean(false)
+                object : FilterOutputStream(raw) {
+                    override fun write(b: ByteArray, off: Int, len: Int) {
+                        out.write(b, off, len)
+                    }
+
+                    override fun close() {
+                        if (!closed.compareAndSet(false, true)) return
+                        try {
+                            super.close()
+                        } finally {
+                            runCatching { streamChannel.disconnect() }
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+                runCatching { streamChannel.disconnect() }
+                throw IOException(t.message ?: "Failed to write '$fullPath'", t)
+            }
+        }
+
+    override suspend fun createFile(relativePath: String) {
+        openOutputStream(relativePath).use { }
+    }
+
+    override suspend fun createDirectory(relativePath: String) = withMetaChannel { ch ->
+        val fullPath = combineRemotePath(options.basePath, relativePath)
+        ch.mkdir(fullPath)
+    }
+
+    override suspend fun delete(relativePath: String) = withMetaChannel { ch ->
+        val fullPath = combineRemotePath(options.basePath, relativePath)
+        deleteRecursive(ch, fullPath)
+    }
+
+    private fun deleteRecursive(ch: ChannelSftp, fullPath: String) {
+        val attrs = ch.lstat(fullPath)
+        if (attrs.isDir && !attrs.isLink) {
+            val entries = ch.ls(fullPath)
+            for (item in entries) {
+                val entry = item as? ChannelSftp.LsEntry ?: continue
+                val name = entry.filename ?: continue
+                if (name == "." || name == "..") continue
+                val childPath = if (fullPath == "/") "/$name" else "$fullPath/$name"
+                deleteRecursive(ch, childPath)
+            }
+            ch.rmdir(fullPath)
+        } else {
+            ch.rm(fullPath)
+        }
+    }
+
+    override suspend fun rename(oldRelativePath: String, newRelativePath: String): Boolean =
+        withMetaChannel { ch ->
+            val oldFull = combineRemotePath(options.basePath, oldRelativePath)
+            val newFull = combineRemotePath(options.basePath, newRelativePath)
+            try {
+                ch.rename(oldFull, newFull)
+                true
+            } catch (_: SftpException) {
+                false
+            }
+        }
+
+    override suspend fun diskUsage(relativePath: String): DiskUsage? = withContext(Dispatchers.IO) {
+        runCatching {
+            withMetaChannel { ch ->
+                val fullPath = combineRemotePath(options.basePath, relativePath)
+                val vfs = ch.statVFS(fullPath)
+                val blockSize = vfs.fragmentSize.takeIf { it > 0L } ?: vfs.blockSize
+                val total = vfs.blocks * blockSize
+                val used = (vfs.blocks - vfs.freeBlocks).coerceAtLeast(0L) * blockSize
+                if (total > 0L) DiskUsage(usedBytes = used, totalBytes = total) else null
+            }
+        }.getOrNull()
+    }
+
+    override suspend fun chmod(relativePath: String, mode: Int, recursive: Boolean) =
+        withMetaChannel { ch ->
+            val fullPath = combineRemotePath(options.basePath, relativePath)
+            chmodInternal(ch, fullPath, mode and 0xFFF, recursive)
+        }
+
+    private fun chmodInternal(ch: ChannelSftp, fullPath: String, mode: Int, recursive: Boolean) {
+        val attrs = ch.lstat(fullPath)
+        if (!attrs.isLink) {
+            ch.chmod(mode, fullPath)
+        }
+        if (recursive && attrs.isDir && !attrs.isLink) {
+            val entries = ch.ls(fullPath)
+            for (item in entries) {
+                val entry = item as? ChannelSftp.LsEntry ?: continue
+                val name = entry.filename ?: continue
+                if (name == "." || name == "..") continue
+                val childPath = if (fullPath == "/") "/$name" else "$fullPath/$name"
+                chmodInternal(ch, childPath, mode, true)
+            }
+        }
+    }
+
+    override suspend fun readLink(relativePath: String): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            withMetaChannel { ch ->
+                val fullPath = combineRemotePath(options.basePath, relativePath)
+                ch.readlink(fullPath)
+            }
+        }.getOrNull()
+    }
+
+    override suspend fun createSymlink(linkRelativePath: String, targetPath: String) =
+        withMetaChannel { ch ->
+            val linkFull = combineRemotePath(options.basePath, linkRelativePath)
+            ch.symlink(targetPath, linkFull)
+        }
+
+    override fun close() {
+        runCatching { metaChannel?.disconnect() }
+        metaChannel = null
+        closeSessionInternal()
+    }
+
+    private fun closeSessionInternal() {
+        runCatching { session?.disconnect() }
+        session = null
+    }
+
+    private fun buildRemoteEntry(
+        ch: ChannelSftp,
+        fullPath: String,
+        name: String,
+        attrs: SftpATTRS
+    ): RemoteEntry {
+        var isDir = attrs.isDir
+        var symlinkTarget: String? = null
+        var broken = false
+        if (attrs.isLink) {
+            symlinkTarget = runCatching { ch.readlink(fullPath) }.getOrNull()
+            val targetAttrs = runCatching { ch.stat(fullPath) }.getOrNull()
+            if (targetAttrs == null) {
+                broken = true
+            } else {
+                isDir = targetAttrs.isDir
+            }
+        }
+        return RemoteEntry(
+            name = name,
+            isDirectory = isDir,
+            size = if (isDir) 0L else attrs.size.coerceAtLeast(0L),
+            lastModified = attrs.mTime.toLong() * 1000L,
+            mode = attrs.permissions,
+            owner = "${attrs.uId}:${attrs.gId}",
+            symlinkTarget = symlinkTarget,
+            isBrokenSymlink = broken
+        )
+    }
+}

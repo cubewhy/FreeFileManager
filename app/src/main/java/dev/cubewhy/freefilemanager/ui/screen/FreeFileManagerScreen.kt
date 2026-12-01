@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
@@ -54,9 +55,9 @@ import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.More
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SdStorage
@@ -138,8 +139,10 @@ import dev.cubewhy.freefilemanager.ui.components.HistoryBookmarksBottomSheet
 import dev.cubewhy.freefilemanager.ui.components.OpenWithDialog
 import dev.cubewhy.freefilemanager.ui.components.PredictiveBackContainer
 import dev.cubewhy.freefilemanager.ui.components.QuickSheetTab
+import dev.cubewhy.freefilemanager.ui.components.RemoteStorageDialog
 import dev.cubewhy.freefilemanager.ui.components.RenameDialog
 import dev.cubewhy.freefilemanager.ui.components.SortDialog
+import dev.cubewhy.freefilemanager.ui.components.SshAuthDialog
 import dev.cubewhy.freefilemanager.ui.components.TaskProgressDialog
 import dev.cubewhy.freefilemanager.ui.state.FileDialogState
 import dev.cubewhy.freefilemanager.ui.state.FileManagerViewModel
@@ -177,6 +180,7 @@ fun FreeFileManagerScreen(
     val rightListState = if (uiState.rightPane.instanceId == 0) listStateA else listStateB
 
     val pendingArchivePassword by viewModel.pendingArchivePassword.collectAsState()
+    val sshAuthSession by viewModel.sshAuthSession.collectAsState()
 
     val grantExternalVolumeLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -402,16 +406,32 @@ fun FreeFileManagerScreen(
                                     expanded = drawerMenuExpanded,
                                     onDismissRequest = { drawerMenuExpanded = false }
                                 ) {
-                                    DropdownMenuItem(
-                                        leadingIcon = {
-                                            Icon(Icons.Default.Usb, contentDescription = null)
-                                        },
-                                        text = { Text(stringResource(R.string.action_mount_external)) },
-                                        onClick = {
-                                            drawerMenuExpanded = false
-                                            mountExternalLauncher.launch(null)
-                                        }
-                                    )
+                                    DropdownMenu(
+                                        expanded = drawerMenuExpanded,
+                                        onDismissRequest = { drawerMenuExpanded = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            leadingIcon = {
+                                                Icon(Icons.Default.Usb, contentDescription = null)
+                                            },
+                                            text = { Text(stringResource(R.string.action_mount_external)) },
+                                            onClick = {
+                                                drawerMenuExpanded = false
+                                                mountExternalLauncher.launch(null)
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            leadingIcon = {
+                                                Icon(Icons.Default.CloudQueue, contentDescription = null)
+                                            },
+                                            text = { Text(stringResource(R.string.action_add_remote_storage)) },
+                                            onClick = {
+                                                drawerMenuExpanded = false
+                                                scope.launch { drawerState.close() }
+                                                viewModel.openDialog(FileDialogState.RemoteStorageEditor(null))
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -589,6 +609,65 @@ fun FreeFileManagerScreen(
                                     },
                                     onClick = {
                                         viewModel.navigate(uiState.activePane, storage.rootVfsUri)
+                                        scope.launch { drawerState.close() }
+                                    }
+                                )
+                            }
+                        }
+
+
+                        if (uiState.remoteStorages.isNotEmpty()) {
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                            Text(
+                                text = stringResource(R.string.drawer_remote_storage_section),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                            )
+                            uiState.remoteStorages.forEach { remote ->
+                                NavigationDrawerItem(
+                                    icon = {
+                                        Icon(
+                                            imageVector = viewModel.remoteProtocolRegistry.findById(remote.protocolId)?.icon ?: Icons.Default.CloudQueue,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    label = {
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            Text(
+                                                text = remote.displayName,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = remote.subtitle,
+                                                fontSize = 10.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    },
+                                    badge = {
+                                        IconButton(
+                                            onClick = {
+                                                scope.launch { drawerState.close() }
+                                                viewModel.openDialog(
+                                                    FileDialogState.RemoteStorageEditor(remote)
+                                                )
+                                            },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Edit,
+                                                contentDescription = stringResource(R.string.dialog_remote_edit_title),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    },
+                                    selected = false,
+                                    onClick = {
+                                        viewModel.navigate(uiState.activePane, remote.rootVfsUri)
                                         scope.launch { drawerState.close() }
                                     }
                                 )
@@ -1383,6 +1462,7 @@ fun FreeFileManagerScreen(
         }
     }
 
+    val visibleSshAuth = sshAuthSession?.takeIf { it.isVisible }
     val archivePasswordPrompt = pendingArchivePassword
     val conflict = pendingConflict
     if (archivePasswordPrompt != null) {
@@ -1397,7 +1477,7 @@ fun FreeFileManagerScreen(
             onDecision = { viewModel.submitConflictDecision(it) },
             onCancelTask = { viewModel.cancelCurrentTask() }
         )
-    } else {
+    } else if (visibleSshAuth == null) {
         val visibleTask = activeTask?.takeIf { !it.isHidden }
         if (visibleTask != null) {
             TaskProgressDialog(
@@ -1538,6 +1618,27 @@ fun FreeFileManagerScreen(
             current = uiState.sortMode,
             onDismiss = { viewModel.dismissDialog() },
             onSelect = { viewModel.setSortMode(it) }
+        )
+
+        is FileDialogState.RemoteStorageEditor -> RemoteStorageDialog(
+            initial = dialog.editing,
+            registry = viewModel.remoteProtocolRegistry,
+            onDismiss = { viewModel.dismissDialog() },
+            onTestConnection = { config -> viewModel.testRemoteStorage(config) },
+            onSave = { config -> viewModel.saveRemoteStorage(config) },
+            onDelete = if (dialog.editing != null) {
+                { config -> viewModel.removeRemoteStorage(config) }
+            } else {
+                null
+            }
+        )
+    }
+
+    if (visibleSshAuth != null) {
+        SshAuthDialog(
+            state = visibleSshAuth,
+            onSubmitChallenge = { viewModel.submitSshAuthChallenge(it) },
+            onCancel = { viewModel.cancelSshAuth() }
         )
     }
 }

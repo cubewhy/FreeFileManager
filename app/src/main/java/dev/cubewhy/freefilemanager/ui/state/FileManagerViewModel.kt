@@ -62,6 +62,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import androidx.core.content.edit
+import dev.cubewhy.freefilemanager.vfs.remote.RemoteProtocolRegistry
+import dev.cubewhy.freefilemanager.vfs.remote.RemoteStorageConfig
+import dev.cubewhy.freefilemanager.vfs.remote.RemoteStorageStore
+import dev.cubewhy.freefilemanager.vfs.remote.RemoteVfsProvider
+import dev.cubewhy.freefilemanager.vfs.remote.SshAuthCancelledException
+import dev.cubewhy.freefilemanager.vfs.remote.SshAuthInteractionManager
 
 enum class PaneSide {
     LEFT, RIGHT;
@@ -124,6 +130,7 @@ sealed interface FileDialogState {
         val initialTargetPath: String = "",
         val initialLinkName: String = ""
     ) : FileDialogState
+    data class RemoteStorageEditor(val editing: RemoteStorageConfig? = null) : FileDialogState
 }
 
 data class FileManagerUiState(
@@ -153,7 +160,8 @@ data class FileManagerUiState(
     val quickSheetInitialTab: QuickSheetTab = QuickSheetTab.HISTORY,
     val quickSheetPreselectedBookmark: VfsUri? = null,
     val lastQuickSheetTab: QuickSheetTab = QuickSheetTab.HISTORY,
-    val detectedExternalStorages: List<DetectedExternalStorage> = emptyList()
+    val detectedExternalStorages: List<DetectedExternalStorage> = emptyList(),
+    val remoteStorages: List<RemoteStorageConfig> = emptyList()
 ) {
     fun paneState(side: PaneSide): PaneState = if (side == PaneSide.LEFT) leftPane else rightPane
     val activePaneState: PaneState get() = paneState(activePane)
@@ -183,6 +191,15 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         store = EditorSessionStore(application)
     )
     private val externalStorageMonitor = ExternalStorageMonitor(application)
+
+    val remoteProtocolRegistry = RemoteProtocolRegistry.createDefault()
+    private val remoteStorageStore = RemoteStorageStore(application, remoteProtocolRegistry)
+    private val remoteVfsProvider = RemoteVfsProvider(
+        store = remoteStorageStore,
+        registry = remoteProtocolRegistry,
+        cacheDir = application.cacheDir
+    )
+
     private val bookmarkPrefs =
         application.getSharedPreferences("ffm_bookmarks", Context.MODE_PRIVATE)
 
@@ -209,6 +226,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         vfsManager.register(LocalVfsProvider(backendManager))
         vfsManager.register(ArchiveVfsProvider(vfsManager, archiveRegistry, application.cacheDir))
         vfsManager.register(SafVfsProvider(application))
+        vfsManager.register(remoteVfsProvider)
 
         fileOpenerRegistry.register(TextEditorOpener)
         fileOpenerRegistry.register(HexViewerOpener)
@@ -247,7 +265,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 bookmarks = loadBookmarks(),
                 mountedStorages = mountedStorageStore.load(),
                 searchHistory = searchHistoryStore.load(),
-                navigationHistory = loadNavigationHistory()
+                navigationHistory = loadNavigationHistory(),
+                remoteStorages = remoteStorageStore.load(),
             )
         )
         uiState = _uiState.asStateFlow()
@@ -400,6 +419,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         val targetUri = when {
             trimmed.contains("://") -> VfsUri.parse(trimmed)
             trimmed == "~" -> VfsUri.local(storageRoot)
+            RemoteVfsProvider.tryResolveDisplayPath(trimmed, currentUri) != null ->
+                RemoteVfsProvider.tryResolveDisplayPath(trimmed, currentUri)!!
             trimmed.startsWith("~/") -> VfsUri.local("$storageRoot/${trimmed.removePrefix("~/")}")
             trimmed.startsWith("/") -> {
                 val normalized = java.io.File(trimmed).absolutePath
@@ -443,6 +464,65 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 }
             }
         }
+    }
+
+    suspend fun testRemoteStorage(config: RemoteStorageConfig): Result<Unit> = runCatching {
+        remoteVfsProvider.testConnection(config)
+    }
+
+    fun saveRemoteStorage(config: RemoteStorageConfig) {
+        val isNew = _uiState.value.remoteStorages.none { it.id == config.id }
+        dismissDialog()
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            remoteVfsProvider.invalidateClient(config.id)
+            val updated = remoteStorageStore.saveOrUpdate(config)
+            _uiState.update { it.copy(remoteStorages = updated) }
+            emitString(if (isNew) R.string.msg_remote_added else R.string.msg_remote_updated)
+            if (isNew) {
+                navigate(_uiState.value.activePane, config.rootVfsUri)
+            } else {
+                refreshAll(showSpinner = false)
+            }
+        }
+    }
+
+    fun removeRemoteStorage(config: RemoteStorageConfig) {
+        dismissDialog()
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            remoteVfsProvider.invalidateClient(config.id)
+            val updated = remoteStorageStore.remove(config.id)
+            val home = _uiState.value.homeUri
+            val leftRemoved = isUriUnderRemoteConfig(_uiState.value.leftPane.uri, config.id)
+            val rightRemoved = isUriUnderRemoteConfig(_uiState.value.rightPane.uri, config.id)
+
+            _uiState.update { state ->
+                state.copy(
+                    remoteStorages = updated,
+                    leftPane = if (leftRemoved) {
+                        state.leftPane.copy(
+                            uri = home,
+                            backStack = emptyList(),
+                            forwardStack = emptyList()
+                        )
+                    } else state.leftPane,
+                    rightPane = if (rightRemoved) {
+                        state.rightPane.copy(
+                            uri = home,
+                            backStack = emptyList(),
+                            forwardStack = emptyList()
+                        )
+                    } else state.rightPane
+                )
+            }
+            if (leftRemoved) refreshPane(PaneSide.LEFT, showSpinner = false)
+            if (rightRemoved) refreshPane(PaneSide.RIGHT, showSpinner = false)
+            emitString(R.string.msg_remote_removed)
+        }
+    }
+
+    private fun isUriUnderRemoteConfig(uri: VfsUri, configId: String): Boolean {
+        return uri.scheme == VfsUri.SCHEME_REMOTE &&
+                uri.path.substringBefore('/') == configId
     }
 
     fun emitStringMessage(resId: Int) = emitString(resId)
@@ -710,7 +790,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     )
                 }
             }.onFailure { err ->
-                if (err is ArchivePasswordCancelledException) {
+                if (err is ArchivePasswordCancelledException || err is SshAuthCancelledException) {
                     if (refreshTokens[side] != nextToken) return@onFailure
                     val pane = _uiState.value.paneState(side)
                     if (isNavigation && pane.uri == targetUri && pane.backStack.isNotEmpty()) {
@@ -1899,10 +1979,22 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         ArchivePasswordManager.cancelPrompt()
     }
 
+    val sshAuthSession = SshAuthInteractionManager.session
+
+    fun submitSshAuthChallenge(answers: Array<String>) {
+        SshAuthInteractionManager.submitChallenge(answers)
+    }
+
+    fun cancelSshAuth() {
+        SshAuthInteractionManager.cancelCurrent()
+    }
+
     override fun onCleared() {
+        remoteVfsProvider.closeAll()
         externalStorageMonitor.stopObserving()
         stopSearch()
         textEditorSession.persistNow()
+        SshAuthInteractionManager.cancelCurrent()
         ArchivePasswordManager.clearSession()
         backendManager.close()
         val cacheDir = getApplication<Application>().cacheDir
