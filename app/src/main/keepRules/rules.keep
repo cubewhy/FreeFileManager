@@ -38,21 +38,11 @@
 -keep class dev.cubewhy.freefilemanager.backend.IRootSearchCallback** { *; }
 -keep class dev.cubewhy.freefilemanager.backend.IRootSearchCancellation** { *; }
 
-#-keep class com.jcraft.jsch.** { *; }
-#-dontwarn com.jcraft.jsch.**
-#
-#-keep class com.hierynomus.** { *; }
-#-dontwarn com.hierynomus.**
-#
-#-keep class org.bouncycastle.** { *; }
-#-dontwarn org.bouncycastle.**
-#
-#-keep class org.apache.commons.net.** { *; }
-#-dontwarn org.apache.commons.net.**
-#
-#-dontwarn org.slf4j.**
-#-dontwarn javax.naming.**
-#-dontwarn javax.security.auth.kerberos.**
-#-dontwarn org.ietf.jgss.**
-#-dontwarn okhttp3.**
-#-dontwarn okio.**
+# MBassador expression language (not available on Android)
+-dontwarn javax.el.**
+-dontwarn net.engio.mbassy.dispatch.el.**
+
+# SMBJ GSSAPI / Kerberos authentication (not available on Android)
+-dontwarn org.ietf.jgss.**
+-dontwarn com.hierynomus.smbj.auth.SpnegoAuthenticator
+-dontwarn com.hierynomus.smbj.auth.GSSAuthenticationContext
