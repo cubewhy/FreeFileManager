@@ -279,6 +279,9 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 isShizukuAvailable = { _uiState.value.backendAvailability[BackendMode.SHIZUKU] == true },
                 onOpenAsArchive = { apkNode ->
                     closeViewer()
+                    if (_uiState.value.showSearch) {
+                        closeSearch()
+                    }
                     navigate(_uiState.value.activePane, VfsUri.archive(apkNode.uri))
                 }
             )
@@ -1685,14 +1688,18 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         dismissDialog()
         dismissContextSheet()
         when (opener) {
-            is NavigationOpener -> navigate(side, opener.targetUri(node))
+            is NavigationOpener -> {
+                if (_uiState.value.showSearch) {
+                    closeSearch()
+                }
+                navigate(side, opener.targetUri(node))
+            }
             is TextEditorFileOpener -> textEditorSession.openFile(node)
             is ViewerOpener -> _uiState.update {
                 it.copy(activeViewer = ActiveViewer(node, opener))
             }
         }
     }
-
     fun closeViewer() {
         _uiState.update { it.copy(activeViewer = null) }
         refreshAll(showSpinner = false)
@@ -2144,10 +2151,26 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun openSearchHit(hit: SearchHit) {
-        stopSearch()
         val side = _uiState.value.activePane
-        _uiState.update { it.copy(showSearch = false) }
-        onItemClick(side, hit.node)
+        val node = hit.node
+
+        if (node.isBrokenSymlink) {
+            emitString(R.string.msg_broken_symlink)
+            return
+        }
+
+        if (node.isDirectory || node.isParentEntry) {
+            closeSearch()
+            navigate(side, node.uri)
+            return
+        }
+
+        val opener = fileOpenerRegistry.findDefaultOpener(node)
+        if (opener != null) {
+            openWithOpener(side, node, opener)
+        } else {
+            _uiState.update { it.copy(dialog = FileDialogState.OpenWith(side, node)) }
+        }
     }
 
     val pendingArchivePassword = ArchivePasswordManager.pendingPrompt

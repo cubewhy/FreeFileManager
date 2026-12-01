@@ -1773,7 +1773,12 @@ fun FreeFileManagerScreen(
         }
 
         if (uiState.showSearch) {
-            PredictiveBackContainer(onBack = { viewModel.closeSearch() }) {
+            PredictiveBackContainer(
+                enabled = uiState.activeViewer == null &&
+                        !editorState.isVisible &&
+                        uiState.dialog == FileDialogState.None,
+                onBack = { viewModel.closeSearch() }
+            ) {
                 SearchScreen(
                     rootUri = uiState.activePaneState.uri,
                     includeHidden = uiState.showHidden,
