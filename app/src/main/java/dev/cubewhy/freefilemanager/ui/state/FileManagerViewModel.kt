@@ -62,6 +62,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import androidx.core.content.edit
+import dev.cubewhy.freefilemanager.util.ChecksumAlgorithm
+import dev.cubewhy.freefilemanager.util.ChecksumCalculator
+import dev.cubewhy.freefilemanager.util.ChecksumResult
 import dev.cubewhy.freefilemanager.vfs.remote.RemoteProtocolRegistry
 import dev.cubewhy.freefilemanager.vfs.remote.RemoteStorageConfig
 import dev.cubewhy.freefilemanager.vfs.remote.RemoteStorageStore
@@ -131,6 +134,7 @@ sealed interface FileDialogState {
         val initialLinkName: String = ""
     ) : FileDialogState
     data class RemoteStorageEditor(val editing: RemoteStorageConfig? = null) : FileDialogState
+    data class Checksum(val node: VfsNode) : FileDialogState
 }
 
 data class FileManagerUiState(
@@ -161,7 +165,8 @@ data class FileManagerUiState(
     val quickSheetPreselectedBookmark: VfsUri? = null,
     val lastQuickSheetTab: QuickSheetTab = QuickSheetTab.HISTORY,
     val detectedExternalStorages: List<DetectedExternalStorage> = emptyList(),
-    val remoteStorages: List<RemoteStorageConfig> = emptyList()
+    val remoteStorages: List<RemoteStorageConfig> = emptyList(),
+    val calculateChecksumRemotely: Boolean = true
 ) {
     fun paneState(side: PaneSide): PaneState = if (side == PaneSide.LEFT) leftPane else rightPane
     val activePaneState: PaneState get() = paneState(activePane)
@@ -267,6 +272,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 searchHistory = searchHistoryStore.load(),
                 navigationHistory = loadNavigationHistory(),
                 remoteStorages = remoteStorageStore.load(),
+                calculateChecksumRemotely = settingsPrefs.getBoolean(KEY_REMOTE_CHECKSUM, true)
             )
         )
         uiState = _uiState.asStateFlow()
@@ -281,6 +287,25 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         refreshAll()
 
         refreshDrawerDiskUsages()
+    }
+
+    fun setCalculateChecksumRemotely(enabled: Boolean) {
+        settingsPrefs.edit { putBoolean(KEY_REMOTE_CHECKSUM, enabled) }
+        _uiState.update { it.copy(calculateChecksumRemotely = enabled) }
+    }
+
+    suspend fun calculateChecksum(
+        node: VfsNode,
+        algorithm: ChecksumAlgorithm,
+        onProgress: (bytesRead: Long, totalBytes: Long) -> Unit
+    ): ChecksumResult {
+        return ChecksumCalculator.calculate(
+            vfsManager = vfsManager,
+            node = node,
+            algorithm = algorithm,
+            preferRemote = _uiState.value.calculateChecksumRemotely,
+            onProgress = onProgress
+        )
     }
 
     fun handleExternalIntent(intent: android.content.Intent?) {
@@ -1886,7 +1911,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun setCurrentAsHome() {
         val uri = _uiState.value.activePaneState.uri
-        settingsPrefs.edit().putString(KEY_HOME_URI, uri.toUriString()).apply()
+        settingsPrefs.edit { putString(KEY_HOME_URI, uri.toUriString()) }
         _uiState.update { it.copy(homeUri = uri) }
         emitString(R.string.msg_home_updated)
     }
@@ -2008,5 +2033,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         private const val KEY_HOME_URI = "home_uri"
         private const val KEY_NAV_HISTORY = "nav_history"
         private const val KEY_QUICK_SHEET_TAB = "quick_sheet_tab"
+        private const val KEY_REMOTE_CHECKSUM = "calculate_checksum_remotely"
     }
 }

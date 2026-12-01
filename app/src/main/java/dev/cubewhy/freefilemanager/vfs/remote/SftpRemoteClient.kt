@@ -1,5 +1,6 @@
 package dev.cubewhy.freefilemanager.vfs.remote
 
+import com.jcraft.jsch.ChannelExec
 import com.jcraft.jsch.ChannelSftp
 import com.jcraft.jsch.JSch
 import com.jcraft.jsch.Session
@@ -7,12 +8,16 @@ import com.jcraft.jsch.SftpATTRS
 import com.jcraft.jsch.SftpException
 import com.jcraft.jsch.UIKeyboardInteractive
 import com.jcraft.jsch.UserInfo
+import dev.cubewhy.freefilemanager.util.ChecksumAlgorithm
 import dev.cubewhy.freefilemanager.vfs.DiskUsage
 import dev.cubewhy.freefilemanager.vfs.remote.protocols.SftpAuth
 import dev.cubewhy.freefilemanager.vfs.remote.protocols.SftpOptions
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -20,12 +25,13 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.FilterInputStream
 import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.util.Properties
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -389,6 +395,124 @@ class SftpRemoteClient(private val displayName: String, private val options: Sft
             val linkFull = combineRemotePath(options.basePath, linkRelativePath)
             ch.symlink(targetPath, linkFull)
         }
+
+    override suspend fun calculateChecksum(
+        relativePath: String,
+        algorithm: ChecksumAlgorithm
+    ): String? = withContext(Dispatchers.IO) {
+        val fullPath = combineRemotePath(options.basePath, relativePath)
+        val command = buildRemoteChecksumCommand(fullPath, algorithm)
+
+        repeat(2) { attempt ->
+            var channel: ChannelExec? = null
+            var cancellationHandle: DisposableHandle? = null
+            try {
+                val activeSession = ensureSession()
+                val execChannel = activeSession.openChannel("exec") as ChannelExec
+                channel = execChannel
+                execChannel.setCommand(command)
+                execChannel.setInputStream(null)
+                execChannel.setErrStream(null)
+
+                val stdout = execChannel.inputStream
+                cancellationHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+                    if (cause is CancellationException) {
+                        runCatching { execChannel.disconnect() }
+                    }
+                }
+
+                execChannel.connect(15_000)
+
+                val output = ByteArrayOutputStream()
+                val buffer = ByteArray(1024)
+                while (true) {
+                    val read = stdout.read(buffer)
+                    if (read == -1) break
+                    if (output.size() < 4096) {
+                        output.write(buffer, 0, minOf(read, 4096 - output.size()))
+                    }
+                }
+
+                val deadline = System.currentTimeMillis() + 2_000L
+                while (!execChannel.isClosed && System.currentTimeMillis() < deadline) {
+                    delay(10.milliseconds)
+                }
+
+                if (execChannel.exitStatus != 0) {
+                    return@withContext null
+                }
+
+                val rawOutput = output.toString(Charsets.UTF_8.name())
+                return@withContext parseRemoteChecksumOutput(rawOutput, algorithm)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e.hasCause<SshAuthCancelledException>()) {
+                    throw e as? IOException ?: SshAuthCancelledException()
+                }
+                if (session?.isConnected != true && attempt == 0) {
+                    sessionMutex.withLock { closeSessionInternal() }
+                } else {
+                    return@withContext null
+                }
+            } finally {
+                cancellationHandle?.dispose()
+                runCatching { channel?.disconnect() }
+            }
+        }
+        null
+    }
+
+    private fun buildRemoteChecksumCommand(
+        fullPath: String,
+        algorithm: ChecksumAlgorithm
+    ): String {
+        val quoted = "'" + fullPath.replace("'", "'\"'\"'") + "'"
+        return when (algorithm) {
+            ChecksumAlgorithm.MD5 ->
+                "if command -v md5sum >/dev/null 2>&1; then md5sum $quoted 2>/dev/null; " +
+                        "elif command -v md5 >/dev/null 2>&1; then md5 -q $quoted 2>/dev/null; " +
+                        "else exit 127; fi"
+
+            ChecksumAlgorithm.SHA1 ->
+                "if command -v sha1sum >/dev/null 2>&1; then sha1sum $quoted 2>/dev/null; " +
+                        "elif command -v shasum >/dev/null 2>&1; then shasum -a 1 $quoted 2>/dev/null; " +
+                        "else exit 127; fi"
+
+            ChecksumAlgorithm.SHA256 ->
+                "if command -v sha256sum >/dev/null 2>&1; then sha256sum $quoted 2>/dev/null; " +
+                        "elif command -v shasum >/dev/null 2>&1; then shasum -a 256 $quoted 2>/dev/null; " +
+                        "else exit 127; fi"
+
+            ChecksumAlgorithm.SHA512 ->
+                "if command -v sha512sum >/dev/null 2>&1; then sha512sum $quoted 2>/dev/null; " +
+                        "elif command -v shasum >/dev/null 2>&1; then shasum -a 512 $quoted 2>/dev/null; " +
+                        "else exit 127; fi"
+        }
+    }
+
+    private fun parseRemoteChecksumOutput(
+        output: String,
+        algorithm: ChecksumAlgorithm
+    ): String? {
+        val lines = output.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toList()
+        for (line in lines.asReversed()) {
+            val token = line
+                .removePrefix("\\")
+                .substringBefore(' ')
+                .substringBefore('\t')
+                .trim()
+            if (token.length == algorithm.hexLength &&
+                token.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+            ) {
+                return token.lowercase(Locale.US)
+            }
+        }
+        return null
+    }
 
     override fun close() {
         runCatching { metaChannel?.disconnect() }

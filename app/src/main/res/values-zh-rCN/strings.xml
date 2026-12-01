@@ -415,4 +415,22 @@
     <string name="msg_remote_removed">已移除远程存储</string>
     <string name="ssh_auth_title">SSH 身份验证</string>
     <string name="ssh_auth_waiting">等待验证完成…</string>
+    <string name="action_checksum">校验和</string>
+    <string name="action_close">关闭</string>
+    <string name="dialog_checksum_title">校验和</string>
+    <string name="checksum_calculate">计算</string>
+    <string name="checksum_retry">重试</string>
+    <string name="checksum_remote_badge">远端</string>
+    <string name="checksum_failed">计算校验和失败</string>
+    <string name="checksum_expected_label">预期哈希值</string>
+    <string name="checksum_expected_hint">粘贴 MD5、SHA-1、SHA-256 或 SHA-512</string>
+    <string name="checksum_clear">清空</string>
+    <string name="checksum_verify_match">与 %1$s 匹配</string>
+    <string name="checksum_verify_mismatch">与 %1$s 不匹配</string>
+    <string name="checksum_verify_pending">检测到 %1$s，请计算以校验</string>
+    <string name="checksum_verify_invalid_format">哈希格式无效（应为 32、40、64 或 128 位十六进制字符）</string>
+    <string name="msg_checksum_copied">已复制 %1$s 到剪贴板</string>
+    <string name="settings_checksum_section">校验和</string>
+    <string name="settings_remote_checksum_title">可用时在远端计算校验和</string>
+    <string name="settings_remote_checksum_desc">在 SSH 连接中优先调用远端 coreutils（如 sha256sum）以节省流量，不可用时自动回退到本地计算。</string>
 </resources>

@@ -180,6 +180,14 @@ class RemoteVfsProvider(
         return VfsUri.remote(parsed.configId, childRel)
     }
 
+    override suspend fun calculateRemoteChecksum(
+        uri: VfsUri,
+        algorithm: dev.cubewhy.freefilemanager.util.ChecksumAlgorithm
+    ): String? {
+        val parsed = parse(uri)
+        return clientFor(parsed.configId).calculateChecksum(parsed.relativePath, algorithm)
+    }
+
     private fun RemoteEntry.toVfsNode(uri: VfsUri): VfsNode = VfsNode(
         uri = uri,
         name = name,

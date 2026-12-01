@@ -39,6 +39,11 @@ interface VfsProvider {
     suspend fun createSymlink(parent: VfsUri, linkName: String, targetPath: String): VfsUri {
         throw UnsupportedOperationException("Symbolic links are not supported on this filesystem")
     }
+
+    suspend fun calculateRemoteChecksum(
+        uri: VfsUri,
+        algorithm: dev.cubewhy.freefilemanager.util.ChecksumAlgorithm
+    ): String? = null
 }
 
 class VfsManager {
@@ -75,30 +80,6 @@ class VfsManager {
 
     fun resolve(parent: VfsUri, childName: String): VfsUri =
         providerFor(parent).resolve(parent, childName)
-
-    suspend fun readText(uri: VfsUri): String = withContext(Dispatchers.IO) {
-        openInputStream(uri).bufferedReader().use { it.readText() }
-    }
-
-    suspend fun writeText(uri: VfsUri, content: String) = withContext(Dispatchers.IO) {
-        openOutputStream(uri).bufferedWriter().use { it.write(content) }
-    }
-
-    suspend fun readBytes(uri: VfsUri, maxBytes: Int): Pair<ByteArray, Boolean> =
-        withContext(Dispatchers.IO) {
-            openInputStream(uri).use { input ->
-                val buffer = ByteArray(maxBytes + 1)
-                var total = 0
-                while (total < buffer.size) {
-                    val read = input.read(buffer, total, buffer.size - total)
-                    if (read == -1) break
-                    total += read
-                }
-                val truncated = total > maxBytes
-                val actualSize = minOf(total, maxBytes)
-                buffer.copyOf(actualSize) to truncated
-            }
-        }
 
     suspend fun copy(source: VfsNode, targetDir: VfsUri): Unit = withContext(Dispatchers.IO) {
         val targetProvider = providerFor(targetDir)
@@ -727,4 +708,9 @@ class VfsManager {
             )
         }
     }
+
+    suspend fun calculateRemoteChecksum(
+        uri: VfsUri,
+        algorithm: dev.cubewhy.freefilemanager.util.ChecksumAlgorithm
+    ): String? = providerFor(uri).calculateRemoteChecksum(uri, algorithm)
 }

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Link
@@ -87,6 +88,7 @@ fun FileContextBottomSheet(
     onPermissions: () -> Unit,
     onToggleBookmark: () -> Unit,
     onShare: () -> Unit,
+    onChecksum: () -> Unit,
     onGoToTarget: () -> Unit,
     onCreateSymlink: () -> Unit,
     onCreateSymlinkCustom: () -> Unit
@@ -251,6 +253,11 @@ fun FileContextBottomSheet(
                         icon = Icons.Default.Share,
                         label = stringResource(R.string.action_share),
                         onClick = onShare
+                    )
+                    SheetActionItem(
+                        icon = Icons.Default.Fingerprint,
+                        label = stringResource(R.string.action_checksum),
+                        onClick = onChecksum
                     )
                 }
                 if (node.isSymlink && !node.isBrokenSymlink) {

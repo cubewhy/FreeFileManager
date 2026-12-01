@@ -126,6 +126,7 @@ import dev.cubewhy.freefilemanager.R
 import dev.cubewhy.freefilemanager.task.ActiveTaskState
 import dev.cubewhy.freefilemanager.task.FileTaskManager
 import dev.cubewhy.freefilemanager.ui.components.ArchivePasswordDialog
+import dev.cubewhy.freefilemanager.ui.components.ChecksumDialog
 import dev.cubewhy.freefilemanager.ui.components.ChmodDialog
 import dev.cubewhy.freefilemanager.ui.components.CompressDialog
 import dev.cubewhy.freefilemanager.ui.components.ConfirmDeleteDialog
@@ -1408,7 +1409,9 @@ fun FreeFileManagerScreen(
                 SettingsScreen(
                     selectedMode = uiState.backendMode,
                     availability = uiState.backendAvailability,
+                    calculateChecksumRemotely = uiState.calculateChecksumRemotely,
                     onSelectMode = { viewModel.selectBackendMode(it) },
+                    onToggleRemoteChecksum = { viewModel.setCalculateChecksumRemotely(it) },
                     onBack = { viewModel.closeSettings() }
                 )
             }
@@ -1529,6 +1532,9 @@ fun FreeFileManagerScreen(
                 viewModel.toggleBookmark(sheet.node)
             },
             onShare = { viewModel.shareNode(sheet.node) },
+            onChecksum = {
+                viewModel.openDialog(FileDialogState.Checksum(sheet.node))
+            },
             onGoToTarget = { viewModel.navigateToSymlinkTarget(sheet.pane, sheet.node) },
             onCreateSymlink = {
                 viewModel.createSymlinkToOppositePane(sheet.pane, sheet.node)
@@ -1630,6 +1636,19 @@ fun FreeFileManagerScreen(
                 { config -> viewModel.removeRemoteStorage(config) }
             } else {
                 null
+            }
+        )
+
+        is FileDialogState.Checksum -> ChecksumDialog(
+            node = dialog.node,
+            onCalculate = { algorithm, onProgress ->
+                viewModel.calculateChecksum(dialog.node, algorithm, onProgress)
+            },
+            onDismiss = { viewModel.dismissDialog() },
+            onCopied = { algorithm ->
+                viewModel.emitMessage(
+                    context.getString(R.string.msg_checksum_copied, algorithm.displayName)
+                )
             }
         )
     }

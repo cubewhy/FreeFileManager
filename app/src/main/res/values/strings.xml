@@ -415,4 +415,22 @@
     <string name="msg_remote_removed">Remote storage removed</string>
     <string name="ssh_auth_title">SSH Authentication</string>
     <string name="ssh_auth_waiting">Waiting for verification…</string>
+    <string name="action_checksum">Checksum</string>
+    <string name="action_close">Close</string>
+    <string name="dialog_checksum_title">Checksum</string>
+    <string name="checksum_calculate">Calculate</string>
+    <string name="checksum_retry">Retry</string>
+    <string name="checksum_remote_badge">Remote</string>
+    <string name="checksum_failed">Failed to calculate checksum</string>
+    <string name="checksum_expected_label">Expected hash</string>
+    <string name="checksum_expected_hint">Paste MD5, SHA-1, SHA-256, or SHA-512</string>
+    <string name="checksum_clear">Clear</string>
+    <string name="checksum_verify_match">Matches %1$s</string>
+    <string name="checksum_verify_mismatch">Does not match %1$s</string>
+    <string name="checksum_verify_pending">%1$s detected — calculate to verify</string>
+    <string name="checksum_verify_invalid_format">Invalid hash format (expected 32, 40, 64, or 128 hex chars)</string>
+    <string name="msg_checksum_copied">%1$s copied to clipboard</string>
+    <string name="settings_checksum_section">Checksum</string>
+    <string name="settings_remote_checksum_title">Calculate checksum remotely if available</string>
+    <string name="settings_remote_checksum_desc">Run remote checksum commands (e.g. sha256sum) over SSH to save bandwidth, falling back to local calculation if unavailable.</string>
 </resources>

@@ -38,6 +38,11 @@ interface RemoteClient : Closeable {
     suspend fun createSymlink(linkRelativePath: String, targetPath: String) {
         throw UnsupportedOperationException("Symbolic links are not supported on this protocol")
     }
+
+    suspend fun calculateChecksum(
+        relativePath: String,
+        algorithm: dev.cubewhy.freefilemanager.util.ChecksumAlgorithm
+    ): String? = null
 }
 
 internal fun combineRemotePath(basePath: String, relativePath: String): String {
