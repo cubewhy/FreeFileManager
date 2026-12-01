@@ -14,6 +14,8 @@ The file manager, you've already known.
 - Root/Shizuku support
 - Bookmarks
 - External mounts support
+- FTP/FTPS/SFTP/WebDAV support
+- Checksum calculator
 
 If you enjoy this software, please share it with your friends!
 
