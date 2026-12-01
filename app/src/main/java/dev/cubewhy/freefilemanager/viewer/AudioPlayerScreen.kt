@@ -422,7 +422,9 @@ private suspend fun prepareAudioSession(
     } else {
         val dir = File(cacheDir, "audio_preview").apply { mkdirs() }
         val ext = node.name.substringAfterLast('.', "").takeIf { it.isNotBlank() }?.let { ".$it" }.orEmpty()
-        val cached = File.createTempFile("audio_", ext, dir)
+        val cached = withContext(Dispatchers.IO) {
+            File.createTempFile("audio_", ext, dir)
+        }
         vfsManager.openInputStream(node.uri).use { input ->
             FileOutputStream(cached).use { output -> input.copyTo(output) }
         }
