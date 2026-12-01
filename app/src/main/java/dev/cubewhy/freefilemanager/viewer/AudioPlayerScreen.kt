@@ -71,6 +71,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
+import kotlin.time.Duration.Companion.milliseconds
 
 private data class AudioTrackInfo(
     val title: String,
@@ -140,7 +141,7 @@ fun AudioPlayerScreen(
             if (!isSeeking) {
                 runCatching { positionMs = player.currentPosition }
             }
-            delay(200L)
+            delay(200L.milliseconds)
         }
     }
 
@@ -159,7 +160,6 @@ fun AudioPlayerScreen(
     }
 
     fun applySpeed(player: MediaPlayer, speed: Float) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
         val wasPlaying = player.isPlaying
         runCatching {
             player.playbackParams = player.playbackParams.setSpeed(speed)
