@@ -43,6 +43,17 @@ interface RemoteClient : Closeable {
         relativePath: String,
         algorithm: dev.cubewhy.freefilemanager.util.ChecksumAlgorithm
     ): String? = null
+
+    /**
+     * Copy using the protocol
+     *
+     * Return true when success, return false when unsupported
+     * */
+    suspend fun copyServerSide(
+        sourceRelativePath: String,
+        destinationRelativePath: String,
+        recursive: Boolean = false
+    ): Boolean = false
 }
 
 internal fun combineRemotePath(basePath: String, relativePath: String): String {

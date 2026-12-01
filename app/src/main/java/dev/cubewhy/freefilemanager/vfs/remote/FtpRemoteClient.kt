@@ -297,6 +297,27 @@ class FtpRemoteClient private constructor(
             client.rename(oldFull, newFull)
         }
 
+    override suspend fun copyServerSide(
+        sourceRelativePath: String,
+        destinationRelativePath: String,
+        recursive: Boolean
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (recursive) return@withContext false
+        runCatching {
+            withControl { client ->
+                val srcFull = combineRemotePath(basePath, sourceRelativePath)
+                val dstFull = combineRemotePath(basePath, destinationRelativePath)
+                client.sendCommand("SITE CPFR", srcFull)
+                if (!FTPReply.isPositiveIntermediate(client.replyCode)) {
+                    false
+                } else {
+                    client.sendCommand("SITE CPTO", dstFull)
+                    FTPReply.isPositiveCompletion(client.replyCode)
+                }
+            }
+        }.getOrDefault(false)
+    }
+
     override fun close() {
         safeDisconnect(controlClient)
         controlClient = null

@@ -140,6 +140,23 @@ class RemoteVfsProvider(
         return clientFor(src.configId).rename(src.relativePath, dstRel)
     }
 
+    override suspend fun copyDirect(
+        source: VfsUri,
+        targetParent: VfsUri,
+        newName: String,
+        recursive: Boolean
+    ): Boolean {
+        val src = parse(source)
+        val dstParent = parse(targetParent)
+        if (src.configId != dstParent.configId) return false
+        val dstRel = if (dstParent.relativePath.isEmpty()) {
+            newName
+        } else {
+            "${dstParent.relativePath}/$newName"
+        }
+        return clientFor(src.configId).copyServerSide(src.relativePath, dstRel, recursive)
+    }
+
     override suspend fun chmod(uri: VfsUri, mode: Int, recursive: Boolean) {
         val parsed = parse(uri)
         clientFor(parsed.configId).chmod(parsed.relativePath, mode, recursive)

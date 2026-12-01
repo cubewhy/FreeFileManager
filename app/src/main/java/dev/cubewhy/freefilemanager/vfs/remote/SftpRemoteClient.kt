@@ -514,6 +514,58 @@ class SftpRemoteClient(private val displayName: String, private val options: Sft
         return null
     }
 
+    override suspend fun copyServerSide(
+        sourceRelativePath: String,
+        destinationRelativePath: String,
+        recursive: Boolean
+    ): Boolean = withContext(Dispatchers.IO) {
+        val sourceFull = combineRemotePath(options.basePath, sourceRelativePath)
+        val destFull = combineRemotePath(options.basePath, destinationRelativePath)
+        val flag = if (recursive) "-r " else ""
+        val command = "cp ${flag}-- ${shellQuote(sourceFull)} ${shellQuote(destFull)} 2>/dev/null"
+
+        repeat(2) { attempt ->
+            var channel: ChannelExec? = null
+            try {
+                val activeSession = ensureSession()
+                val execChannel = activeSession.openChannel("exec") as ChannelExec
+                channel = execChannel
+                execChannel.setCommand(command)
+                execChannel.setInputStream(null)
+                execChannel.setErrStream(null)
+
+                val stdout = execChannel.inputStream
+                execChannel.connect(15_000)
+
+                val buffer = ByteArray(1024)
+                while (stdout.read(buffer) != -1) { /* discard */ }
+
+                val deadline = System.currentTimeMillis() + 5_000L
+                while (!execChannel.isClosed && System.currentTimeMillis() < deadline) {
+                    delay(10.milliseconds)
+                }
+                return@withContext execChannel.exitStatus == 0
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e.hasCause<SshAuthCancelledException>()) {
+                    throw e as? IOException ?: SshAuthCancelledException()
+                }
+                if (session?.isConnected != true && attempt == 0) {
+                    sessionMutex.withLock { closeSessionInternal() }
+                } else {
+                    return@withContext false
+                }
+            } finally {
+                runCatching { channel?.disconnect() }
+            }
+        }
+        false
+    }
+
+    private fun shellQuote(value: String): String =
+        "'" + value.replace("'", "'\"'\"'") + "'"
+
     override fun close() {
         runCatching { metaChannel?.disconnect() }
         metaChannel = null

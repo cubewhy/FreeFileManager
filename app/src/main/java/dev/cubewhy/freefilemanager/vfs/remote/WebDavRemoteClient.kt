@@ -483,6 +483,24 @@ class WebDavRemoteClient(
             executeWithAuth(reqBuilder).use { resp -> resp.isSuccessful }
         }
 
+    override suspend fun copyServerSide(
+        sourceRelativePath: String,
+        destinationRelativePath: String,
+        recursive: Boolean
+    ): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val srcUrl = buildUrl(sourceRelativePath)
+            val dstUrl = buildUrl(destinationRelativePath)
+            val reqBuilder = Request.Builder()
+                .url(srcUrl)
+                .header("Destination", dstUrl)
+                .header("Overwrite", "F")
+                .header("Depth", if (recursive) "infinity" else "0")
+                .method("COPY", ByteArray(0).toRequestBody(null))
+            executeWithAuth(reqBuilder).use { resp -> resp.isSuccessful }
+        }.getOrDefault(false)
+    }
+
     override suspend fun diskUsage(relativePath: String): DiskUsage? = withContext(Dispatchers.IO) {
         runCatching {
             val first = propfind(relativePath, "0").firstOrNull() ?: return@withContext null

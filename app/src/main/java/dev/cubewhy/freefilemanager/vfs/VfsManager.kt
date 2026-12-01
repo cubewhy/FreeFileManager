@@ -44,6 +44,13 @@ interface VfsProvider {
         uri: VfsUri,
         algorithm: dev.cubewhy.freefilemanager.util.ChecksumAlgorithm
     ): String? = null
+
+    suspend fun copyDirect(
+        source: VfsUri,
+        targetParent: VfsUri,
+        newName: String,
+        recursive: Boolean = false
+    ): Boolean = false
 }
 
 class VfsManager {
@@ -244,6 +251,20 @@ class VfsManager {
             return@withContext
         }
 
+        if (source.uri.scheme == targetDir.scheme) {
+            val canServerCopy = if (source.isDirectory) {
+                !targetProvider.exists(targetProvider.resolve(targetDir, source.name))
+            } else {
+                true
+            }
+            if (canServerCopy &&
+                targetProvider.copyDirect(source.uri, targetDir, source.name, source.isDirectory)
+            ) {
+                onProgress(source.name, source.size.coerceAtLeast(1L))
+                return@withContext
+            }
+        }
+
         if (source.isDirectory) {
             val destDir = targetProvider.createDirectory(targetDir, source.name)
             val children = list(source.uri).filterNot { it.isParentEntry }
@@ -384,12 +405,26 @@ class VfsManager {
             return@withContext
         }
 
-        if (source.isDirectory) {
-            val destDir = if (targetProvider.exists(targetUri)) {
-                targetUri
+        val targetExists = targetProvider.exists(targetUri)
+        if (source.uri.scheme == targetDir.scheme) {
+            val canServerCopy = if (source.isDirectory) {
+                !targetExists
             } else {
-                targetProvider.createDirectory(targetDir, resolvedName)
+                true
             }
+            if (canServerCopy &&
+                targetProvider.copyDirect(source.uri, targetDir, resolvedName, source.isDirectory)
+            ) {
+                onProgress(resolvedName, source.size.coerceAtLeast(1L))
+                return@withContext
+            }
+        }
+
+        if (source.isDirectory) {
+            val destDir = if (targetExists) targetUri else targetProvider.createDirectory(
+                targetDir,
+                resolvedName
+            )
             val children = list(source.uri).filterNot { it.isParentEntry }
             for (child in children) {
                 copyWithProgress(child, destDir, conflictSession, onProgress)
