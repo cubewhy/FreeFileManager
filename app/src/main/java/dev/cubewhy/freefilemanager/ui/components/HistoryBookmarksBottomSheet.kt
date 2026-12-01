@@ -1,5 +1,6 @@
 package dev.cubewhy.freefilemanager.ui.components
 
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.Spring
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.SelectAll
@@ -43,14 +45,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -75,6 +76,7 @@ import dev.cubewhy.freefilemanager.R
 import dev.cubewhy.freefilemanager.vfs.Bookmark
 import dev.cubewhy.freefilemanager.vfs.VfsUri
 import kotlinx.coroutines.launch
+import kotlin.coroutines.cancellation.CancellationException
 
 enum class QuickSheetTab { HISTORY, BOOKMARKS }
 
@@ -96,7 +98,8 @@ fun HistoryBookmarksBottomSheet(
     onRemoveHistoryItem: (VfsUri) -> Unit,
     onClearHistory: () -> Unit,
     onOpenBookmark: (Bookmark) -> Unit,
-    onDeleteBookmarks: (Set<VfsUri>) -> Unit
+    onDeleteBookmarks: (Set<VfsUri>) -> Unit,
+    onReorderBookmarks: (List<Bookmark>) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.ordinal) }
@@ -105,6 +108,18 @@ fun HistoryBookmarksBottomSheet(
     }
     var selectedBookmarks by remember(preselectedBookmarkUri) {
         mutableStateOf(preselectedBookmarkUri?.let { setOf(it) } ?: emptySet())
+    }
+    var isReorderingBookmarks by remember { mutableStateOf(false) }
+
+    PredictiveBackHandler(
+        enabled = selectedTab == QuickSheetTab.BOOKMARKS.ordinal && isBookmarkSelectMode
+    ) { events ->
+        try {
+            events.collect {}
+            isBookmarkSelectMode = false
+            selectedBookmarks = emptySet()
+        } catch (_: CancellationException) {
+        }
     }
 
     val settleSheet: (Float) -> Unit = { velocityY ->
@@ -129,6 +144,7 @@ fun HistoryBookmarksBottomSheet(
     val nestedScrollConnection = remember(sheetHeightPx, flingVelocityPx) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (isReorderingBookmarks) return Offset.Zero
                 if (source == NestedScrollSource.UserInput && available.y < 0f && offsetY.value > 0f) {
                     val next = (offsetY.value + available.y).coerceIn(0f, sheetHeightPx)
                     val consumed = next - offsetY.value
@@ -143,6 +159,7 @@ fun HistoryBookmarksBottomSheet(
                 available: Offset,
                 source: NestedScrollSource
             ): Offset {
+                if (isReorderingBookmarks) return Offset.Zero
                 if (source == NestedScrollSource.UserInput && available.y > 0f) {
                     onDragStateChanged(true)
                     val next = (offsetY.value + available.y).coerceIn(0f, sheetHeightPx)
@@ -154,6 +171,7 @@ fun HistoryBookmarksBottomSheet(
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
+                if (isReorderingBookmarks) return Velocity.Zero
                 if (offsetY.value > 0f) {
                     settleSheet(available.y)
                     return available
@@ -162,6 +180,7 @@ fun HistoryBookmarksBottomSheet(
             }
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (isReorderingBookmarks) return Velocity.Zero
                 if (offsetY.value > 0f) {
                     settleSheet(available.y)
                     return available
@@ -236,6 +255,7 @@ fun HistoryBookmarksBottomSheet(
                             selectedTab = QuickSheetTab.HISTORY.ordinal
                             isBookmarkSelectMode = false
                             selectedBookmarks = emptySet()
+                            isReorderingBookmarks = false
                             onTabChanged(QuickSheetTab.HISTORY)
                         },
                         text = { Text(stringResource(R.string.sheet_tab_history)) }
@@ -287,7 +307,9 @@ fun HistoryBookmarksBottomSheet(
                             onDeleteBookmarks(uris)
                             isBookmarkSelectMode = false
                             selectedBookmarks = emptySet()
-                        }
+                        },
+                        onReorderBookmarks = onReorderBookmarks,
+                        onReorderingStateChanged = { isReorderingBookmarks = it }
                     )
                 }
             }
@@ -388,25 +410,41 @@ private fun BookmarksTabContent(
     onExitMultiSelect: () -> Unit,
     onSelectionChange: (selected: Set<VfsUri>, commitExitIfEmpty: Boolean) -> Unit,
     onOpenBookmark: (Bookmark) -> Unit,
-    onDeleteSelected: (Set<VfsUri>) -> Unit
+    onDeleteSelected: (Set<VfsUri>) -> Unit,
+    onReorderBookmarks: (List<Bookmark>) -> Unit,
+    onReorderingStateChanged: (Boolean) -> Unit
 ) {
     val listState = rememberLazyListState()
+    val reorderState = rememberLazyListReorderState(listState = listState)
+
+    var localBookmarks by remember { mutableStateOf(bookmarks) }
+    LaunchedEffect(bookmarks, reorderState.isDragging) {
+        if (!reorderState.isDragging) {
+            localBookmarks = bookmarks
+        }
+    }
+    LaunchedEffect(reorderState.isDragging) {
+        onReorderingStateChanged(reorderState.isDragging)
+    }
+
+    val showDragHandles = isMultiSelectMode && localBookmarks.size > 1
 
     val dragSelectModifier = Modifier.rememberDragSelectModifier(
         listState = listState,
-        items = bookmarks,
+        items = localBookmarks,
         keySelector = { it.uri },
-        enabled = bookmarks.isNotEmpty(),
+        enabled = localBookmarks.isNotEmpty() && !reorderState.isDragging,
         isMultiSelectMode = isMultiSelectMode,
         selectedKeys = selectedUris,
         onEnterMultiSelect = { onEnterMultiSelect(emptySet()) },
         onSelectionChange = onSelectionChange,
+        trailingExcludeWidth = if (showDragHandles) 56.dp else 0.dp,
         autoScrollEdge = 48.dp,
         maxAutoScrollSpeed = 480.dp
     )
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        if (bookmarks.isNotEmpty() && isMultiSelectMode) {
+        if (localBookmarks.isNotEmpty() && isMultiSelectMode) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -426,7 +464,7 @@ private fun BookmarksTabContent(
                 )
                 IconButton(
                     onClick = {
-                        val all = bookmarks.map { it.uri }.toSet()
+                        val all = localBookmarks.map { it.uri }.toSet()
                         val next = if (selectedUris.size == all.size) emptySet() else all
                         onSelectionChange(next, true)
                     }
@@ -454,7 +492,7 @@ private fun BookmarksTabContent(
             HorizontalDivider()
         }
 
-        if (bookmarks.isEmpty()) {
+        if (localBookmarks.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -474,59 +512,131 @@ private fun BookmarksTabContent(
                     .fillMaxWidth()
                     .then(dragSelectModifier)
             ) {
-                items(bookmarks, key = { it.uri.toUriString() }) { bookmark ->
+                items(localBookmarks, key = { it.uri.toUriString() }) { bookmark ->
+                    val itemKey = bookmark.uri.toUriString()
                     val isSelected = bookmark.uri in selectedUris
-                    Row(
+                    val isDraggingThis = reorderState.isItemDragging(itemKey)
+
+                    Surface(
+                        color = when {
+                            isDraggingThis -> MaterialTheme.colorScheme.surfaceContainerHigh
+                            isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                            else -> Color.Transparent
+                        },
+                        shadowElevation = if (isDraggingThis) 6.dp else 0.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(
-                                if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                                else Color.Transparent
+                            .animateItem(
+                                fadeInSpec = null,
+                                fadeOutSpec = null,
+                                placementSpec = if (isDraggingThis) null else spring(
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
                             )
-                            .combinedClickable(
-                                onClick = {
-                                    if (isMultiSelectMode) {
-                                        val next = if (isSelected) selectedUris - bookmark.uri else selectedUris + bookmark.uri
-                                        onSelectionChange(next, true)
-                                    } else {
-                                        onOpenBookmark(bookmark)
-                                    }
-                                },
-                                onLongClick = null
-                            )
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .reorderableItemVisual(reorderState, itemKey)
                     ) {
-                        if (isMultiSelectMode) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .combinedClickable(
+                                    onClick = {
+                                        if (reorderState.isDragging) return@combinedClickable
+                                        if (isMultiSelectMode) {
+                                            val next = if (isSelected) {
+                                                selectedUris - bookmark.uri
+                                            } else {
+                                                selectedUris + bookmark.uri
+                                            }
+                                            onSelectionChange(next, true)
+                                        } else {
+                                            onOpenBookmark(bookmark)
+                                        }
+                                    },
+                                    onLongClick = null
+                                )
+                                .padding(
+                                    start = 16.dp,
+                                    end = if (showDragHandles) 8.dp else 16.dp,
+                                    top = 10.dp,
+                                    bottom = 10.dp
+                                ),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (isMultiSelectMode) {
+                                Icon(
+                                    imageVector = if (isSelected) {
+                                        Icons.Default.CheckCircle
+                                    } else {
+                                        Icons.Outlined.RadioButtonUnchecked
+                                    },
+                                    contentDescription = null,
+                                    tint = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outline
+                                    },
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                            }
                             Icon(
-                                imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                                imageVector = if (bookmark.isDirectory) {
+                                    Icons.Default.Folder
+                                } else {
+                                    Icons.AutoMirrored.Filled.InsertDriveFile
+                                },
                                 contentDescription = null,
-                                tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                                modifier = Modifier.size(20.dp)
+                                tint = if (bookmark.isDirectory) {
+                                    Color(0xFFFFB300)
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(22.dp)
                             )
-                            Spacer(modifier = Modifier.width(10.dp))
-                        }
-                        Icon(
-                            imageVector = if (bookmark.isDirectory) Icons.Default.Folder else Icons.AutoMirrored.Filled.InsertDriveFile,
-                            contentDescription = null,
-                            tint = if (bookmark.isDirectory) Color(0xFFFFB300) else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = bookmark.label,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = bookmark.uri.displayPath(),
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = bookmark.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = bookmark.uri.displayPath(),
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (showDragHandles) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .reorderableDragHandle(
+                                            state = reorderState,
+                                            itemKey = itemKey,
+                                            enabled = true,
+                                            sectionKeys = { localBookmarks.map { it.uri.toUriString() } },
+                                            onSwap = { from, to ->
+                                                localBookmarks = localBookmarks.toMutableList().apply {
+                                                    add(to, removeAt(from))
+                                                }
+                                            },
+                                            onDragEnd = {
+                                                onReorderBookmarks(localBookmarks)
+                                            }
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DragHandle,
+                                        contentDescription = stringResource(R.string.cd_drag_to_reorder),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }

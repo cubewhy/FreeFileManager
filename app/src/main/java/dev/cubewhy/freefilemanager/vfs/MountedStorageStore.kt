@@ -55,6 +55,23 @@ class MountedStorageStore(private val context: Context) {
         return updated
     }
 
+    fun reorder(orderedTreeUris: List<String>): List<MountedStorage> {
+        val current = load()
+        val byUri = current.associateBy { it.treeUri }
+        val ordered = buildList {
+            val seen = hashSetOf<String>()
+            for (uri in orderedTreeUris) {
+                val item = byUri[uri] ?: continue
+                if (seen.add(uri)) add(item)
+            }
+            for (item in current) {
+                if (seen.add(item.treeUri)) add(item)
+            }
+        }
+        save(ordered)
+        return ordered
+    }
+
     fun pruneDeadMounts(): List<MountedStorage> {
         val persistedSet = context.contentResolver.persistedUriPermissions
             .filter { it.isReadPermission }

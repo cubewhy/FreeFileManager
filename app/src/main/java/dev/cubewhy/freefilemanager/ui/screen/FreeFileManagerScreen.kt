@@ -32,10 +32,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -50,12 +51,12 @@ import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
@@ -65,6 +66,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.DrawerValue
@@ -84,6 +86,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
@@ -98,6 +101,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -114,6 +118,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -139,12 +144,15 @@ import dev.cubewhy.freefilemanager.ui.components.GoToPathDialog
 import dev.cubewhy.freefilemanager.ui.components.HistoryBookmarksBottomSheet
 import dev.cubewhy.freefilemanager.ui.components.OpenWithDialog
 import dev.cubewhy.freefilemanager.ui.components.PredictiveBackContainer
-import dev.cubewhy.freefilemanager.ui.components.QuickSheetTab
 import dev.cubewhy.freefilemanager.ui.components.RemoteStorageDialog
 import dev.cubewhy.freefilemanager.ui.components.RenameDialog
 import dev.cubewhy.freefilemanager.ui.components.SortDialog
 import dev.cubewhy.freefilemanager.ui.components.SshAuthDialog
 import dev.cubewhy.freefilemanager.ui.components.TaskProgressDialog
+import dev.cubewhy.freefilemanager.ui.components.rememberLazyListReorderState
+import dev.cubewhy.freefilemanager.ui.components.reorderableDragHandle
+import dev.cubewhy.freefilemanager.ui.components.reorderableItemVisual
+import dev.cubewhy.freefilemanager.ui.state.ExternalStorageEntry
 import dev.cubewhy.freefilemanager.ui.state.FileDialogState
 import dev.cubewhy.freefilemanager.ui.state.FileManagerViewModel
 import dev.cubewhy.freefilemanager.ui.state.PaneSide
@@ -174,6 +182,41 @@ fun FreeFileManagerScreen(
     var topMenuExpanded by remember { mutableStateOf(false) }
     var drawerMenuExpanded by remember { mutableStateOf(false) }
     val filterFocusRequester = remember { FocusRequester() }
+
+    var isDrawerEditMode by remember { mutableStateOf(false) }
+    val drawerListState = rememberLazyListState()
+    val drawerReorderState = rememberLazyListReorderState(listState = drawerListState)
+
+    val orderedExternalStorages = uiState.orderedExternalStorages
+    var localExternalEntries by remember { mutableStateOf(orderedExternalStorages) }
+    var localRemoteStorages by remember { mutableStateOf(uiState.remoteStorages) }
+    var localBookmarks by remember { mutableStateOf(uiState.bookmarks) }
+
+    LaunchedEffect(orderedExternalStorages, drawerReorderState.isDragging) {
+        if (!drawerReorderState.isDragging) {
+            localExternalEntries = orderedExternalStorages
+        }
+    }
+    LaunchedEffect(uiState.remoteStorages, drawerReorderState.isDragging) {
+        if (!drawerReorderState.isDragging) {
+            localRemoteStorages = uiState.remoteStorages
+        }
+    }
+    LaunchedEffect(uiState.bookmarks, drawerReorderState.isDragging) {
+        if (!drawerReorderState.isDragging) {
+            localBookmarks = uiState.bookmarks
+        }
+    }
+
+    val hasEditableDrawerItems = localExternalEntries.isNotEmpty() ||
+            localRemoteStorages.isNotEmpty() ||
+            localBookmarks.isNotEmpty()
+
+    LaunchedEffect(hasEditableDrawerItems) {
+        if (!hasEditableDrawerItems && isDrawerEditMode) {
+            isDrawerEditMode = false
+        }
+    }
 
     val listStateA = rememberLazyListState()
     val listStateB = rememberLazyListState()
@@ -227,6 +270,8 @@ fun FreeFileManagerScreen(
     LaunchedEffect(drawerState.isOpen) {
         if (drawerState.isOpen) {
             viewModel.refreshExternalStorages(notifyChanges = false)
+        } else {
+            isDrawerEditMode = false
         }
     }
 
@@ -317,7 +362,11 @@ fun FreeFileManagerScreen(
     PredictiveBackHandler(enabled = !hasOverlay && !isQuickSheetMounted && drawerState.isOpen) { events ->
         try {
             events.collect {}
-            scope.launch { drawerState.close() }
+            if (isDrawerEditMode) {
+                isDrawerEditMode = false
+            } else {
+                scope.launch { drawerState.close() }
+            }
         } catch (_: CancellationException) {
         }
     }
@@ -382,31 +431,45 @@ fun FreeFileManagerScreen(
         ModalNavigationDrawer(
             modifier = Modifier.fillMaxSize(),
             drawerState = drawerState,
+            gesturesEnabled = !isDrawerEditMode,
             drawerContent = {
                 ModalDrawerSheet(modifier = Modifier.width(280.dp)) {
-                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Column(modifier = Modifier.fillMaxSize()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = stringResource(R.string.drawer_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Box {
-                                IconButton(onClick = { drawerMenuExpanded = true }) {
+                            if (isDrawerEditMode) {
+                                Text(
+                                    text = stringResource(R.string.drawer_edit_mode_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = { isDrawerEditMode = false }) {
                                     Icon(
-                                        Icons.Default.MoreVert,
-                                        contentDescription = stringResource(R.string.cd_drawer_menu)
+                                        Icons.Default.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
                                     )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(stringResource(R.string.action_done))
                                 }
-                                DropdownMenu(
-                                    expanded = drawerMenuExpanded,
-                                    onDismissRequest = { drawerMenuExpanded = false }
-                                ) {
+                            } else {
+                                Text(
+                                    text = stringResource(R.string.drawer_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Box {
+                                    IconButton(onClick = { drawerMenuExpanded = true }) {
+                                        Icon(
+                                            Icons.Default.MoreVert,
+                                            contentDescription = stringResource(R.string.cd_drawer_menu)
+                                        )
+                                    }
                                     DropdownMenu(
                                         expanded = drawerMenuExpanded,
                                         onDismissRequest = { drawerMenuExpanded = false }
@@ -423,15 +486,37 @@ fun FreeFileManagerScreen(
                                         )
                                         DropdownMenuItem(
                                             leadingIcon = {
-                                                Icon(Icons.Default.CloudQueue, contentDescription = null)
+                                                Icon(
+                                                    Icons.Default.CloudQueue,
+                                                    contentDescription = null
+                                                )
                                             },
                                             text = { Text(stringResource(R.string.action_add_remote_storage)) },
                                             onClick = {
                                                 drawerMenuExpanded = false
                                                 scope.launch { drawerState.close() }
-                                                viewModel.openDialog(FileDialogState.RemoteStorageEditor(null))
+                                                viewModel.openDialog(
+                                                    FileDialogState.RemoteStorageEditor(
+                                                        null
+                                                    )
+                                                )
                                             }
                                         )
+                                        if (hasEditableDrawerItems) {
+                                            DropdownMenuItem(
+                                                leadingIcon = {
+                                                    Icon(
+                                                        Icons.Default.SwapVert,
+                                                        contentDescription = null
+                                                    )
+                                                },
+                                                text = { Text(stringResource(R.string.action_edit_order)) },
+                                                onClick = {
+                                                    drawerMenuExpanded = false
+                                                    isDrawerEditMode = true
+                                                }
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -439,355 +524,603 @@ fun FreeFileManagerScreen(
 
                         HorizontalDivider()
 
-                        NavigationDrawerItem(
-                            icon = { Icon(Icons.Default.Home, contentDescription = null) },
-                            label = {
-                                Column {
-                                    Text(stringResource(R.string.bookmark_home))
-                                    Text(
-                                        text = uiState.homeUri.displayPath(),
-                                        fontSize = 10.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            },
-                            selected = false,
-                            onClick = {
-                                viewModel.navigate(uiState.activePane, uiState.homeUri)
-                                scope.launch { drawerState.close() }
-                            }
-                        )
-
-                        NavigationDrawerItem(
-                            icon = { Icon(Icons.Default.Folder, contentDescription = null) },
-                            label = {
-                                Column(modifier = Modifier.fillMaxWidth()) {
-                                    Text(stringResource(R.string.bookmark_internal_storage))
-                                    uiState.partitionUsages[internalUri]?.let { usage ->
-                                        PartitionUsageBar(usage = usage)
-                                    }
-                                }
-                            },
-                            selected = false,
-                            onClick = {
-                                viewModel.navigate(uiState.activePane, internalUri)
-                                scope.launch { drawerState.close() }
-                            }
-                        )
-
-                        NavigationDrawerItem(
-                            icon = { Icon(Icons.Default.Folder, contentDescription = null) },
-                            label = {
-                                Column(modifier = Modifier.fillMaxWidth()) {
-                                    Text(stringResource(R.string.bookmark_root))
-                                    uiState.partitionUsages[rootUri]?.let { usage ->
-                                        PartitionUsageBar(usage = usage)
-                                    }
-                                }
-                            },
-                            selected = false,
-                            onClick = {
-                                viewModel.navigate(uiState.activePane, rootUri)
-                                scope.launch { drawerState.close() }
-                            }
-                        )
-
-                        val manualOnlySafMounts = remember(
-                            uiState.detectedExternalStorages,
-                            uiState.mountedStorages
-                        ) {
-                            uiState.mountedStorages.filterNot { mount ->
-                                uiState.detectedExternalStorages.any { detected ->
-                                    dev.cubewhy.freefilemanager.vfs.ExternalStorageMonitor
-                                        .isSafMountForVolumeRoot(detected, mount)
-                                }
+                        val enterDrawerEditMode = {
+                            if (!isDrawerEditMode) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                isDrawerEditMode = true
                             }
                         }
 
-                        if (uiState.detectedExternalStorages.isNotEmpty() || manualOnlySafMounts.isNotEmpty()) {
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                            Text(
-                                text = stringResource(R.string.drawer_external_storage_section),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                            )
-
-                            uiState.detectedExternalStorages.forEach { storage ->
-                                val boundSaf = uiState.mountedStorages.firstOrNull { mount ->
-                                    dev.cubewhy.freefilemanager.vfs.ExternalStorageMonitor
-                                        .isSafMountForVolumeRoot(storage, mount)
-                                }
-                                val needsGrant = !storage.canAccessDirectly && boundSaf == null
-                                val usage = uiState.partitionUsages[storage.vfsUri]
-                                    ?: boundSaf?.let { uiState.partitionUsages[it.rootVfsUri] }
-
-                                NavigationDrawerItem(
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (
-                                                storage.kind == dev.cubewhy.freefilemanager.vfs.ExternalStorageKind.USB
-                                            ) {
-                                                Icons.Default.Usb
-                                            } else {
-                                                Icons.Default.SdStorage
-                                            },
-                                            contentDescription = null
-                                        )
-                                    },
-                                    label = {
-                                        Column(modifier = Modifier.fillMaxWidth()) {
-                                            Text(
-                                                text = storage.label,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                        LazyColumn(
+                            state = drawerListState,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        ) {
+                            item(key = "fixed_home") {
+                                Box(modifier = Modifier.alpha(if (isDrawerEditMode) 0.45f else 1f)) {
+                                    NavigationDrawerItem(
+                                        icon = {
+                                            Icon(
+                                                Icons.Default.Home,
+                                                contentDescription = null
                                             )
-                                            Text(
-                                                text = if (needsGrant) {
-                                                    stringResource(R.string.drawer_external_needs_grant)
-                                                } else {
-                                                    storage.path
-                                                },
-                                                fontSize = 10.sp,
-                                                color = if (needsGrant) {
-                                                    MaterialTheme.colorScheme.primary
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                },
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            usage?.let { PartitionUsageBar(usage = it) }
-                                        }
-                                    },
-                                    selected = false,
-                                    onClick = {
-                                        val grantIntent = viewModel.openDetectedExternalStorage(storage)
-                                        scope.launch { drawerState.close() }
-                                        if (grantIntent != null) {
-                                            grantExternalVolumeLauncher.launch(grantIntent)
-                                        }
-                                    }
-                                )
-                            }
-
-                            manualOnlySafMounts.forEach { storage ->
-                                NavigationDrawerItem(
-                                    icon = { Icon(Icons.Default.SdStorage, contentDescription = null) },
-                                    label = {
-                                        Column(modifier = Modifier.fillMaxWidth()) {
-                                            Text(
-                                                text = storage.label,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = storage.rootVfsUri.displayPath(),
-                                                fontSize = 10.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            uiState.partitionUsages[storage.rootVfsUri]?.let { usage ->
-                                                PartitionUsageBar(usage = usage)
+                                        },
+                                        label = {
+                                            Column {
+                                                Text(stringResource(R.string.bookmark_home))
+                                                Text(
+                                                    text = uiState.homeUri.displayPath(),
+                                                    fontSize = 10.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        },
+                                        selected = false,
+                                        onClick = {
+                                            if (!isDrawerEditMode) {
+                                                viewModel.navigate(
+                                                    uiState.activePane,
+                                                    uiState.homeUri
+                                                )
+                                                scope.launch { drawerState.close() }
                                             }
                                         }
-                                    },
-                                    selected = false,
-                                    badge = {
-                                        IconButton(
-                                            onClick = { viewModel.unmountExternalStorage(storage) },
-                                            modifier = Modifier.size(28.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Close,
-                                                contentDescription = stringResource(R.string.action_unmount),
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    },
-                                    onClick = {
-                                        viewModel.navigate(uiState.activePane, storage.rootVfsUri)
-                                        scope.launch { drawerState.close() }
-                                    }
-                                )
+                                    )
+                                }
                             }
-                        }
 
-
-                        if (uiState.remoteStorages.isNotEmpty()) {
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                            Text(
-                                text = stringResource(R.string.drawer_remote_storage_section),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                            )
-                            uiState.remoteStorages.forEach { remote ->
-                                NavigationDrawerItem(
-                                    icon = {
-                                        Icon(
-                                            imageVector = viewModel.remoteProtocolRegistry.findById(remote.protocolId)?.icon ?: Icons.Default.CloudQueue,
-                                            contentDescription = null
-                                        )
-                                    },
-                                    label = {
-                                        Column(modifier = Modifier.fillMaxWidth()) {
-                                            Text(
-                                                text = remote.displayName,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                            item(key = "fixed_internal") {
+                                Box(modifier = Modifier.alpha(if (isDrawerEditMode) 0.45f else 1f)) {
+                                    NavigationDrawerItem(
+                                        icon = {
+                                            Icon(
+                                                Icons.Default.Folder,
+                                                contentDescription = null
                                             )
-                                            Text(
-                                                text = remote.subtitle,
-                                                fontSize = 10.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    },
-                                    badge = {
-                                        IconButton(
-                                            onClick = {
+                                        },
+                                        label = {
+                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                Text(stringResource(R.string.bookmark_internal_storage))
+                                                uiState.partitionUsages[internalUri]?.let { usage ->
+                                                    PartitionUsageBar(usage = usage)
+                                                }
+                                            }
+                                        },
+                                        selected = false,
+                                        onClick = {
+                                            if (!isDrawerEditMode) {
+                                                viewModel.navigate(uiState.activePane, internalUri)
                                                 scope.launch { drawerState.close() }
-                                                viewModel.openDialog(
-                                                    FileDialogState.RemoteStorageEditor(remote)
-                                                )
-                                            },
-                                            modifier = Modifier.size(28.dp)
-                                        ) {
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+
+                            item(key = "fixed_root") {
+                                Box(modifier = Modifier.alpha(if (isDrawerEditMode) 0.45f else 1f)) {
+                                    NavigationDrawerItem(
+                                        icon = {
                                             Icon(
-                                                Icons.Default.Edit,
-                                                contentDescription = stringResource(R.string.dialog_remote_edit_title),
-                                                modifier = Modifier.size(16.dp)
+                                                Icons.Default.Folder,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        label = {
+                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                Text(stringResource(R.string.bookmark_root))
+                                                uiState.partitionUsages[rootUri]?.let { usage ->
+                                                    PartitionUsageBar(usage = usage)
+                                                }
+                                            }
+                                        },
+                                        selected = false,
+                                        onClick = {
+                                            if (!isDrawerEditMode) {
+                                                viewModel.navigate(uiState.activePane, rootUri)
+                                                scope.launch { drawerState.close() }
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+
+                            if (localExternalEntries.isNotEmpty()) {
+                                item(key = "header_external") {
+                                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                                    Text(
+                                        text = stringResource(R.string.drawer_external_storage_section),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(
+                                            horizontal = 16.dp,
+                                            vertical = 4.dp
+                                        )
+                                    )
+                                }
+
+                                items(
+                                    items = localExternalEntries,
+                                    key = { "ext:${it.orderKey}" }
+                                ) { entry ->
+                                    val itemKey = "ext:${entry.orderKey}"
+                                    val isDraggingThis = drawerReorderState.isItemDragging(itemKey)
+                                    val canReorder = localExternalEntries.size > 1
+
+                                    when (entry) {
+                                        is ExternalStorageEntry.Detected -> {
+                                            val storage = entry.storage
+                                            val boundSaf =
+                                                uiState.mountedStorages.firstOrNull { mount ->
+                                                    dev.cubewhy.freefilemanager.vfs.ExternalStorageMonitor
+                                                        .isSafMountForVolumeRoot(storage, mount)
+                                                }
+                                            val needsGrant =
+                                                !storage.canAccessDirectly && boundSaf == null
+                                            val usage = uiState.partitionUsages[storage.vfsUri]
+                                                ?: boundSaf?.let { uiState.partitionUsages[it.rootVfsUri] }
+
+                                            DrawerReorderableRow(
+                                                modifier = Modifier
+                                                    .animateItem(
+                                                        fadeInSpec = null,
+                                                        fadeOutSpec = null,
+                                                        placementSpec = if (isDraggingThis) null else spring(
+                                                            stiffness = Spring.StiffnessMediumLow
+                                                        )
+                                                    )
+                                                    .reorderableItemVisual(
+                                                        drawerReorderState,
+                                                        itemKey
+                                                    ),
+                                                isEditMode = isDrawerEditMode,
+                                                isDragging = isDraggingThis,
+                                                canReorder = canReorder,
+                                                dragHandleModifier = Modifier.reorderableDragHandle(
+                                                    state = drawerReorderState,
+                                                    itemKey = itemKey,
+                                                    enabled = isDrawerEditMode && canReorder,
+                                                    sectionKeys = {
+                                                        localExternalEntries.map { "ext:${it.orderKey}" }
+                                                    },
+                                                    onSwap = { from, to ->
+                                                        localExternalEntries = localExternalEntries
+                                                            .toMutableList()
+                                                            .apply { add(to, removeAt(from)) }
+                                                    },
+                                                    onDragEnd = {
+                                                        viewModel.reorderExternalStorages(
+                                                            localExternalEntries
+                                                        )
+                                                    }
+                                                ),
+                                                onClick = {
+                                                    val grantIntent =
+                                                        viewModel.openDetectedExternalStorage(
+                                                            storage
+                                                        )
+                                                    scope.launch { drawerState.close() }
+                                                    if (grantIntent != null) {
+                                                        grantExternalVolumeLauncher.launch(
+                                                            grantIntent
+                                                        )
+                                                    }
+                                                },
+                                                onLongClick = enterDrawerEditMode,
+                                                icon = {
+                                                    Icon(
+                                                        imageVector = if (
+                                                            storage.kind == dev.cubewhy.freefilemanager.vfs.ExternalStorageKind.USB
+                                                        ) {
+                                                            Icons.Default.Usb
+                                                        } else {
+                                                            Icons.Default.SdStorage
+                                                        },
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(22.dp)
+                                                    )
+                                                },
+                                                label = {
+                                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                                        Text(
+                                                            text = storage.label,
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = if (needsGrant) {
+                                                                stringResource(R.string.drawer_external_needs_grant)
+                                                            } else {
+                                                                storage.path
+                                                            },
+                                                            fontSize = 10.sp,
+                                                            color = if (needsGrant) {
+                                                                MaterialTheme.colorScheme.primary
+                                                            } else {
+                                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                                            },
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        usage?.let { PartitionUsageBar(usage = it) }
+                                                    }
+                                                }
                                             )
                                         }
-                                    },
-                                    selected = false,
-                                    onClick = {
-                                        viewModel.navigate(uiState.activePane, remote.rootVfsUri)
-                                        scope.launch { drawerState.close() }
-                                    }
-                                )
-                            }
-                        }
 
-                        if (uiState.bookmarks.isNotEmpty()) {
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                            Text(
-                                text = stringResource(R.string.bookmarks_custom_section),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                            )
-                            uiState.bookmarks.forEach { bookmark ->
-                                Box(
+                                        is ExternalStorageEntry.ManualSaf -> {
+                                            val storage = entry.storage
+                                            DrawerReorderableRow(
+                                                modifier = Modifier
+                                                    .animateItem(
+                                                        fadeInSpec = null,
+                                                        fadeOutSpec = null,
+                                                        placementSpec = if (isDraggingThis) null else spring(
+                                                            stiffness = Spring.StiffnessMediumLow
+                                                        )
+                                                    )
+                                                    .reorderableItemVisual(
+                                                        drawerReorderState,
+                                                        itemKey
+                                                    ),
+                                                isEditMode = isDrawerEditMode,
+                                                isDragging = isDraggingThis,
+                                                canReorder = canReorder,
+                                                dragHandleModifier = Modifier.reorderableDragHandle(
+                                                    state = drawerReorderState,
+                                                    itemKey = itemKey,
+                                                    enabled = isDrawerEditMode && canReorder,
+                                                    sectionKeys = {
+                                                        localExternalEntries.map { "ext:${it.orderKey}" }
+                                                    },
+                                                    onSwap = { from, to ->
+                                                        localExternalEntries = localExternalEntries
+                                                            .toMutableList()
+                                                            .apply { add(to, removeAt(from)) }
+                                                    },
+                                                    onDragEnd = {
+                                                        viewModel.reorderExternalStorages(
+                                                            localExternalEntries
+                                                        )
+                                                    }
+                                                ),
+                                                onClick = {
+                                                    viewModel.navigate(
+                                                        uiState.activePane,
+                                                        storage.rootVfsUri
+                                                    )
+                                                    scope.launch { drawerState.close() }
+                                                },
+                                                onLongClick = enterDrawerEditMode,
+                                                icon = {
+                                                    Icon(
+                                                        Icons.Default.SdStorage,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(22.dp)
+                                                    )
+                                                },
+                                                label = {
+                                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                                        Text(
+                                                            text = storage.label,
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = storage.rootVfsUri.displayPath(),
+                                                            fontSize = 10.sp,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        uiState.partitionUsages[storage.rootVfsUri]?.let { usage ->
+                                                            PartitionUsageBar(usage = usage)
+                                                        }
+                                                    }
+                                                },
+                                                trailingAction = {
+                                                    IconButton(
+                                                        onClick = {
+                                                            viewModel.unmountExternalStorage(
+                                                                storage
+                                                            )
+                                                        },
+                                                        modifier = Modifier.size(28.dp)
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Default.Close,
+                                                            contentDescription = stringResource(R.string.action_unmount),
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (localRemoteStorages.isNotEmpty()) {
+                                item(key = "header_remote") {
+                                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                                    Text(
+                                        text = stringResource(R.string.drawer_remote_storage_section),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(
+                                            horizontal = 16.dp,
+                                            vertical = 4.dp
+                                        )
+                                    )
+                                }
+
+                                items(
+                                    items = localRemoteStorages,
+                                    key = { "remote:${it.id}" }
+                                ) { remote ->
+                                    val itemKey = "remote:${remote.id}"
+                                    val isDraggingThis = drawerReorderState.isItemDragging(itemKey)
+                                    val canReorder = localRemoteStorages.size > 1
+
+                                    DrawerReorderableRow(
+                                        modifier = Modifier
+                                            .animateItem(
+                                                fadeInSpec = null,
+                                                fadeOutSpec = null,
+                                                placementSpec = if (isDraggingThis) null else spring(
+                                                    stiffness = Spring.StiffnessMediumLow
+                                                )
+                                            )
+                                            .reorderableItemVisual(drawerReorderState, itemKey),
+                                        isEditMode = isDrawerEditMode,
+                                        isDragging = isDraggingThis,
+                                        canReorder = canReorder,
+                                        dragHandleModifier = Modifier.reorderableDragHandle(
+                                            state = drawerReorderState,
+                                            itemKey = itemKey,
+                                            enabled = isDrawerEditMode && canReorder,
+                                            sectionKeys = {
+                                                localRemoteStorages.map { "remote:${it.id}" }
+                                            },
+                                            onSwap = { from, to ->
+                                                localRemoteStorages = localRemoteStorages
+                                                    .toMutableList()
+                                                    .apply { add(to, removeAt(from)) }
+                                            },
+                                            onDragEnd = {
+                                                viewModel.reorderRemoteStorages(localRemoteStorages)
+                                            }
+                                        ),
+                                        onClick = {
+                                            viewModel.navigate(
+                                                uiState.activePane,
+                                                remote.rootVfsUri
+                                            )
+                                            scope.launch { drawerState.close() }
+                                        },
+                                        onLongClick = enterDrawerEditMode,
+                                        icon = {
+                                            Icon(
+                                                imageVector = viewModel.remoteProtocolRegistry
+                                                    .findById(remote.protocolId)?.icon
+                                                    ?: Icons.Default.CloudQueue,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                Text(
+                                                    text = remote.displayName,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = remote.subtitle,
+                                                    fontSize = 10.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        },
+                                        trailingAction = {
+                                            IconButton(
+                                                onClick = {
+                                                    isDrawerEditMode = false
+                                                    scope.launch { drawerState.close() }
+                                                    viewModel.openDialog(
+                                                        FileDialogState.RemoteStorageEditor(remote)
+                                                    )
+                                                },
+                                                modifier = Modifier.size(28.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Edit,
+                                                    contentDescription = stringResource(R.string.dialog_remote_edit_title),
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+
+                            if (localBookmarks.isNotEmpty()) {
+                                item(key = "header_bookmarks") {
+                                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                                    Text(
+                                        text = stringResource(R.string.bookmarks_custom_section),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(
+                                            horizontal = 16.dp,
+                                            vertical = 4.dp
+                                        )
+                                    )
+                                }
+
+                                items(
+                                    items = localBookmarks,
+                                    key = { "bm:${it.uri.toUriString()}" }
+                                ) { bookmark ->
+                                    val itemKey = "bm:${bookmark.uri.toUriString()}"
+                                    val isDraggingThis = drawerReorderState.isItemDragging(itemKey)
+                                    val canReorder = localBookmarks.size > 1
+
+                                    DrawerReorderableRow(
+                                        modifier = Modifier
+                                            .animateItem(
+                                                fadeInSpec = null,
+                                                fadeOutSpec = null,
+                                                placementSpec = if (isDraggingThis) null else spring(
+                                                    stiffness = Spring.StiffnessMediumLow
+                                                )
+                                            )
+                                            .reorderableItemVisual(drawerReorderState, itemKey),
+                                        isEditMode = isDrawerEditMode,
+                                        isDragging = isDraggingThis,
+                                        canReorder = canReorder,
+                                        dragHandleModifier = Modifier.reorderableDragHandle(
+                                            state = drawerReorderState,
+                                            itemKey = itemKey,
+                                            enabled = isDrawerEditMode && canReorder,
+                                            sectionKeys = {
+                                                localBookmarks.map { "bm:${it.uri.toUriString()}" }
+                                            },
+                                            onSwap = { from, to ->
+                                                localBookmarks = localBookmarks
+                                                    .toMutableList()
+                                                    .apply { add(to, removeAt(from)) }
+                                            },
+                                            onDragEnd = {
+                                                viewModel.reorderBookmarks(localBookmarks)
+                                            }
+                                        ),
+                                        onClick = {
+                                            scope.launch { drawerState.close() }
+                                            viewModel.openBookmark(bookmark)
+                                        },
+                                        onLongClick = enterDrawerEditMode,
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (bookmark.isDirectory) {
+                                                    Icons.Default.Folder
+                                                } else {
+                                                    Icons.AutoMirrored.Filled.InsertDriveFile
+                                                },
+                                                contentDescription = null,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = bookmark.label,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        trailingAction = {
+                                            IconButton(
+                                                onClick = { viewModel.removeBookmark(bookmark) },
+                                                modifier = Modifier.size(28.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Close,
+                                                    contentDescription = stringResource(R.string.action_delete),
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+
+                            item(key = "footer_actions") {
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 2.dp)
-                                        .combinedClickable(
-                                            onClick = {
-                                                scope.launch { drawerState.close() }
-                                                viewModel.openBookmark(bookmark)
-                                            },
-                                            onLongClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                scope.launch { drawerState.close() }
-                                                viewModel.openQuickSheet(
-                                                    tab = QuickSheetTab.BOOKMARKS,
-                                                    preselectedBookmark = bookmark.uri
+                                        .alpha(if (isDrawerEditMode) 0.45f else 1f)
+                                ) {
+                                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                                    NavigationDrawerItem(
+                                        icon = {
+                                            Icon(
+                                                Icons.Default.Edit,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        label = {
+                                            Column {
+                                                Text(stringResource(R.string.viewer_text))
+                                                editorState.activeBuffer?.let { activeBuf ->
+                                                    Text(
+                                                        text = if (activeBuf.isModified) "* ${activeBuf.name}" else activeBuf.name,
+                                                        fontSize = 10.sp,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        badge = if (editorState.hasOpenBuffers) {
+                                            {
+                                                val hasDirty =
+                                                    editorState.buffers.any { it.isModified }
+                                                Text(
+                                                    text = if (hasDirty) "${editorState.buffers.size}*" else "${editorState.buffers.size}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (hasDirty) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    }
                                                 )
                                             }
-                                        )
-                                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            imageVector = if (bookmark.isDirectory) {
-                                                Icons.Default.Folder
-                                            } else {
-                                                Icons.AutoMirrored.Filled.InsertDriveFile
-                                            },
-                                            contentDescription = null,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Text(
-                                            text = bookmark.label,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        IconButton(
-                                            onClick = { viewModel.removeBookmark(bookmark) },
-                                            modifier = Modifier.size(28.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Close,
-                                                contentDescription = stringResource(R.string.action_delete),
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                        NavigationDrawerItem(
-                            icon = { Icon(Icons.Default.Edit, contentDescription = null) },
-                            label = {
-                                Column {
-                                    Text(stringResource(R.string.viewer_text))
-                                    editorState.activeBuffer?.let { activeBuf ->
-                                        Text(
-                                            text = if (activeBuf.isModified) "* ${activeBuf.name}" else activeBuf.name,
-                                            fontSize = 10.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            },
-                            badge = if (editorState.hasOpenBuffers) {
-                                {
-                                    val hasDirty = editorState.buffers.any { it.isModified }
-                                    Text(
-                                        text = if (hasDirty) "${editorState.buffers.size}*" else "${editorState.buffers.size}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (hasDirty) {
-                                            MaterialTheme.colorScheme.primary
                                         } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                            null
+                                        },
+                                        selected = false,
+                                        onClick = {
+                                            if (!isDrawerEditMode) {
+                                                scope.launch { drawerState.close() }
+                                                if (editorState.hasOpenBuffers) {
+                                                    viewModel.textEditorSession.resumeEditor()
+                                                } else {
+                                                    viewModel.textEditorSession.openScratchBuffer(
+                                                        uiState.activePaneState.uri
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    )
+                                    NavigationDrawerItem(
+                                        icon = {
+                                            Icon(
+                                                Icons.Default.Settings,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        label = { Text(stringResource(R.string.action_settings)) },
+                                        selected = false,
+                                        onClick = {
+                                            if (!isDrawerEditMode) {
+                                                scope.launch { drawerState.close() }
+                                                viewModel.openSettings()
+                                            }
                                         }
                                     )
                                 }
-                            } else {
-                                null
-                            },
-                            selected = false,
-                            onClick = {
-                                scope.launch { drawerState.close() }
-                                if (editorState.hasOpenBuffers) {
-                                    viewModel.textEditorSession.resumeEditor()
-                                } else {
-                                    viewModel.textEditorSession.openScratchBuffer(uiState.activePaneState.uri)
-                                }
                             }
-                        )
-                        NavigationDrawerItem(
-                            icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                            label = { Text(stringResource(R.string.action_settings)) },
-                            selected = false,
-                            onClick = {
-                                scope.launch { drawerState.close() }
-                                viewModel.openSettings()
-                            }
-                        )
+                        }
                     }
                 }
             }
@@ -1027,7 +1360,11 @@ fun FreeFileManagerScreen(
                                                 text = { Text(stringResource(R.string.action_create_symlink)) },
                                                 onClick = {
                                                     topMenuExpanded = false
-                                                    viewModel.openDialog(FileDialogState.CreateSymlink(pane = uiState.activePane))
+                                                    viewModel.openDialog(
+                                                        FileDialogState.CreateSymlink(
+                                                            pane = uiState.activePane
+                                                        )
+                                                    )
                                                 }
                                             )
                                         }
@@ -1124,24 +1461,32 @@ fun FreeFileManagerScreen(
                                     val startPos = down.position
                                     var dragging = false
                                     velocityTracker.resetTracking()
-                                    val downFingerYInRoot = (bottomBarTopInRootPx - rootTopInRootPx) + down.position.y
-                                    velocityTracker.addPosition(down.uptimeMillis,
+                                    val downFingerYInRoot =
+                                        (bottomBarTopInRootPx - rootTopInRootPx) + down.position.y
+                                    velocityTracker.addPosition(
+                                        down.uptimeMillis,
                                         Offset(down.position.x, downFingerYInRoot)
                                     )
                                     while (true) {
                                         val event = awaitPointerEvent(PointerEventPass.Initial)
                                         val change = event.changes.firstOrNull { it.id == down.id }
                                             ?: break
-                                        val fingerYInRoot = (bottomBarTopInRootPx - rootTopInRootPx) + change.position.y
-                                        velocityTracker.addPosition(change.uptimeMillis, Offset(change.position.x, fingerYInRoot))
+                                        val fingerYInRoot =
+                                            (bottomBarTopInRootPx - rootTopInRootPx) + change.position.y
+                                        velocityTracker.addPosition(
+                                            change.uptimeMillis,
+                                            Offset(change.position.x, fingerYInRoot)
+                                        )
                                         if (!change.pressed) {
                                             if (dragging) {
                                                 isDraggingQuickSheet = false
                                                 lastDragFingerYInRootPx = null
-                                                val velocityY = velocityTracker.calculateVelocity().y
-                                                val shouldOpen = velocityY < -quickSheetFlingVelocityPx ||
-                                                        (velocityY <= quickSheetFlingVelocityPx &&
-                                                                quickSheetOffsetY.value < quickSheetHeightPx * 0.78f)
+                                                val velocityY =
+                                                    velocityTracker.calculateVelocity().y
+                                                val shouldOpen =
+                                                    velocityY < -quickSheetFlingVelocityPx ||
+                                                            (velocityY <= quickSheetFlingVelocityPx &&
+                                                                    quickSheetOffsetY.value < quickSheetHeightPx * 0.78f)
                                                 if (shouldOpen) {
                                                     if (!uiState.showQuickSheet) {
                                                         viewModel.openQuickSheet()
@@ -1175,12 +1520,18 @@ fun FreeFileManagerScreen(
                                         val dx = change.position.x - startPos.x
                                         val dy = change.position.y - startPos.y
                                         if (!dragging) {
-                                            if (dy < -viewConfiguration.touchSlop && abs(dy) > abs(dx) * 1.25f) {
+                                            if (dy < -viewConfiguration.touchSlop && abs(dy) > abs(
+                                                    dx
+                                                ) * 1.25f
+                                            ) {
                                                 dragging = true
                                                 isDraggingQuickSheet = true
                                                 lastDragFingerYInRootPx = fingerYInRoot
                                                 change.consume()
-                                                val nextOffset = computeOffsetForFinger(fingerYInRoot, quickSheetHeightPx)
+                                                val nextOffset = computeOffsetForFinger(
+                                                    fingerYInRoot,
+                                                    quickSheetHeightPx
+                                                )
                                                 scope.launch {
                                                     quickSheetOffsetY.snapTo(nextOffset)
                                                 }
@@ -1188,7 +1539,10 @@ fun FreeFileManagerScreen(
                                         } else {
                                             lastDragFingerYInRootPx = fingerYInRoot
                                             change.consume()
-                                            val nextOffset = computeOffsetForFinger(fingerYInRoot, quickSheetHeightPx)
+                                            val nextOffset = computeOffsetForFinger(
+                                                fingerYInRoot,
+                                                quickSheetHeightPx
+                                            )
                                             scope.launch {
                                                 quickSheetOffsetY.snapTo(nextOffset)
                                             }
@@ -1400,7 +1754,8 @@ fun FreeFileManagerScreen(
                 onRemoveHistoryItem = { uri -> viewModel.removeNavigationHistoryItem(uri) },
                 onClearHistory = { viewModel.clearNavigationHistory() },
                 onOpenBookmark = { bookmark -> viewModel.openBookmark(bookmark) },
-                onDeleteBookmarks = { uris -> viewModel.removeBookmarks(uris) }
+                onDeleteBookmarks = { uris -> viewModel.removeBookmarks(uris) },
+                onReorderBookmarks = { reordered -> viewModel.reorderBookmarks(reordered) }
             )
         }
 
@@ -1551,6 +1906,8 @@ fun FreeFileManagerScreen(
         )
     }
 
+    val resources = LocalResources.current
+
     when (val dialog = uiState.dialog) {
         FileDialogState.None -> Unit
         is FileDialogState.Create -> CreateEntryDialog(
@@ -1571,7 +1928,13 @@ fun FreeFileManagerScreen(
             node = dialog.node,
             openers = viewModel.fileOpenerRegistry.openWithOpeners(),
             onDismiss = { viewModel.dismissDialog() },
-            onSelectOpener = { opener -> viewModel.openWithOpener(dialog.pane, dialog.node, opener) },
+            onSelectOpener = { opener ->
+                viewModel.openWithOpener(
+                    dialog.pane,
+                    dialog.node,
+                    opener
+                )
+            },
             onOpenWithSystem = { viewModel.openWithSystem(dialog.node) }
         )
 
@@ -1647,7 +2010,10 @@ fun FreeFileManagerScreen(
             onDismiss = { viewModel.dismissDialog() },
             onCopied = { algorithm ->
                 viewModel.emitMessage(
-                    context.getString(R.string.msg_checksum_copied, algorithm.displayName)
+                    resources.getString(
+                        R.string.msg_checksum_copied,
+                        algorithm.displayName
+                    )
                 )
             }
         )
@@ -1782,6 +2148,84 @@ private fun BottomActionItem(
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(15.dp)
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun DrawerReorderableRow(
+    isEditMode: Boolean,
+    isDragging: Boolean,
+    canReorder: Boolean,
+    dragHandleModifier: Modifier,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    icon: @Composable () -> Unit,
+    label: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    trailingAction: (@Composable () -> Unit)? = null
+) {
+    val shape = RoundedCornerShape(if (isDragging) 14.dp else 28.dp)
+    Surface(
+        shape = shape,
+        color = if (isDragging) {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        } else {
+            Color.Transparent
+        },
+        shadowElevation = if (isDragging) 6.dp else 0.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 2.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .then(
+                    if (!isEditMode) {
+                        Modifier.combinedClickable(
+                            onClick = onClick,
+                            onLongClick = onLongClick
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+                .padding(
+                    start = 14.dp,
+                    end = if (isEditMode) 6.dp else 12.dp,
+                    top = 10.dp,
+                    bottom = 10.dp
+                ),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            icon()
+            Spacer(modifier = Modifier.width(12.dp))
+            Box(modifier = Modifier.weight(1f)) {
+                label()
+            }
+            if (trailingAction != null) {
+                Spacer(modifier = Modifier.width(4.dp))
+                trailingAction()
+            }
+            if (isEditMode) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .then(dragHandleModifier),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DragHandle,
+                        contentDescription = stringResource(R.string.cd_drag_to_reorder),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            .copy(alpha = if (canReorder) 1f else 0.28f),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
         }
     }
 }

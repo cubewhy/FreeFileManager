@@ -118,6 +118,18 @@ data class ContextSheetTarget(
     val node: VfsNode
 )
 
+sealed interface ExternalStorageEntry {
+    val orderKey: String
+
+    data class Detected(val storage: DetectedExternalStorage) : ExternalStorageEntry {
+        override val orderKey: String get() = "detected:${storage.id}"
+    }
+
+    data class ManualSaf(val storage: MountedStorage) : ExternalStorageEntry {
+        override val orderKey: String get() = "saf:${storage.treeUri}"
+    }
+}
+
 sealed interface FileDialogState {
     data object None : FileDialogState
     data class Create(val pane: PaneSide) : FileDialogState
@@ -165,9 +177,31 @@ data class FileManagerUiState(
     val quickSheetPreselectedBookmark: VfsUri? = null,
     val lastQuickSheetTab: QuickSheetTab = QuickSheetTab.HISTORY,
     val detectedExternalStorages: List<DetectedExternalStorage> = emptyList(),
+    val externalStorageOrder: List<String> = emptyList(),
     val remoteStorages: List<RemoteStorageConfig> = emptyList(),
     val calculateChecksumRemotely: Boolean = true
 ) {
+    val orderedExternalStorages: List<ExternalStorageEntry>
+        get() {
+            val manualOnlySafMounts = mountedStorages.filterNot { mount ->
+                detectedExternalStorages.any { detected ->
+                    ExternalStorageMonitor.isSafMountForVolumeRoot(detected, mount)
+                }
+            }
+            val entries: List<ExternalStorageEntry> =
+                detectedExternalStorages.map { ExternalStorageEntry.Detected(it) } +
+                        manualOnlySafMounts.map { ExternalStorageEntry.ManualSaf(it) }
+            if (externalStorageOrder.isEmpty()) return entries
+            val rankMap = externalStorageOrder.withIndex().associate { it.value to it.index }
+            return entries.withIndex()
+                .sortedWith(
+                    compareBy<IndexedValue<ExternalStorageEntry>> {
+                        rankMap[it.value.orderKey] ?: Int.MAX_VALUE
+                    }.thenBy { it.index }
+                )
+                .map { it.value }
+        }
+
     fun paneState(side: PaneSide): PaneState = if (side == PaneSide.LEFT) leftPane else rightPane
     val activePaneState: PaneState get() = paneState(activePane)
 
@@ -269,6 +303,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 backendMode = backendManager.currentMode,
                 bookmarks = loadBookmarks(),
                 mountedStorages = mountedStorageStore.load(),
+                externalStorageOrder = loadExternalStorageOrder(),
                 searchHistory = searchHistoryStore.load(),
                 navigationHistory = loadNavigationHistory(),
                 remoteStorages = remoteStorageStore.load(),
@@ -287,6 +322,94 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         refreshAll()
 
         refreshDrawerDiskUsages()
+    }
+
+    fun reorderBookmarks(reordered: List<Bookmark>) {
+        if (reordered == _uiState.value.bookmarks) return
+        saveBookmarks(reordered)
+        _uiState.update { it.copy(bookmarks = reordered) }
+    }
+
+    fun reorderRemoteStorages(reordered: List<RemoteStorageConfig>) {
+        val orderedIds = reordered.map { it.id }
+        if (orderedIds == _uiState.value.remoteStorages.map { it.id }) return
+        _uiState.update { it.copy(remoteStorages = reordered) }
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val persisted = remoteStorageStore.reorder(orderedIds)
+            _uiState.update { it.copy(remoteStorages = persisted) }
+        }
+    }
+
+    fun reorderExternalStorages(reordered: List<ExternalStorageEntry>) {
+        val activeKeys = reordered.map { it.orderKey }
+        val activeKeySet = activeKeys.toSet()
+        val existingOrder = _uiState.value.externalStorageOrder
+        val mergedOrder = buildList {
+            var activeIdx = 0
+            for (key in existingOrder) {
+                if (key in activeKeySet) {
+                    if (activeIdx < activeKeys.size) {
+                        add(activeKeys[activeIdx++])
+                    }
+                } else if (key.startsWith("detected:")) {
+                    add(key)
+                }
+            }
+            while (activeIdx < activeKeys.size) {
+                add(activeKeys[activeIdx++])
+            }
+        }.distinct()
+
+        if (mergedOrder == existingOrder) return
+        saveExternalStorageOrder(mergedOrder)
+
+        val manualSafUris = reordered
+            .filterIsInstance<ExternalStorageEntry.ManualSaf>()
+            .map { it.storage.treeUri }
+        val currentMounts = _uiState.value.mountedStorages
+        val reorderedMounts = if (manualSafUris.isNotEmpty()) {
+            val manualSet = manualSafUris.toSet()
+            val byUri = currentMounts.associateBy { it.treeUri }
+            buildList {
+                var manualIdx = 0
+                for (mount in currentMounts) {
+                    if (mount.treeUri in manualSet) {
+                        byUri[manualSafUris[manualIdx++]]?.let { add(it) }
+                    } else {
+                        add(mount)
+                    }
+                }
+            }
+        } else {
+            currentMounts
+        }
+
+        _uiState.update {
+            it.copy(
+                externalStorageOrder = mergedOrder,
+                mountedStorages = reorderedMounts
+            )
+        }
+
+        if (manualSafUris.isNotEmpty()) {
+            viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                mountedStorageStore.reorder(reorderedMounts.map { it.treeUri })
+            }
+        }
+    }
+
+    private fun loadExternalStorageOrder(): List<String> {
+        val raw = settingsPrefs.getString(KEY_EXTERNAL_STORAGE_ORDER, null) ?: return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            List(arr.length()) { idx -> arr.getString(idx) }.filter { it.isNotEmpty() }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveExternalStorageOrder(keys: List<String>) {
+        val arr = org.json.JSONArray()
+        keys.forEach { arr.put(it) }
+        settingsPrefs.edit { putString(KEY_EXTERNAL_STORAGE_ORDER, arr.toString()) }
     }
 
     fun setCalculateChecksumRemotely(enabled: Boolean) {
@@ -1154,6 +1277,31 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     private fun loadBookmarks(): List<Bookmark> {
+        val orderedRaw = bookmarkPrefs.getString(KEY_BOOKMARKS_ORDERED, null)
+        if (orderedRaw != null) {
+            return runCatching {
+                val arr = org.json.JSONArray(orderedRaw)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.getJSONObject(i)
+                        val label = obj.optString("label")
+                        val uriRaw = obj.optString("uri")
+                        val isDir = obj.optBoolean("isDirectory", true)
+                        if (uriRaw.isNotEmpty()) {
+                            add(
+                                Bookmark(
+                                    label = label,
+                                    uri = VfsUri.parse(uriRaw),
+                                    isDirectory = isDir
+                                )
+                            )
+                        }
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+
+        // Legacy fallback from unordered StringSet
         val raw = bookmarkPrefs.getStringSet(KEY_BOOKMARKS, emptySet()).orEmpty()
         return raw.mapNotNull { entry ->
             val parts = entry.split('|', limit = 3)
@@ -1176,13 +1324,21 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     private fun saveBookmarks(list: List<Bookmark>) {
-        val encoded = list.map {
-            val dirFlag = if (it.isDirectory) "1" else "0"
-            "${it.label}|$dirFlag|${it.uri.toUriString()}"
-        }.toSet()
-        bookmarkPrefs.edit { putStringSet(KEY_BOOKMARKS, encoded) }
+        val arr = org.json.JSONArray()
+        list.forEach { bookmark ->
+            arr.put(
+                org.json.JSONObject().apply {
+                    put("label", bookmark.label)
+                    put("uri", bookmark.uri.toUriString())
+                    put("isDirectory", bookmark.isDirectory)
+                }
+            )
+        }
+        bookmarkPrefs.edit {
+            putString(KEY_BOOKMARKS_ORDERED, arr.toString())
+            remove(KEY_BOOKMARKS)
+        }
     }
-
     fun showContextSheet(pane: PaneSide, node: VfsNode) {
         if (node.isParentEntry) return
         _uiState.update { it.copy(contextSheet = ContextSheetTarget(pane, node)) }
@@ -2034,5 +2190,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         private const val KEY_NAV_HISTORY = "nav_history"
         private const val KEY_QUICK_SHEET_TAB = "quick_sheet_tab"
         private const val KEY_REMOTE_CHECKSUM = "calculate_checksum_remotely"
+        private const val KEY_BOOKMARKS_ORDERED = "custom_bookmarks_ordered_v1"
+        private const val KEY_EXTERNAL_STORAGE_ORDER = "external_storage_order_v1"
     }
 }

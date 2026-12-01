@@ -77,6 +77,7 @@ fun <T, K> Modifier.rememberDragSelectModifier(
     onEnterMultiSelect: () -> Unit = {},
     onSelectionChange: (selected: Set<K>, commitExitIfEmpty: Boolean) -> Unit,
     hotzoneWidth: Dp = 64.dp,
+    trailingExcludeWidth: Dp = 0.dp,
     autoScrollEdge: Dp = 56.dp,
     maxAutoScrollSpeed: Dp = 520.dp
 ): Modifier {
@@ -84,10 +85,12 @@ fun <T, K> Modifier.rememberDragSelectModifier(
     val density = LocalDensity.current
 
     val hotzonePx = with(density) { hotzoneWidth.toPx() }
+    val trailingExcludePx = with(density) { trailingExcludeWidth.toPx() }
     val autoScrollEdgePx = with(density) { autoScrollEdge.toPx() }
     val maxAutoScrollPxPerSec = with(density) { maxAutoScrollSpeed.toPx() }
 
     val session = remember { DragSelectSession<K>() }
+    val latestEnabled by rememberUpdatedState(enabled)
     val latestItems by rememberUpdatedState(items)
     val latestKeySelector by rememberUpdatedState(keySelector)
     val latestIsSelectable by rememberUpdatedState(isSelectable)
@@ -95,6 +98,7 @@ fun <T, K> Modifier.rememberDragSelectModifier(
     val latestSelected by rememberUpdatedState(selectedKeys)
     val latestOnEnterMultiSelect by rememberUpdatedState(onEnterMultiSelect)
     val latestOnSelectionChange by rememberUpdatedState(onSelectionChange)
+    val latestTrailingExcludePx by rememberUpdatedState(trailingExcludePx)
 
     fun itemIndexAtY(y: Float): Int? {
         val info = listState.layoutInfo
@@ -170,9 +174,7 @@ fun <T, K> Modifier.rememberDragSelectModifier(
         }
     }
 
-    if (!enabled) return this
-
-    return this.pointerInput(listState, enabled) {
+    return this.pointerInput(listState) {
         val touchSlop = viewConfiguration.touchSlop
         val longPressTimeout = viewConfiguration.longPressTimeoutMillis
 
@@ -181,7 +183,11 @@ fun <T, K> Modifier.rememberDragSelectModifier(
                 requireUnconsumed = false,
                 pass = PointerEventPass.Initial
             )
+            if (!latestEnabled) return@awaitEachGesture
             val downPos = down.position
+            if (latestTrailingExcludePx > 0f && downPos.x >= size.width - latestTrailingExcludePx) {
+                return@awaitEachGesture
+            }
             val inHotzone = latestIsMultiSelect && downPos.x <= hotzonePx
             var started = false
 

@@ -66,6 +66,23 @@ class RemoteStorageStore(
         updateCache(configs)
     }
 
+    fun reorder(orderedIds: List<String>): List<RemoteStorageConfig> {
+        val current = load()
+        val byId = current.associateBy { it.id }
+        val ordered = buildList {
+            val seen = hashSetOf<String>()
+            for (id in orderedIds) {
+                val item = byId[id] ?: continue
+                if (seen.add(id)) add(item)
+            }
+            for (item in current) {
+                if (seen.add(item.id)) add(item)
+            }
+        }
+        persist(ordered)
+        return ordered
+    }
+
     private fun updateCache(configs: List<RemoteStorageConfig>) {
         cache.clear()
         configs.forEach { cache[it.id] = it }
