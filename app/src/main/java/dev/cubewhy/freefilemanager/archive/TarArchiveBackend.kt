@@ -68,14 +68,17 @@ class TarArchiveBackend(private val cacheDir: File) : ArchiveBackend {
             var e = tar.nextEntry
             while (e != null) {
                 currentCoroutineContext().ensureActive()
-                list.add(
-                    ArchiveEntryInfo(
-                        path = e.name,
-                        isDirectory = e.isDirectory,
-                        size = e.size.coerceAtLeast(0L),
-                        lastModified = e.modTime.time
+                val normalized = normalizeEntryPath(e.name)
+                if (normalized != null) {
+                    list.add(
+                        ArchiveEntryInfo(
+                            path = if (e.isDirectory) "$normalized/" else normalized,
+                            isDirectory = e.isDirectory,
+                            size = e.size.coerceAtLeast(0L),
+                            lastModified = e.modTime.time
+                        )
                     )
-                )
+                }
                 e = tar.nextEntry
             }
         }
@@ -87,11 +90,14 @@ class TarArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         innerPath: String,
         password: String?
     ): InputStream {
+        val normalizedTarget = normalizeEntryPath(innerPath)
+            ?: throw FileNotFoundException(innerPath)
+
         val tar = openTarStream(archiveFile)
         try {
             var e = tar.nextEntry
             while (e != null) {
-                if (e.name.trim('/') == innerPath) {
+                if (normalizeEntryPath(e.name) == normalizedTarget) {
                     return tar
                 }
                 e = tar.nextEntry
@@ -190,6 +196,15 @@ class TarArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         }
     }
 
+    private fun normalizeEntryPath(rawPath: String): String? {
+        val segments = rawPath
+            .replace('\\', '/')
+            .split('/')
+            .filter { it.isNotEmpty() && it != "." }
+        if (segments.isEmpty()) return null
+        return segments.joinToString("/")
+    }
+
     private fun openTarStream(archiveFile: File): TarArchiveInputStream {
         val buffered = BufferedInputStream(FileInputStream(archiveFile), 64 * 1024)
         return try {
@@ -248,7 +263,7 @@ class TarArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         ArchiveUtils.hasPrefix(magic, readTotal, 0x42, 0x5A, 0x68) ->
             BZip2CompressorInputStream(buffered, true)
         ArchiveUtils.hasPrefix(magic, readTotal, 0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00) ->
-            XZCompressorInputStream(buffered, true)
+            XZCompressorInputStream(buffered)
         else -> null
     }
 }
