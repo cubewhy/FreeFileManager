@@ -1,5 +1,7 @@
 package dev.cubewhy.freefilemanager.viewer
 
+import android.content.Context
+import android.graphics.Bitmap
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
@@ -19,6 +21,7 @@ sealed interface FileOpener {
     val priority: Int get() = 0
     val showInOpenWith: Boolean get() = true
     val supportedExtensions: Set<String> get() = emptySet()
+    val supportsThumbnail: Boolean get() = false
 
     fun matches(node: VfsNode): Boolean {
         if (node.isDirectory || supportedExtensions.isEmpty()) return false
@@ -28,6 +31,13 @@ sealed interface FileOpener {
             if (ext.contains('.')) lower.endsWith(".$ext") else singleExt == ext
         }
     }
+
+    suspend fun loadThumbnail(
+        context: Context,
+        node: VfsNode,
+        vfsManager: VfsManager,
+        sizePx: Int
+    ): Bitmap? = null
 }
 
 interface ViewerOpener : FileOpener {
@@ -64,6 +74,13 @@ class FileOpenerRegistry {
     fun openWithOpeners(): List<FileOpener> = openers.values.filter { it.showInOpenWith }
 
     fun findById(id: String): FileOpener? = openers[id]
+
+    fun findMatchingOpeners(node: VfsNode): List<FileOpener> {
+        if (node.isDirectory) return emptyList()
+        return openers.values
+            .filter { it.matches(node) }
+            .sortedByDescending { it.priority }
+    }
 
     fun findDefaultOpener(node: VfsNode): FileOpener? {
         if (node.isDirectory) return null

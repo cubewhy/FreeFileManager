@@ -61,7 +61,10 @@ import dev.cubewhy.freefilemanager.search.NameMatchMode
 import dev.cubewhy.freefilemanager.search.SearchHit
 import dev.cubewhy.freefilemanager.search.SearchProgressState
 import dev.cubewhy.freefilemanager.search.SearchRequest
+import dev.cubewhy.freefilemanager.ui.components.FileNodeIcon
 import dev.cubewhy.freefilemanager.vfs.VfsUri
+import dev.cubewhy.freefilemanager.viewer.FileOpenerRegistry
+import dev.cubewhy.freefilemanager.viewer.ThumbnailLoader
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,6 +73,8 @@ fun SearchScreen(
     includeHidden: Boolean,
     history: List<String>,
     progress: SearchProgressState,
+    openerRegistry: FileOpenerRegistry,
+    thumbnailLoader: ThumbnailLoader,
     onStartSearch: (SearchRequest) -> Unit,
     onStopSearch: () -> Unit,
     onRemoveHistoryItem: (String) -> Unit,
@@ -434,6 +439,8 @@ fun SearchScreen(
                 items(progress.hits, key = { it.node.uri.toUriString() }) { hit ->
                     SearchHitRow(
                         hit = hit,
+                        openerRegistry = openerRegistry,
+                        thumbnailLoader = thumbnailLoader,
                         onOpen = { onOpenHit(hit) },
                         onLocate = { onLocateHit(hit) }
                     )
@@ -446,6 +453,8 @@ fun SearchScreen(
 @Composable
 private fun SearchHitRow(
     hit: SearchHit,
+    openerRegistry: FileOpenerRegistry,
+    thumbnailLoader: ThumbnailLoader,
     onOpen: () -> Unit,
     onLocate: () -> Unit
 ) {
@@ -456,11 +465,11 @@ private fun SearchHitRow(
             .padding(vertical = 8.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = if (hit.node.isDirectory) Icons.Default.Folder else Icons.AutoMirrored.Filled.InsertDriveFile,
-            contentDescription = null,
-            tint = if (hit.node.isDirectory) Color(0xFFFFB300) else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(22.dp)
+        FileNodeIcon(
+            node = hit.node,
+            openerRegistry = openerRegistry,
+            thumbnailLoader = thumbnailLoader,
+            size = 24.dp
         )
         Spacer(modifier = Modifier.width(8.dp))
         Column(modifier = Modifier.weight(1f)) {

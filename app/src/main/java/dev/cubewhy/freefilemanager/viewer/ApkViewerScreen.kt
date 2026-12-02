@@ -1,5 +1,7 @@
 package dev.cubewhy.freefilemanager.viewer
 
+import android.content.Context
+import android.graphics.Bitmap
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
@@ -86,7 +88,17 @@ class ApkViewerOpener(
     override val icon = Icons.Default.Android
     override val fileIconTint = Color(0xFF3DDC84)
     override val priority: Int = 20
+    override val supportsThumbnail: Boolean = true
     override val supportedExtensions: Set<String> = setOf("apk")
+
+    override suspend fun loadThumbnail(
+        context: Context,
+        node: VfsNode,
+        vfsManager: VfsManager,
+        sizePx: Int
+    ): Bitmap? {
+        return ApkMetadataParser.loadIconThumbnail(context, node, sizePx)
+    }
 
     @Composable
     override fun Content(

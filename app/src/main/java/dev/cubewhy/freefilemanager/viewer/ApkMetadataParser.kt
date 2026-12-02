@@ -20,6 +20,7 @@ import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
+import androidx.core.graphics.createBitmap
 
 data class ApkSignatureInfo(
     val sha256: String,
@@ -113,6 +114,40 @@ object ApkMetadataParser {
             signatures = signatures,
             installedComparison = installedComparison
         )
+    }
+
+    fun loadIconThumbnail(
+        context: Context,
+        node: VfsNode,
+        sizePx: Int
+    ): Bitmap? {
+        if (sizePx <= 0 || node.uri.scheme != VfsUri.SCHEME_LOCAL) return null
+        val file = File(node.uri.path)
+        if (!file.isFile || !file.canRead()) return null
+
+        val pm = context.packageManager
+        val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageArchiveInfo(file.absolutePath, PackageManager.PackageInfoFlags.of(0L))
+        } else {
+            pm.getPackageArchiveInfo(file.absolutePath, 0)
+        } ?: return null
+
+        val appInfo = pkgInfo.applicationInfo?.apply {
+            sourceDir = file.absolutePath
+            publicSourceDir = file.absolutePath
+        } ?: return null
+
+        val drawable = runCatching { appInfo.loadIcon(pm) }.getOrNull() ?: return null
+        return drawable.toScaledBitmapOrNull(sizePx)
+    }
+
+    private fun Drawable.toScaledBitmapOrNull(sizePx: Int): Bitmap? {
+        val target = sizePx.coerceAtLeast(1)
+        val bmp = createBitmap(target, target)
+        val canvas = Canvas(bmp)
+        setBounds(0, 0, target, target)
+        draw(canvas)
+        return bmp
     }
 
     fun queryInstalledComparison(

@@ -1,6 +1,10 @@
 package dev.cubewhy.freefilemanager.viewer
 
+import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Matrix
 import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -104,6 +108,9 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalLocale
 import dev.cubewhy.freefilemanager.archive.ArchivePasswordCancelledException
+import androidx.core.graphics.createBitmap
+import java.io.ByteArrayInputStream
+import kotlin.math.min
 
 private data class ImageMetadata(
     val width: Int,
@@ -764,7 +771,9 @@ private suspend fun prepareImageSource(
     } else {
         val dir = File(cacheDir, "image_preview").apply { mkdirs() }
         val ext = node.name.substringAfterLast('.', "").takeIf { it.isNotBlank() }?.let { ".$it" }.orEmpty()
-        val cached = File.createTempFile("img_", ext, dir)
+        val cached = withContext(Dispatchers.IO) {
+            File.createTempFile("img_", ext, dir)
+        }
         vfsManager.openInputStream(node.uri).use { input ->
             FileOutputStream(cached).use { output -> input.copyTo(output) }
         }
@@ -950,13 +959,53 @@ private fun formatOrientation(orientation: Int): String? = when (orientation) {
 }
 
 object ImageViewerOpener : ViewerOpener {
+    private const val MAX_STREAM_THUMBNAIL_BYTES = 16L * 1024L * 1024L
+
     override val id: String = "image"
     override val labelRes: Int = R.string.viewer_image
     override val icon = Icons.Default.Image
     override val transparentContainer: Boolean = true
+    override val supportsThumbnail: Boolean = true
     override val supportedExtensions = setOf(
         "png", "jpg", "jpeg", "webp", "bmp", "gif", "heic", "heif", "svg"
     )
+
+    override suspend fun loadThumbnail(
+        context: Context,
+        node: VfsNode,
+        vfsManager: VfsManager,
+        sizePx: Int
+    ): Bitmap? {
+        if (sizePx <= 0) return null
+        val isSvg = node.name.lowercase(Locale.US).endsWith(".svg")
+
+        if (node.uri.scheme == VfsUri.SCHEME_LOCAL) {
+            val file = File(node.uri.path)
+            if (file.isFile && file.canRead()) {
+                return if (isSvg) {
+                    decodeSvgThumbnailFromFile(file, sizePx)
+                } else {
+                    decodeRasterThumbnailFromFile(file, sizePx)
+                }
+            }
+        }
+
+        // Avoid expensive downloads or extraction prompts for remote/archive entries.
+        if (node.uri.scheme != VfsUri.SCHEME_LOCAL && node.uri.scheme != VfsUri.SCHEME_SAF) {
+            return null
+        }
+        if (node.size > MAX_STREAM_THUMBNAIL_BYTES) return null
+
+        val bytes = vfsManager.openInputStream(node.uri).use { input ->
+            readBoundedBytes(input, MAX_STREAM_THUMBNAIL_BYTES.toInt())
+        } ?: return null
+
+        return if (isSvg) {
+            decodeSvgThumbnailFromBytes(bytes, sizePx)
+        } else {
+            decodeRasterThumbnailFromBytes(bytes, sizePx)
+        }
+    }
 
     @Composable
     override fun Content(
@@ -971,4 +1020,144 @@ object ImageViewerOpener : ViewerOpener {
             onClose = onClose
         )
     }
+}
+
+private fun decodeRasterThumbnailFromFile(file: File, sizePx: Int): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+    val decodeOpts = BitmapFactory.Options().apply {
+        inSampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, sizePx)
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+    }
+    val raw = BitmapFactory.decodeFile(file.absolutePath, decodeOpts) ?: return null
+    val orientation = runCatching {
+        ExifInterface(file).getAttributeInt(
+            ExifInterface.TAG_ORIENTATION,
+            ExifInterface.ORIENTATION_NORMAL
+        )
+    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+    return finalizeThumbnailBitmap(raw, orientation, sizePx)
+}
+
+private fun decodeRasterThumbnailFromBytes(bytes: ByteArray, sizePx: Int): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+    val decodeOpts = BitmapFactory.Options().apply {
+        inSampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, sizePx)
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+    }
+    val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return null
+    val orientation = runCatching {
+        ByteArrayInputStream(bytes).use { stream ->
+            ExifInterface(stream).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
+        }
+    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+    return finalizeThumbnailBitmap(raw, orientation, sizePx)
+}
+
+private fun decodeSvgThumbnailFromFile(file: File, sizePx: Int): Bitmap? {
+    return runCatching {
+        FileInputStream(file).use { input ->
+            renderSvgThumbnail(SVG.getFromInputStream(input), sizePx)
+        }
+    }.getOrNull()
+}
+
+private fun decodeSvgThumbnailFromBytes(bytes: ByteArray, sizePx: Int): Bitmap? {
+    return runCatching {
+        ByteArrayInputStream(bytes).use { input ->
+            renderSvgThumbnail(SVG.getFromInputStream(input), sizePx)
+        }
+    }.getOrNull()
+}
+
+private fun renderSvgThumbnail(svg: SVG, sizePx: Int): Bitmap {
+    val docW = svg.documentWidth.takeIf { it > 0f }
+        ?: svg.documentViewBox?.width()?.takeIf { it > 0f }
+        ?: sizePx.toFloat()
+    val docH = svg.documentHeight.takeIf { it > 0f }
+        ?: svg.documentViewBox?.height()?.takeIf { it > 0f }
+        ?: sizePx.toFloat()
+
+    if (svg.documentViewBox == null) {
+        svg.setDocumentViewBox(0f, 0f, docW, docH)
+    }
+
+    val scale = min(sizePx / docW, sizePx / docH)
+    val renderW = (docW * scale).roundToInt().coerceIn(1, sizePx)
+    val renderH = (docH * scale).roundToInt().coerceIn(1, sizePx)
+    svg.setDocumentWidth(renderW.toFloat())
+    svg.setDocumentHeight(renderH.toFloat())
+
+    val bitmap = createBitmap(sizePx, sizePx)
+    val canvas = Canvas(bitmap)
+    canvas.translate((sizePx - renderW) / 2f, (sizePx - renderH) / 2f)
+    svg.renderToCanvas(canvas)
+    return bitmap
+}
+
+private fun computeInSampleSize(width: Int, height: Int, targetPx: Int): Int {
+    var sample = 1
+    val halfW = width / 2
+    val halfH = height / 2
+    while (halfW / sample >= targetPx && halfH / sample >= targetPx) {
+        sample *= 2
+    }
+    return sample.coerceAtLeast(1)
+}
+
+private fun finalizeThumbnailBitmap(source: Bitmap, orientation: Int, targetPx: Int): Bitmap {
+    val matrix = Matrix()
+    when (orientation) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+        ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+        ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+        ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+        ExifInterface.ORIENTATION_TRANSPOSE -> {
+            matrix.postRotate(90f)
+            matrix.postScale(-1f, 1f)
+        }
+        ExifInterface.ORIENTATION_TRANSVERSE -> {
+            matrix.postRotate(270f)
+            matrix.postScale(-1f, 1f)
+        }
+    }
+
+    val maxDim = max(source.width, source.height)
+    if (maxDim > targetPx * 2) {
+        val scale = (targetPx.toFloat() * 2f) / maxDim.toFloat()
+        matrix.postScale(scale, scale)
+    }
+
+    if (matrix.isIdentity) return source
+
+    val transformed = Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+    if (transformed !== source) {
+        source.recycle()
+    }
+    return transformed
+}
+
+private fun readBoundedBytes(input: java.io.InputStream, maxBytes: Int): ByteArray? {
+    val output = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(16 * 1024)
+    var total = 0
+    while (true) {
+        val read = input.read(buffer)
+        if (read == -1) break
+        total += read
+        if (total > maxBytes) return null
+        output.write(buffer, 0, read)
+    }
+    return output.toByteArray()
 }

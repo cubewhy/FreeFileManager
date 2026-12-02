@@ -71,6 +71,7 @@ import dev.cubewhy.freefilemanager.vfs.remote.RemoteStorageStore
 import dev.cubewhy.freefilemanager.vfs.remote.RemoteVfsProvider
 import dev.cubewhy.freefilemanager.vfs.remote.SshAuthCancelledException
 import dev.cubewhy.freefilemanager.vfs.remote.SshAuthInteractionManager
+import dev.cubewhy.freefilemanager.viewer.ThumbnailLoader
 
 enum class PaneSide {
     LEFT, RIGHT;
@@ -237,6 +238,12 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         store = remoteStorageStore,
         registry = remoteProtocolRegistry,
         cacheDir = application.cacheDir
+    )
+
+    val thumbnailLoader = ThumbnailLoader(
+        context = application,
+        vfsManager = vfsManager,
+        openerRegistry = fileOpenerRegistry
     )
 
     private val bookmarkPrefs =
@@ -2194,6 +2201,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     override fun onCleared() {
+        thumbnailLoader.clear()
         remoteVfsProvider.closeAll()
         externalStorageMonitor.stopObserving()
         stopSearch()

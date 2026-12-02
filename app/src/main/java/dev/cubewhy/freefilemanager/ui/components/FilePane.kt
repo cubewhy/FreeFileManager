@@ -71,6 +71,7 @@ import dev.cubewhy.freefilemanager.ui.state.PaneState
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import dev.cubewhy.freefilemanager.vfs.VfsUri
 import dev.cubewhy.freefilemanager.viewer.FileOpenerRegistry
+import dev.cubewhy.freefilemanager.viewer.ThumbnailLoader
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -85,6 +86,7 @@ fun FilePane(
     state: PaneState,
     listState: LazyListState,
     openerRegistry: FileOpenerRegistry,
+    thumbnailLoader: ThumbnailLoader,
     isActive: Boolean,
     isMultiSelectMode: Boolean,
     onActivate: () -> Unit,
@@ -98,13 +100,9 @@ fun FilePane(
 ) {
     val scope = rememberCoroutineScope()
 
-    val latestOnHighlightConsumed by rememberUpdatedState(onHighlightConsumed)
     val latestIsActive by rememberUpdatedState(isActive)
     val latestOnActivate by rememberUpdatedState(onActivate)
     val latestOnScrollToTopConsumed by rememberUpdatedState(onScrollToTopConsumed)
-
-    var flashingUri by remember { mutableStateOf<VfsUri?>(null) }
-    val flashAlpha = remember { Animatable(0f) }
 
     val shouldShowLoading = state.isLoading && !state.isRefreshing
     var showLoadingUi by remember { mutableStateOf(false) }
@@ -267,6 +265,7 @@ fun FilePane(
                                 isSelected = node.uri in state.selectedUris,
                                 showSelectionControl = isMultiSelectMode && isActive && !node.isParentEntry,
                                 allowContextMenu = !(isMultiSelectMode && isActive) && !state.isNavigating,
+                                thumbnailLoader = thumbnailLoader,
                                 highlightAlpha = itemHighlightAlpha,
                                 onClick = { if (!state.isNavigating) onItemClick(node) },
                                 onContextMenu = { if (!state.isNavigating) onItemContextMenu(node) },
@@ -339,6 +338,7 @@ private fun FileRowItem(
     isSelected: Boolean,
     showSelectionControl: Boolean,
     allowContextMenu: Boolean,
+    thumbnailLoader: ThumbnailLoader,
     highlightAlpha: Float,
     onClick: () -> Unit,
     onContextMenu: () -> Unit,
@@ -362,22 +362,6 @@ private fun FileRowItem(
         MaterialTheme.colorScheme.primary.copy(alpha = highlightAlpha).compositeOver(baseBackground)
     } else {
         baseBackground
-    }
-
-    val matchedOpener = remember(node.uri, node.name, node.isDirectory, openerRegistry) {
-        if (node.isDirectory) null else openerRegistry.findDefaultOpener(node)
-    }
-
-    val icon = when {
-        node.isBrokenSymlink -> Icons.Default.LinkOff
-        node.isDirectory -> Icons.Default.Folder
-        else -> matchedOpener?.fileIcon ?: Icons.AutoMirrored.Filled.InsertDriveFile
-    }
-
-    val iconTint = when {
-        node.isBrokenSymlink -> MaterialTheme.colorScheme.error
-        node.isDirectory -> Color(0xFFFFB300)
-        else -> matchedOpener?.fileIconTint ?: MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     Box(
@@ -518,11 +502,11 @@ private fun FileRowItem(
             }
 
             Box(modifier = Modifier.size(22.dp)) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(22.dp)
+                FileNodeIcon(
+                    node = node,
+                    openerRegistry = openerRegistry,
+                    thumbnailLoader = thumbnailLoader,
+                    size = 24.dp
                 )
                 if (node.isSymlink && !node.isBrokenSymlink) {
                     Surface(

@@ -1112,9 +1112,45 @@ object AudioPlayerOpener : ViewerOpener {
     override val labelRes: Int = R.string.viewer_audio
     override val icon = Icons.Default.AudioFile
     override val fileIconTint = Color(0xFF26A69A)
+    override val supportsThumbnail: Boolean = true
     override val supportedExtensions = setOf(
         "mp3", "flac", "wav", "ogg", "opus", "m4a", "aac", "amr", "mid", "midi", "aiff", "wma"
     )
+
+    override suspend fun loadThumbnail(
+        context: Context,
+        node: VfsNode,
+        vfsManager: VfsManager,
+        sizePx: Int
+    ): Bitmap? {
+        if (sizePx <= 0 || node.uri.scheme != VfsUri.SCHEME_LOCAL) return null
+        val file = File(node.uri.path)
+        if (!file.isFile || !file.canRead()) return null
+
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            val artBytes = retriever.embeddedPicture ?: return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(artBytes, 0, artBytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+            var sample = 1
+            while ((bounds.outWidth / 2) / sample >= sizePx &&
+                (bounds.outHeight / 2) / sample >= sizePx
+            ) {
+                sample *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sample.coerceAtLeast(1)
+            }
+            BitmapFactory.decodeByteArray(artBytes, 0, artBytes.size, decodeOpts)
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
 
     @Composable
     override fun Content(
