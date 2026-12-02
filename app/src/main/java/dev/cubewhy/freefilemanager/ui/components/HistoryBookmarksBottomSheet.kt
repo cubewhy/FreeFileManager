@@ -248,7 +248,10 @@ fun HistoryBookmarksBottomSheet(
                     BottomSheetDefaults.DragHandle()
                 }
 
-                PrimaryTabRow(selectedTabIndex = selectedTab) {
+                PrimaryTabRow(
+                    selectedTabIndex = selectedTab,
+                    containerColor = BottomSheetDefaults.ContainerColor
+                ) {
                     Tab(
                         selected = selectedTab == QuickSheetTab.HISTORY.ordinal,
                         onClick = {
@@ -619,9 +622,10 @@ private fun BookmarksTabContent(
                                             enabled = true,
                                             sectionKeys = { localBookmarks.map { it.uri.toUriString() } },
                                             onSwap = { from, to ->
-                                                localBookmarks = localBookmarks.toMutableList().apply {
-                                                    add(to, removeAt(from))
-                                                }
+                                                localBookmarks =
+                                                    localBookmarks.toMutableList().apply {
+                                                        add(to, removeAt(from))
+                                                    }
                                             },
                                             onDragEnd = {
                                                 onReorderBookmarks(localBookmarks)
