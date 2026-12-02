@@ -9,12 +9,14 @@ The file manager, you've already known.
 - Completely free
 - Everything basic of a file manager
 - Powerful duel panel file manager
+- Archive viewer
 - Hex editor
 - Built-in image viewer
+- Built-in audio player
 - Root/Shizuku support
 - Bookmarks
 - External mounts support
-- FTP/FTPS/SFTP/WebDAV support
+- FTP/FTPS/SFTP/WebDAV/SMB support
 - Checksum calculator
 
 If you enjoy this software, please share it with your friends!
