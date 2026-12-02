@@ -444,4 +444,13 @@
     <string name="remote_smb_no_shares">No disk shares found</string>
     <string name="remote_smb_shares_failed">Failed to list shares (check credentials or host)</string>
     <string name="action_sync_pane">Sync pane</string>
+    <string name="action_extract_archive">Extract archive</string>
+    <string name="action_extract">Extract</string>
+    <string name="action_select_directory">Select directory</string>
+    <string name="action_select_this_directory">Select</string>
+    <string name="dialog_extract_title">Extract Archive</string>
+    <string name="dialog_extract_dest_label">Destination directory</string>
+    <string name="dialog_select_directory_title">Select Directory</string>
+    <string name="task_extracting">Extracting</string>
+    <string name="msg_extract_done">Archive extracted</string>
 </resources>

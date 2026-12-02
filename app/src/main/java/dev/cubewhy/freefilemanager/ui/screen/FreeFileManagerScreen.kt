@@ -70,6 +70,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.DrawerValue
@@ -140,6 +141,7 @@ import dev.cubewhy.freefilemanager.ui.components.CompressDialog
 import dev.cubewhy.freefilemanager.ui.components.ConfirmDeleteDialog
 import dev.cubewhy.freefilemanager.ui.components.CreateEntryDialog
 import dev.cubewhy.freefilemanager.ui.components.CreateSymlinkDialog
+import dev.cubewhy.freefilemanager.ui.components.ExtractArchiveDialog
 import dev.cubewhy.freefilemanager.ui.components.FileConflictDialog
 import dev.cubewhy.freefilemanager.ui.components.FileContextBottomSheet
 import dev.cubewhy.freefilemanager.ui.components.FilePane
@@ -1384,6 +1386,21 @@ fun FreeFileManagerScreen(
                                                 viewModel.bookmarkCurrentDirectory()
                                             }
                                         )
+                                        if (activePaneState.uri.scheme == VfsUri.SCHEME_ARCHIVE) {
+                                            DropdownMenuItem(
+                                                leadingIcon = {
+                                                    Icon(
+                                                        Icons.Default.Unarchive,
+                                                        contentDescription = null
+                                                    )
+                                                },
+                                                text = { Text(stringResource(R.string.action_extract_archive)) },
+                                                onClick = {
+                                                    topMenuExpanded = false
+                                                    viewModel.openExtractArchiveDialog(uiState.activePane)
+                                                }
+                                            )
+                                        }
                                         DropdownMenuItem(
                                             leadingIcon = {
                                                 Icon(
@@ -2034,6 +2051,24 @@ fun FreeFileManagerScreen(
                         R.string.msg_checksum_copied,
                         algorithm.displayName
                     )
+                )
+            }
+        )
+
+        is FileDialogState.ExtractArchive -> ExtractArchiveDialog(
+            initialDestUri = dialog.initialDestUri,
+            showHidden = uiState.showHidden,
+            vfsManager = viewModel.vfsManager,
+            onResolvePath = { input ->
+                viewModel.resolvePathInput(input, dialog.initialDestUri)
+            },
+            onDismiss = { viewModel.dismissDialog() },
+            onConfirm = { rawPath, pickedUri ->
+                viewModel.extractArchive(
+                    sourceSide = dialog.pane,
+                    archiveRootUri = dialog.archiveRootUri,
+                    rawDestination = rawPath,
+                    pickedDestinationUri = pickedUri
                 )
             }
         )

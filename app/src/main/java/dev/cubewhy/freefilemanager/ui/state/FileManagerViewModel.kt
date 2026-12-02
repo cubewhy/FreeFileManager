@@ -148,6 +148,11 @@ sealed interface FileDialogState {
     ) : FileDialogState
     data class RemoteStorageEditor(val editing: RemoteStorageConfig? = null) : FileDialogState
     data class Checksum(val node: VfsNode) : FileDialogState
+    data class ExtractArchive(
+        val pane: PaneSide,
+        val archiveRootUri: VfsUri,
+        val initialDestUri: VfsUri
+    ) : FileDialogState
 }
 
 data class FileManagerUiState(
@@ -1365,6 +1370,166 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun dismissContextSheet() {
         _uiState.update { it.copy(contextSheet = null) }
+    }
+
+    fun openExtractArchiveDialog(side: PaneSide = _uiState.value.activePane) {
+        val currentUri = _uiState.value.paneState(side).uri
+        if (currentUri.scheme != VfsUri.SCHEME_ARCHIVE) return
+        val split = currentUri.path.lastIndexOf(VfsUri.ARCHIVE_SEPARATOR)
+        if (split < 0) return
+        val hostUri = VfsUri.parse(currentUri.path.substring(0, split))
+        val archiveRootUri = VfsUri.archive(hostUri)
+        val oppositeUri = _uiState.value.paneState(side.opposite()).uri
+        openDialog(
+            FileDialogState.ExtractArchive(
+                pane = side,
+                archiveRootUri = archiveRootUri,
+                initialDestUri = oppositeUri
+            )
+        )
+    }
+
+    fun resolvePathInput(rawInput: String, baseUri: VfsUri): VfsUri {
+        val trimmed = rawInput.trim()
+        val storageRoot = Environment.getExternalStorageDirectory().absolutePath
+        return when {
+            trimmed.contains("://") -> VfsUri.parse(trimmed)
+            trimmed == "~" -> VfsUri.local(storageRoot)
+            RemoteVfsProvider.tryResolveDisplayPath(trimmed, baseUri) != null ->
+                RemoteVfsProvider.tryResolveDisplayPath(trimmed, baseUri)!!
+            trimmed.startsWith("~/") -> VfsUri.local("$storageRoot/${trimmed.removePrefix("~/")}")
+            trimmed.startsWith("/") -> VfsUri.local(java.io.File(trimmed).absolutePath)
+            baseUri.scheme == VfsUri.SCHEME_LOCAL ->
+                VfsUri.local(java.io.File(baseUri.path, trimmed).absolutePath)
+            else -> {
+                val segments = vfsManager.parseRelativeSegments(trimmed)
+                if (segments != null) {
+                    segments.fold(baseUri) { acc, seg -> vfsManager.resolve(acc, seg) }
+                } else {
+                    VfsUri.local(trimmed)
+                }
+            }
+        }
+    }
+
+    fun extractArchive(
+        sourceSide: PaneSide,
+        archiveRootUri: VfsUri,
+        rawDestination: String,
+        pickedDestinationUri: VfsUri?
+    ) {
+        val trimmed = rawDestination.trim()
+        if (trimmed.isEmpty()) return
+        dismissDialog()
+
+        val oppositeSide = sourceSide.opposite()
+        val baseUri = _uiState.value.paneState(oppositeSide).uri
+        val destUri = if (pickedDestinationUri != null && pickedDestinationUri.displayPath() == trimmed) {
+            pickedDestinationUri
+        } else {
+            resolvePathInput(trimmed, baseUri)
+        }
+
+        val app = getApplication<Application>()
+        val highlightedDestUris = java.util.Collections.synchronizedSet(linkedSetOf<VfsUri>())
+
+        FileTaskManager.launchTask(
+            context = app,
+            title = app.getString(R.string.task_extracting),
+            onComplete = {
+                val urisToHighlight = highlightedDestUris.toSet()
+                val leftMatches = _uiState.value.leftPane.uri == destUri
+                val rightMatches = _uiState.value.rightPane.uri == destUri
+                refreshPane(
+                    PaneSide.LEFT,
+                    showSpinner = false,
+                    highlightUris = if (leftMatches) urisToHighlight else emptySet()
+                )
+                refreshPane(
+                    PaneSide.RIGHT,
+                    showSpinner = false,
+                    highlightUris = if (rightMatches) urisToHighlight else emptySet()
+                )
+                emitString(R.string.msg_extract_done)
+            },
+            onError = { err ->
+                refreshAll(showSpinner = false)
+                emitMessage(err.message ?: "Error")
+            },
+            onCancelled = {
+                refreshAll(showSpinner = false)
+                emitString(R.string.task_cancelled)
+            }
+        ) { report ->
+            ensureDirectoryExists(destUri)
+            if (!vfsManager.isWritable(destUri)) {
+                throw UnsupportedOperationException(app.getString(R.string.msg_read_only))
+            }
+
+            val entries = vfsManager.list(archiveRootUri).filterNot { it.isParentEntry }
+            if (entries.isEmpty()) return@launchTask
+
+            val beforeSnapshot = runCatching {
+                vfsManager.list(destUri).associate { it.uri to (it.size to it.lastModified) }
+            }.getOrDefault(emptyMap())
+
+            val conflictSession = dev.cubewhy.freefilemanager.task.ConflictSession()
+            val totalBytes = vfsManager.calculateTotalBytes(entries)
+            var doneBytes = 0L
+
+            for ((index, entry) in entries.withIndex()) {
+                vfsManager.copyWithProgress(entry, destUri, conflictSession) { name, delta ->
+                    doneBytes += delta
+                    report(
+                        OperationProgress(
+                            currentItem = name,
+                            completedBytes = doneBytes,
+                            totalBytes = totalBytes,
+                            completedItems = index,
+                            totalItems = entries.size
+                        )
+                    )
+                }
+            }
+
+            highlightedDestUris.addAll(
+                detectChangedDestUris(destUri, archiveRootUri, entries, beforeSnapshot)
+            )
+        }
+    }
+
+    private suspend fun ensureDirectoryExists(targetDir: VfsUri) {
+        val existing = runCatching { vfsManager.stat(targetDir) }.getOrNull()
+        if (existing != null) {
+            if (!existing.isDirectory) {
+                throw java.io.IOException("Destination is an existing file: ${targetDir.displayPath()}")
+            }
+            return
+        }
+
+        val missingChain = ArrayDeque<Pair<VfsUri, String>>()
+        var cursor = targetDir
+        while (true) {
+            val parent = vfsManager.parentOf(cursor)
+                ?: throw java.io.IOException("Destination parent does not exist: ${targetDir.displayPath()}")
+            val name = cursor.displayPath().trimEnd('/').substringAfterLast('/')
+            if (name.isEmpty()) {
+                throw java.io.IOException("Invalid destination directory: ${targetDir.displayPath()}")
+            }
+            missingChain.addFirst(parent to name)
+            val parentStat = runCatching { vfsManager.stat(parent) }.getOrNull()
+            if (parentStat != null) {
+                if (!parentStat.isDirectory) {
+                    throw java.io.IOException("Cannot create directory over existing file: ${parent.displayPath()}")
+                }
+                break
+            }
+            cursor = parent
+        }
+
+        for ((parent, name) in missingChain) {
+            vfsManager.createDirectory(parent, name)
+        }
     }
 
     fun shareNode(node: VfsNode) {

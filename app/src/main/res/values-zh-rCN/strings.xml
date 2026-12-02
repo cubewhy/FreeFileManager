@@ -444,4 +444,13 @@
     <string name="remote_smb_no_shares">未发现可用的磁盘共享</string>
     <string name="remote_smb_shares_failed">获取共享列表失败（请检查主机地址或凭据）</string>
     <string name="action_sync_pane">同步目录</string>
+    <string name="action_extract_archive">解压缩压缩包</string>
+    <string name="action_extract">解压</string>
+    <string name="action_select_directory">选择目录</string>
+    <string name="action_select_this_directory">选择此目录</string>
+    <string name="dialog_extract_title">解压缩压缩包</string>
+    <string name="dialog_extract_dest_label">目标目录</string>
+    <string name="dialog_select_directory_title">选择目录</string>
+    <string name="task_extracting">正在解压</string>
+    <string name="msg_extract_done">解压完成</string>
 </resources>
