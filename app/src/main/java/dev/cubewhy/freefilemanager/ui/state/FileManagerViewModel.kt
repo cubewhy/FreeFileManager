@@ -1372,6 +1372,16 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update { it.copy(contextSheet = null) }
     }
 
+    private fun resolveOutermostArchiveParent(archiveUri: VfsUri): VfsUri? {
+        var cursor = archiveUri
+        while (cursor.scheme == VfsUri.SCHEME_ARCHIVE) {
+            val split = cursor.path.lastIndexOf(VfsUri.ARCHIVE_SEPARATOR)
+            if (split < 0) return null
+            cursor = VfsUri.parse(cursor.path.substring(0, split))
+        }
+        return vfsManager.parentOf(cursor)
+    }
+
     fun openExtractArchiveDialog(side: PaneSide = _uiState.value.activePane) {
         val currentUri = _uiState.value.paneState(side).uri
         if (currentUri.scheme != VfsUri.SCHEME_ARCHIVE) return
@@ -1379,12 +1389,13 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         if (split < 0) return
         val hostUri = VfsUri.parse(currentUri.path.substring(0, split))
         val archiveRootUri = VfsUri.archive(hostUri)
-        val oppositeUri = _uiState.value.paneState(side.opposite()).uri
+        val defaultDestUri = resolveOutermostArchiveParent(currentUri)
+            ?: _uiState.value.paneState(side.opposite()).uri
         openDialog(
             FileDialogState.ExtractArchive(
                 pane = side,
                 archiveRootUri = archiveRootUri,
-                initialDestUri = oppositeUri
+                initialDestUri = defaultDestUri
             )
         )
     }
@@ -1422,8 +1433,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         if (trimmed.isEmpty()) return
         dismissDialog()
 
-        val oppositeSide = sourceSide.opposite()
-        val baseUri = _uiState.value.paneState(oppositeSide).uri
+        val baseUri = resolveOutermostArchiveParent(archiveRootUri)
+            ?: _uiState.value.paneState(sourceSide.opposite()).uri
         val destUri = if (pickedDestinationUri != null && pickedDestinationUri.displayPath() == trimmed) {
             pickedDestinationUri
         } else {
