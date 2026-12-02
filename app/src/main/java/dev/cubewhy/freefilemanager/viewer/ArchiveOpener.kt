@@ -20,8 +20,7 @@ class ArchiveOpener(
         get() = archiveRegistry.allReadableExtensions()
 
     override fun matches(node: VfsNode): Boolean {
-        if (node.isDirectory) return false
-        return archiveRegistry.findReadableFor(node.name) != null
+        return !node.isDirectory && archiveRegistry.findReadableFor(node.name) != null
     }
 
     override fun targetUri(node: VfsNode): VfsUri = VfsUri.archive(node.uri)

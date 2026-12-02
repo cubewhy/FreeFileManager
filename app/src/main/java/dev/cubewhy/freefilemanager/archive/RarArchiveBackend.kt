@@ -176,6 +176,10 @@ class RarArchiveBackend : ArchiveBackend {
         }
     }
 
+    override fun matchesMagic(header: ByteArray, length: Int, file: File): Boolean =
+        // RAR4 (52 61 72 21 1A 07 00) & RAR5 (52 61 72 21 1A 07 01 00)
+        ArchiveUtils.hasPrefix(header, length, 0x52, 0x61, 0x72, 0x21, 0x1A, 0x07)
+
     companion object {
         private const val BLOCK_SIZE = 64L * 1024L
         private const val BUFFER_SIZE = 64 * 1024

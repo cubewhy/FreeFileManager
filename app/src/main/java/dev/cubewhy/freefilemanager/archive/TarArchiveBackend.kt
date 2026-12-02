@@ -203,39 +203,52 @@ class TarArchiveBackend(private val cacheDir: File) : ArchiveBackend {
             }
             buffered.reset()
 
-            val unwrapped: InputStream = when {
-                // Gzip: 1F 8B
-                readTotal >= 2 &&
-                        magic[0] == 0x1F.toByte() && magic[1] == 0x8B.toByte() ->
-                    GzipCompressorInputStream(buffered, true)
-                // Zstandard: 28 B5 2F FD
-                readTotal >= 4 &&
-                        magic[0] == 0x28.toByte() && magic[1] == 0xB5.toByte() &&
-                        magic[2] == 0x2F.toByte() && magic[3] == 0xFD.toByte() ->
-                    ZstdInputStream(buffered)
-                // LZ4 Frame: 04 22 4D 18
-                readTotal >= 4 &&
-                        magic[0] == 0x04.toByte() && magic[1] == 0x22.toByte() &&
-                        magic[2] == 0x4D.toByte() && magic[3] == 0x18.toByte() ->
-                    FramedLZ4CompressorInputStream(buffered, true)
-                // Bzip2: BZh
-                readTotal >= 3 &&
-                        magic[0] == 0x42.toByte() && magic[1] == 0x5A.toByte() &&
-                        magic[2] == 0x68.toByte() ->
-                    BZip2CompressorInputStream(buffered, true)
-                // XZ: FD 37 7A 58 5A 00
-                readTotal >= 6 &&
-                        magic[0] == 0xFD.toByte() && magic[1] == 0x37.toByte() &&
-                        magic[2] == 0x7A.toByte() && magic[3] == 0x58.toByte() &&
-                        magic[4] == 0x5A.toByte() && magic[5] == 0x00.toByte() ->
-                    XZCompressorInputStream(buffered, true)
-
-                else -> buffered
-            }
+            val unwrapped = unwrapCompressedStream(buffered, magic, readTotal) ?: buffered
             TarArchiveInputStream(unwrapped)
         } catch (t: Throwable) {
             runCatching { buffered.close() }
             throw t
         }
+    }
+
+    override fun matchesMagic(header: ByteArray, length: Int, file: File): Boolean {
+        if (TarArchiveInputStream.matches(header, length)) return true
+
+        val buffered = BufferedInputStream(FileInputStream(file), 8 * 1024)
+        return try {
+            val unwrapped = unwrapCompressedStream(buffered, header, length) ?: return false
+            unwrapped.use { stream ->
+                val tarHeader = ByteArray(512)
+                var total = 0
+                while (total < tarHeader.size) {
+                    val n = stream.read(tarHeader, total, tarHeader.size - total)
+                    if (n == -1) break
+                    total += n
+                }
+                total > 0 && TarArchiveInputStream.matches(tarHeader, total)
+            }
+        } catch (_: Throwable) {
+            false
+        } finally {
+            runCatching { buffered.close() }
+        }
+    }
+
+    private fun unwrapCompressedStream(
+        buffered: InputStream,
+        magic: ByteArray,
+        readTotal: Int
+    ): InputStream? = when {
+        ArchiveUtils.hasPrefix(magic, readTotal, 0x1F, 0x8B) ->
+            GzipCompressorInputStream(buffered)
+        ArchiveUtils.hasPrefix(magic, readTotal, 0x28, 0xB5, 0x2F, 0xFD) ->
+            ZstdInputStream(buffered)
+        ArchiveUtils.hasPrefix(magic, readTotal, 0x04, 0x22, 0x4D, 0x18) ->
+            FramedLZ4CompressorInputStream(buffered, true)
+        ArchiveUtils.hasPrefix(magic, readTotal, 0x42, 0x5A, 0x68) ->
+            BZip2CompressorInputStream(buffered, true)
+        ArchiveUtils.hasPrefix(magic, readTotal, 0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00) ->
+            XZCompressorInputStream(buffered, true)
+        else -> null
     }
 }

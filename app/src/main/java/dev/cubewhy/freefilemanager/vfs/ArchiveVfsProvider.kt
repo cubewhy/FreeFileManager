@@ -47,8 +47,8 @@ class ArchiveVfsProvider(
         return ParsedArchiveUri(host, inner)
     }
 
-    private fun requireBackend(hostUri: VfsUri): ArchiveBackend {
-        return archiveRegistry.findReadableFor(hostUri)
+    private fun requireBackend(hostUri: VfsUri, hostFile: File): ArchiveBackend {
+        return archiveRegistry.resolveReadable(hostFile, hostUri.path)
             ?: throw UnsupportedOperationException("Unsupported archive format: ${hostUri.displayPath()}")
     }
 
@@ -56,7 +56,8 @@ class ArchiveVfsProvider(
         val parsed = parse(uri)
         if (parsed.hostUri.scheme != VfsUri.SCHEME_LOCAL) return false
         val file = File(parsed.hostUri.path)
-        return file.canWrite() && archiveRegistry.findReadableFor(parsed.hostUri)?.canModify(file) == true
+        return file.canWrite() &&
+                archiveRegistry.resolveReadable(file, parsed.hostUri.path)?.canModify(file) == true
     }
 
     private suspend fun resolveHostFile(hostUri: VfsUri): Pair<File, Boolean> {
@@ -64,7 +65,9 @@ class ArchiveVfsProvider(
             val direct = File(hostUri.path)
             if (direct.canRead()) return direct to false
         }
-        val temp = File.createTempFile("vfs_archive_", ".tmp", cacheDir)
+        val temp = withContext(Dispatchers.IO) {
+            File.createTempFile("vfs_archive_", ".tmp", cacheDir)
+        }
         try {
             vfsManager.openInputStream(hostUri).use { input ->
                 FileOutputStream(temp).use { output -> input.copyTo(output) }
@@ -88,10 +91,10 @@ class ArchiveVfsProvider(
             return cached.entries
         }
 
-        val backend = requireBackend(hostUri)
         val archiveName = hostUri.displayPath().substringAfterLast('/')
         val (file, isTemp) = resolveHostFile(hostUri)
         return try {
+            val backend = requireBackend(hostUri, file)
             val entries = withArchivePassword(hostUri, archiveName) { password ->
                 backend.readEntries(file, archiveName, password)
             }
@@ -114,8 +117,8 @@ class ArchiveVfsProvider(
         val prefix = if (parsed.innerPath.isEmpty()) "" else "${parsed.innerPath}/"
         val children = linkedMapOf<String, VfsNode>()
 
-        for (entry in entries) {
-            val clean = entry.path.trim('/')
+        for ((path, isDirectory, size, lastModified) in entries) {
+            val clean = path.trim('/')
             if (clean.isEmpty()) continue
             if (prefix.isNotEmpty() && !clean.startsWith(prefix)) continue
 
@@ -133,7 +136,7 @@ class ArchiveVfsProvider(
                         name = dirName,
                         isDirectory = true,
                         size = 0L,
-                        lastModified = entry.lastModified
+                        lastModified = lastModified
                     )
                 )
             } else {
@@ -143,9 +146,9 @@ class ArchiveVfsProvider(
                     children[relative] = VfsNode(
                         uri = VfsUri.archive(parsed.hostUri, childInner),
                         name = relative,
-                        isDirectory = entry.isDirectory,
-                        size = if (entry.isDirectory) 0L else entry.size,
-                        lastModified = entry.lastModified
+                        isDirectory = isDirectory,
+                        size = if (isDirectory) 0L else size,
+                        lastModified = lastModified
                     )
                 }
             }
@@ -194,10 +197,10 @@ class ArchiveVfsProvider(
 
     override suspend fun openInputStream(uri: VfsUri): InputStream = withContext(Dispatchers.IO) {
         val parsed = parse(uri)
-        val backend = requireBackend(parsed.hostUri)
         val archiveName = parsed.hostUri.displayPath().substringAfterLast('/')
         val (file, isTemp) = resolveHostFile(parsed.hostUri)
         try {
+            val backend = requireBackend(parsed.hostUri, file)
             val raw = withArchivePassword(parsed.hostUri, archiveName) { password ->
                 backend.openEntryStream(file, parsed.innerPath, password)
             }
@@ -222,8 +225,8 @@ class ArchiveVfsProvider(
             throw UnsupportedOperationException("Archive format is read-only")
         }
         val parsed = parse(uri)
-        val backend = requireBackend(parsed.hostUri)
         val hostFile = File(parsed.hostUri.path)
+        val backend = requireBackend(parsed.hostUri, hostFile)
         object : ByteArrayOutputStream() {
             override fun close() {
                 super.close()
@@ -238,7 +241,8 @@ class ArchiveVfsProvider(
             if (!isWritable(parent)) throw UnsupportedOperationException("Archive format is read-only")
             val target = resolve(parent, name)
             val parsed = parse(target)
-            val backend = requireBackend(parsed.hostUri)
+            val hostFile = File(parsed.hostUri.path)
+            val backend = requireBackend(parsed.hostUri, hostFile)
             backend.writeEntry(File(parsed.hostUri.path), parsed.innerPath, ByteArray(0))
             entryCache.remove(parsed.hostUri)
             target
@@ -249,7 +253,8 @@ class ArchiveVfsProvider(
             if (!isWritable(parent)) throw UnsupportedOperationException("Archive format is read-only")
             val target = resolve(parent, name)
             val parsed = parse(target)
-            val backend = requireBackend(parsed.hostUri)
+            val hostFile = File(parsed.hostUri.path)
+            val backend = requireBackend(parsed.hostUri, hostFile)
             backend.createDirectory(File(parsed.hostUri.path), parsed.innerPath)
             entryCache.remove(parsed.hostUri)
             target
@@ -259,7 +264,8 @@ class ArchiveVfsProvider(
         withContext(Dispatchers.IO) {
             if (!isWritable(uri)) throw UnsupportedOperationException("Archive format is read-only")
             val parsed = parse(uri)
-            val backend = requireBackend(parsed.hostUri)
+            val hostFile = File(parsed.hostUri.path)
+            val backend = requireBackend(parsed.hostUri, hostFile)
             backend.deleteEntry(File(parsed.hostUri.path), parsed.innerPath)
             entryCache.remove(parsed.hostUri)
         }

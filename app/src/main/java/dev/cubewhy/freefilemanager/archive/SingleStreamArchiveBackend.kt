@@ -34,7 +34,8 @@ class SingleStreamArchiveBackend(
     private val algorithm: CompressionAlgorithm? = null,
     private val wrapInput: (InputStream) -> InputStream,
     private val wrapOutput: ((OutputStream) -> OutputStream)? = null,
-    private val probeUncompressedSize: (File) -> Long = { 0L }
+    private val probeUncompressedSize: (File) -> Long = { 0L },
+    private val magicMatcher: (ByteArray, Int) -> Boolean = { _, _ -> false }
 ) : ArchiveBackend {
 
     override val capabilities = ArchiveCapabilities(
@@ -146,6 +147,9 @@ class SingleStreamArchiveBackend(
         }
     }
 
+    override fun matchesMagic(header: ByteArray, length: Int, file: File): Boolean =
+        magicMatcher(header, length)
+
     private fun stripExtension(fileName: String): String {
         val lower = fileName.lowercase(Locale.US)
         for (ext in supportedExtensions.sortedByDescending { it.length }) {
@@ -166,7 +170,8 @@ class SingleStreamArchiveBackend(
             cacheDir = cacheDir,
             algorithm = CompressionAlgorithm.GZIP,
             wrapInput = { GzipCompressorInputStream(it) },
-            wrapOutput = { GzipCompressorOutputStream(it) }
+            wrapOutput = { GzipCompressorOutputStream(it) },
+            magicMatcher = { h, len -> ArchiveUtils.hasPrefix(h, len, 0x1F, 0x8B) }
         )
 
         fun zstd(cacheDir: File) = SingleStreamArchiveBackend(
@@ -187,7 +192,8 @@ class SingleStreamArchiveBackend(
                 } else {
                     0L
                 }
-            }
+            },
+            magicMatcher = { h, len -> ArchiveUtils.hasPrefix(h, len, 0x28, 0xB5, 0x2F, 0xFD) }
         )
 
         fun xz(cacheDir: File) = SingleStreamArchiveBackend(
@@ -197,7 +203,8 @@ class SingleStreamArchiveBackend(
             cacheDir = cacheDir,
             algorithm = CompressionAlgorithm.XZ,
             wrapInput = { XZCompressorInputStream(it) },
-            wrapOutput = { XZCompressorOutputStream(it) }
+            wrapOutput = { XZCompressorOutputStream(it) },
+            magicMatcher = { h, len -> ArchiveUtils.hasPrefix(h, len, 0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00) }
         )
 
         fun bzip2(cacheDir: File) = SingleStreamArchiveBackend(
@@ -207,7 +214,8 @@ class SingleStreamArchiveBackend(
             cacheDir = cacheDir,
             algorithm = CompressionAlgorithm.BZIP2,
             wrapInput = { BZip2CompressorInputStream(it, true) },
-            wrapOutput = { BZip2CompressorOutputStream(it) }
+            wrapOutput = { BZip2CompressorOutputStream(it) },
+            magicMatcher = { h, len -> ArchiveUtils.hasPrefix(h, len, 0x42, 0x5A, 0x68) }
         )
 
         fun lz4(cacheDir: File) = SingleStreamArchiveBackend(
@@ -217,7 +225,8 @@ class SingleStreamArchiveBackend(
             cacheDir = cacheDir,
             algorithm = CompressionAlgorithm.LZ4,
             wrapInput = { FramedLZ4CompressorInputStream(it, true) },
-            wrapOutput = { FramedLZ4CompressorOutputStream(it) }
+            wrapOutput = { FramedLZ4CompressorOutputStream(it) },
+            magicMatcher = { h, len -> ArchiveUtils.hasPrefix(h, len, 0x04, 0x22, 0x4D, 0x18) }
         )
 
         fun brotli() = SingleStreamArchiveBackend(

@@ -3,8 +3,10 @@ package dev.cubewhy.freefilemanager.archive
 import dev.cubewhy.freefilemanager.vfs.VfsManager
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import dev.cubewhy.freefilemanager.vfs.VfsUri
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
@@ -110,6 +112,8 @@ interface ArchiveBackend {
     }
 
     fun canModify(archiveFile: File): Boolean = capabilities.canModifyInPlace
+
+    fun matchesMagic(header: ByteArray, length: Int, file: File): Boolean = false
 }
 
 internal class ProbedEntryInputStream(
@@ -202,6 +206,31 @@ class ArchiveRegistry {
 
     fun findReadableFor(uri: VfsUri): ArchiveBackend? = findReadableFor(uri.path)
 
+    fun findReadableByMagic(file: File): ArchiveBackend? {
+        if (!file.isFile || !file.canRead()) return null
+        val header = ByteArray(512)
+        val length = runCatching {
+            FileInputStream(file).use { input ->
+                var total = 0
+                while (total < header.size) {
+                    val n = input.read(header, total, header.size - total)
+                    if (n == -1) break
+                    total += n
+                }
+                total
+            }
+        }.getOrDefault(0)
+        if (length <= 0) return null
+
+        return backends.values.firstOrNull { backend ->
+            backend.capabilities.canRead &&
+                    runCatching { backend.matchesMagic(header, length, file) }.getOrDefault(false)
+        }
+    }
+
+    fun resolveReadable(file: File, fileNameOrPath: String = file.name): ArchiveBackend? =
+        findReadableByMagic(file) ?: findReadableFor(fileNameOrPath)
+
     companion object {
         fun createDefault(cacheDir: File): ArchiveRegistry = ArchiveRegistry().apply {
             register(ZipArchiveBackend(cacheDir))
@@ -255,9 +284,11 @@ internal object ArchiveUtils {
     ): VfsUri {
         if (splitSizeBytes == null || splitSizeBytes <= 0L || sourceFile.length() <= splitSizeBytes) {
             val targetUri = vfsManager.resolve(targetDir, archiveFileName)
-            FileInputStream(sourceFile).use { input ->
-                vfsManager.openOutputStream(targetUri).use { output ->
-                    copyStreamCancellable(input, output)
+            withContext(Dispatchers.IO) {
+                FileInputStream(sourceFile).use { input ->
+                    vfsManager.openOutputStream(targetUri).use { output ->
+                        copyStreamCancellable(input, output)
+                    }
                 }
             }
             return targetUri
@@ -266,26 +297,29 @@ internal object ArchiveUtils {
         val buffer = ByteArray(64 * 1024)
         var partIndex = 1
         var firstPartUri: VfsUri? = null
-        FileInputStream(sourceFile).use { input ->
-            var remaining = sourceFile.length()
-            while (remaining > 0L) {
-                currentCoroutineContext().ensureActive()
-                val partName = "$archiveFileName.%03d".format(partIndex++)
-                val partUri = vfsManager.resolve(targetDir, partName)
-                if (firstPartUri == null) firstPartUri = partUri
-                var partWritten = 0L
-                vfsManager.openOutputStream(partUri).use { out ->
-                    while (partWritten < splitSizeBytes && remaining > 0L) {
-                        currentCoroutineContext().ensureActive()
-                        val toRead = minOf(buffer.size.toLong(), splitSizeBytes - partWritten).toInt()
-                        val read = input.read(buffer, 0, toRead)
-                        if (read == -1) {
-                            remaining = 0L
-                            break
+        withContext(Dispatchers.IO) {
+            FileInputStream(sourceFile).use { input ->
+                var remaining = sourceFile.length()
+                while (remaining > 0L) {
+                    currentCoroutineContext().ensureActive()
+                    val partName = "$archiveFileName.%03d".format(partIndex++)
+                    val partUri = vfsManager.resolve(targetDir, partName)
+                    if (firstPartUri == null) firstPartUri = partUri
+                    var partWritten = 0L
+                    vfsManager.openOutputStream(partUri).use { out ->
+                        while (partWritten < splitSizeBytes && remaining > 0L) {
+                            currentCoroutineContext().ensureActive()
+                            val toRead =
+                                minOf(buffer.size.toLong(), splitSizeBytes - partWritten).toInt()
+                            val read = input.read(buffer, 0, toRead)
+                            if (read == -1) {
+                                remaining = 0L
+                                break
+                            }
+                            out.write(buffer, 0, read)
+                            partWritten += read
+                            remaining -= read
                         }
-                        out.write(buffer, 0, read)
-                        partWritten += read
-                        remaining -= read
                     }
                 }
             }
@@ -306,5 +340,13 @@ internal object ArchiveUtils {
             output.write(buffer, 0, read)
             onBytes(read.toLong())
         }
+    }
+
+    fun hasPrefix(header: ByteArray, length: Int, vararg expected: Int): Boolean {
+        if (length < expected.size) return false
+        for (i in expected.indices) {
+            if ((header[i].toInt() and 0xFF) != expected[i]) return false
+        }
+        return true
     }
 }

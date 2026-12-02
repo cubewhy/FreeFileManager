@@ -110,10 +110,8 @@ class SevenZArchiveBackend(private val cacheDir: File) : ArchiveBackend {
                     if (!isEncrypted) {
                         return object : FilterInputStream(raw) {
                             override fun close() {
-                                try {
+                                sevenZ.use { _ ->
                                     super.close()
-                                } finally {
-                                    sevenZ.close()
                                 }
                             }
                         }
@@ -127,7 +125,7 @@ class SevenZArchiveBackend(private val cacheDir: File) : ArchiveBackend {
                         runCatching { raw.close() }
                         runCatching { sevenZ.close() }
                         throw ArchivePasswordRequiredException(
-                            wrongPassword = password != null,
+                            wrongPassword = true,
                             cause = ex
                         )
                     } catch (ex: IOException) {
@@ -224,4 +222,7 @@ class SevenZArchiveBackend(private val cacheDir: File) : ArchiveBackend {
             tempFile.delete()
         }
     }
+
+    override fun matchesMagic(header: ByteArray, length: Int, file: File): Boolean =
+        ArchiveUtils.hasPrefix(header, length, 0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C)
 }
