@@ -252,11 +252,7 @@ class VfsManager {
         }
 
         if (source.uri.scheme == targetDir.scheme) {
-            val canServerCopy = if (source.isDirectory) {
-                !targetProvider.exists(targetProvider.resolve(targetDir, source.name))
-            } else {
-                true
-            }
+            val canServerCopy = !source.isDirectory || !targetProvider.exists(targetProvider.resolve(targetDir, source.name))
             if (canServerCopy &&
                 targetProvider.copyDirect(source.uri, targetDir, source.name, source.isDirectory)
             ) {
@@ -407,11 +403,7 @@ class VfsManager {
 
         val targetExists = targetProvider.exists(targetUri)
         if (source.uri.scheme == targetDir.scheme) {
-            val canServerCopy = if (source.isDirectory) {
-                !targetExists
-            } else {
-                true
-            }
+            val canServerCopy = !source.isDirectory || !targetExists
             if (canServerCopy &&
                 targetProvider.copyDirect(source.uri, targetDir, resolvedName, source.isDirectory)
             ) {
