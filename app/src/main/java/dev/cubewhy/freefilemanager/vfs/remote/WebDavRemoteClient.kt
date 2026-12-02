@@ -494,7 +494,7 @@ class WebDavRemoteClient(
             val reqBuilder = Request.Builder()
                 .url(srcUrl)
                 .header("Destination", dstUrl)
-                .header("Overwrite", "F")
+                .header("Overwrite", "T")
                 .header("Depth", if (recursive) "infinity" else "0")
                 .method("COPY", ByteArray(0).toRequestBody(null))
             executeWithAuth(reqBuilder).use { resp -> resp.isSuccessful }
