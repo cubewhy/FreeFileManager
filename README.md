@@ -19,6 +19,11 @@ The file manager, you've already known.
 
 If you enjoy this software, please share it with your friends!
 
+## Download
+
+- [I want unstable features! (download from actions)](https://github.com/cubewhy/FreeFileManager/actions)
+- [Download from releases](https://github.com/cubewhy/FreeFileManager/releases)
+
 ## License
 
 This project is licensed under GPL-3.0.
