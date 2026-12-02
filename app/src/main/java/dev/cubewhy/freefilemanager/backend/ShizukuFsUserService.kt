@@ -200,7 +200,87 @@ class ShizukuFsUserService : IShizukuFsService.Stub() {
         }
     }
 
+    override fun installApksFromFds(
+        pfds: Array<ParcelFileDescriptor>,
+        sizes: LongArray,
+        args: Array<String>
+    ): String {
+        if (pfds.isEmpty() || pfds.size != sizes.size) {
+            pfds.forEach { runCatching { it.close() } }
+            return "-1\nInvalid APK file descriptors"
+        }
+
+        var sessionId: String? = null
+        try {
+            val totalSize = sizes.sum()
+            val createCmd = buildList {
+                add("cmd")
+                add("package")
+                add("install-create")
+                addAll(args)
+                add("-S")
+                add(totalSize.toString())
+            }
+            val createProcess = ProcessBuilder(createCmd)
+                .redirectErrorStream(true)
+                .start()
+            val createOut = createProcess.inputStream.bufferedReader().use { it.readText() }.trim()
+            val createExit = createProcess.waitFor()
+            sessionId = SESSION_ID_REGEX.find(createOut)?.groupValues?.get(1)
+            if (createExit != 0 || sessionId == null) {
+                return "$createExit\n${createOut.ifEmpty { "install-create failed" }}"
+            }
+
+            for (i in pfds.indices) {
+                val splitName = if (i == 0) "base.apk" else "split_$i.apk"
+                val writeProcess = ProcessBuilder(
+                    "cmd", "package", "install-write",
+                    "-S", sizes[i].toString(),
+                    sessionId,
+                    splitName,
+                    "-"
+                ).redirectErrorStream(true).start()
+
+                ParcelFileDescriptor.AutoCloseInputStream(pfds[i]).use { input ->
+                    writeProcess.outputStream.use { out ->
+                        input.copyTo(out, 64 * 1024)
+                        out.flush()
+                    }
+                }
+                val writeOut = writeProcess.inputStream.bufferedReader().use { it.readText() }.trim()
+                val writeExit = writeProcess.waitFor()
+                if (writeExit != 0 || !writeOut.contains("Success", ignoreCase = true)) {
+                    abandonInstallSession(sessionId)
+                    return "$writeExit\n${writeOut.ifEmpty { "install-write failed for $splitName" }}"
+                }
+            }
+
+            val commitProcess = ProcessBuilder("cmd", "package", "install-commit", sessionId)
+                .redirectErrorStream(true)
+                .start()
+            val commitOut = commitProcess.inputStream.bufferedReader().use { it.readText() }.trim()
+            val commitExit = commitProcess.waitFor()
+            return "$commitExit\n$commitOut"
+        } catch (err: Throwable) {
+            sessionId?.let { abandonInstallSession(it) }
+            return "-1\n${err.message ?: "Shizuku split install failed"}"
+        } finally {
+            pfds.forEach { runCatching { it.close() } }
+        }
+    }
+
+    private fun abandonInstallSession(sessionId: String) {
+        runCatching {
+            val process = ProcessBuilder("cmd", "package", "install-abandon", sessionId)
+                .redirectErrorStream(true)
+                .start()
+            process.inputStream.bufferedReader().use { it.readText() }
+            process.waitFor()
+        }
+    }
+
     companion object {
         const val ENTRY_FIELD_SEP = "\u0000"
+        private val SESSION_ID_REGEX = Regex("""\[(\d+)]""")
     }
 }

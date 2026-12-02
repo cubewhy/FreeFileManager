@@ -1,5 +1,6 @@
 package dev.cubewhy.freefilemanager.viewer
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -60,6 +61,7 @@ sealed interface ApkInstallResult {
 
 object ApkInstaller {
     private val requestCodeCounter = AtomicInteger(4000)
+    private val sessionIdRegex = Regex("""\[(\d+)]""")
 
     suspend fun install(
         context: Context,
@@ -67,10 +69,29 @@ object ApkInstaller {
         backend: ApkInstallBackend,
         options: ApkInstallOptions,
         backendManager: BackendManager
-    ): ApkInstallResult = when (backend) {
-        ApkInstallBackend.PACKAGE_INSTALLER -> installWithPackageInstaller(context, apkFile)
-        ApkInstallBackend.ROOT -> installWithRoot(apkFile, options)
-        ApkInstallBackend.SHIZUKU -> installWithShizuku(apkFile, options, backendManager)
+    ): ApkInstallResult = install(
+        context = context,
+        apkFiles = listOf(apkFile),
+        backend = backend,
+        options = options,
+        backendManager = backendManager
+    )
+
+    suspend fun install(
+        context: Context,
+        apkFiles: List<File>,
+        backend: ApkInstallBackend,
+        options: ApkInstallOptions,
+        backendManager: BackendManager
+    ): ApkInstallResult {
+        if (apkFiles.isEmpty()) {
+            return ApkInstallResult.Error("No APK files to install")
+        }
+        return when (backend) {
+            ApkInstallBackend.PACKAGE_INSTALLER -> installWithPackageInstaller(context, apkFiles)
+            ApkInstallBackend.ROOT -> installWithRoot(apkFiles, options)
+            ApkInstallBackend.SHIZUKU -> installWithShizuku(apkFiles, options, backendManager)
+        }
     }
 
     suspend fun uninstall(
@@ -84,15 +105,17 @@ object ApkInstaller {
         ApkInstallBackend.SHIZUKU -> uninstallWithShizuku(packageName, backendManager)
     }
 
+    @SuppressLint("RequestInstallPackagesPolicy")
     private suspend fun installWithPackageInstaller(
         context: Context,
-        apkFile: File
+        apkFiles: List<File>
     ): ApkInstallResult = withContext(Dispatchers.IO) {
         val installer = context.packageManager.packageInstaller
         val action = "${context.packageName}.APK_INSTALL_RESULT_${requestCodeCounter.incrementAndGet()}"
         val resultDeferred = CompletableDeferred<ApkInstallResult>()
 
         val receiver = object : BroadcastReceiver() {
+            @SuppressLint("UnsafeIntentLaunch")
             override fun onReceive(ctx: Context, intent: Intent) {
                 val status = intent.getIntExtra(
                     PackageInstaller.EXTRA_STATUS,
@@ -110,7 +133,11 @@ object ApkInstaller {
                         if (confirmIntent != null) {
                             confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             runCatching { context.startActivity(confirmIntent) }
-                                .onFailure { resultDeferred.complete(ApkInstallResult.Error(it.message ?: "Cannot open installer")) }
+                                .onFailure {
+                                    resultDeferred.complete(
+                                        ApkInstallResult.Error(it.message ?: "Cannot open installer")
+                                    )
+                                }
                         } else {
                             resultDeferred.complete(ApkInstallResult.Error("Missing confirmation intent"))
                         }
@@ -122,7 +149,9 @@ object ApkInstaller {
                         resultDeferred.complete(ApkInstallResult.Cancelled)
                     }
                     else -> {
-                        resultDeferred.complete(classifyFailure(msg.ifEmpty { "Install failed (status=$status)" }))
+                        resultDeferred.complete(
+                            classifyFailure(msg.ifEmpty { "Install failed (status=$status)" })
+                        )
                     }
                 }
             }
@@ -138,15 +167,20 @@ object ApkInstaller {
 
         var session: PackageInstaller.Session? = null
         try {
+            val totalSize = apkFiles.sumOf { it.length() }
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
-                setSize(apkFile.length())
+                setSize(totalSize)
             }
             val sessionId = installer.createSession(params)
             session = installer.openSession(sessionId)
-            FileInputStream(apkFile).use { input ->
-                session.openWrite("base.apk", 0, apkFile.length()).use { out ->
-                    input.copyTo(out, 64 * 1024)
-                    session.fsync(out)
+
+            apkFiles.forEachIndexed { index, file ->
+                val splitName = if (index == 0) "base.apk" else "split_$index.apk"
+                FileInputStream(file).use { input ->
+                    session.openWrite(splitName, 0, file.length()).use { out ->
+                        input.copyTo(out, 64 * 1024)
+                        session.fsync(out)
+                    }
                 }
             }
 
@@ -185,6 +219,7 @@ object ApkInstaller {
         val resultDeferred = CompletableDeferred<ApkInstallResult>()
 
         val receiver = object : BroadcastReceiver() {
+            @SuppressLint("UnsafeIntentLaunch")
             override fun onReceive(ctx: Context, intent: Intent) {
                 val status = intent.getIntExtra(
                     PackageInstaller.EXTRA_STATUS,
@@ -202,7 +237,11 @@ object ApkInstaller {
                         if (confirmIntent != null) {
                             confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             runCatching { context.startActivity(confirmIntent) }
-                                .onFailure { resultDeferred.complete(ApkInstallResult.Error(it.message ?: "Cannot open uninstaller")) }
+                                .onFailure {
+                                    resultDeferred.complete(
+                                        ApkInstallResult.Error(it.message ?: "Cannot open uninstaller")
+                                    )
+                                }
                         }
                     }
                     PackageInstaller.STATUS_SUCCESS -> resultDeferred.complete(ApkInstallResult.Success)
@@ -243,37 +282,84 @@ object ApkInstaller {
     }
 
     private suspend fun installWithRoot(
-        apkFile: File,
+        apkFiles: List<File>,
         options: ApkInstallOptions
     ): ApkInstallResult = withContext(Dispatchers.IO) {
         val argsJoined = options.toPmArgs().joinToString(" ") { shellQuote(it) }
-        val command = "cmd package install $argsJoined -S ${apkFile.length()}"
-        runCatching {
-            val process = ProcessBuilder("su", "-c", command)
-                .redirectErrorStream(true)
-                .start()
-            FileInputStream(apkFile).use { input ->
-                process.outputStream.use { out ->
-                    input.copyTo(out, 64 * 1024)
-                    out.flush()
+
+        // Fast path for a single APK
+        if (apkFiles.size == 1) {
+            val apkFile = apkFiles.first()
+            val command = "cmd package install $argsJoined -S ${apkFile.length()}"
+            return@withContext runCatching {
+                val (exitCode, output) = execSuWithStdin(command, apkFile)
+                parseShellInstallResult(exitCode, output)
+            }.getOrElse { err ->
+                ApkInstallResult.Error(err.message ?: "Root install failed")
+            }
+        }
+
+        // Multi-APK session installation (install-create -> install-write -> install-commit)
+        val totalSize = apkFiles.sumOf { it.length() }
+        var sessionId: String? = null
+        try {
+            val createCmd = "cmd package install-create $argsJoined -S $totalSize"
+            val (createExit, createOut) = execSu(createCmd)
+            sessionId = sessionIdRegex.find(createOut)?.groupValues?.get(1)
+            if (createExit != 0 || sessionId == null) {
+                return@withContext classifyFailure(
+                    createOut.ifEmpty { "Root install-create failed (exit=$createExit)" }
+                )
+            }
+
+            apkFiles.forEachIndexed { index, file ->
+                val splitName = if (index == 0) "base.apk" else "split_$index.apk"
+                val writeCmd = "cmd package install-write -S ${file.length()} $sessionId $splitName -"
+                val (writeExit, writeOut) = execSuWithStdin(writeCmd, file)
+                if (writeExit != 0 || !writeOut.contains("Success", ignoreCase = true)) {
+                    runCatching { execSu("cmd package install-abandon $sessionId") }
+                    return@withContext classifyFailure(
+                        writeOut.ifEmpty { "Root install-write failed for $splitName (exit=$writeExit)" }
+                    )
                 }
             }
-            val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
-            val exitCode = process.waitFor()
-            parseShellInstallResult(exitCode, output)
-        }.getOrElse { err ->
-            ApkInstallResult.Error(err.message ?: "Root install failed")
+
+            val (commitExit, commitOut) = execSu("cmd package install-commit $sessionId")
+            parseShellInstallResult(commitExit, commitOut)
+        } catch (t: Throwable) {
+            sessionId?.let { id -> runCatching { execSu("cmd package install-abandon $id") } }
+            ApkInstallResult.Error(t.message ?: "Root install failed")
         }
+    }
+
+    private fun execSu(command: String): Pair<Int, String> {
+        val process = ProcessBuilder("su", "-c", command)
+            .redirectErrorStream(true)
+            .start()
+        val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
+        val exitCode = process.waitFor()
+        return exitCode to output
+    }
+
+    private fun execSuWithStdin(command: String, inputFile: File): Pair<Int, String> {
+        val process = ProcessBuilder("su", "-c", command)
+            .redirectErrorStream(true)
+            .start()
+        FileInputStream(inputFile).use { input ->
+            process.outputStream.use { out ->
+                input.copyTo(out, 64 * 1024)
+                out.flush()
+            }
+        }
+        val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
+        val exitCode = process.waitFor()
+        return exitCode to output
     }
 
     private suspend fun uninstallWithRoot(packageName: String): ApkInstallResult =
         withContext(Dispatchers.IO) {
             runCatching {
-                val process = ProcessBuilder("su", "-c", "cmd package uninstall ${shellQuote(packageName)}")
-                    .redirectErrorStream(true)
-                    .start()
-                val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
-                val exitCode = process.waitFor()
+                val (exitCode, output) = execSu("cmd package uninstall ${shellQuote(packageName)}")
                 if (exitCode == 0 && output.contains("Success", ignoreCase = true)) {
                     ApkInstallResult.Success
                 } else {
@@ -285,25 +371,52 @@ object ApkInstaller {
         }
 
     private suspend fun installWithShizuku(
-        apkFile: File,
+        apkFiles: List<File>,
         options: ApkInstallOptions,
         backendManager: BackendManager
     ): ApkInstallResult = withContext(Dispatchers.IO) {
-        val pfd = ParcelFileDescriptor.open(apkFile, ParcelFileDescriptor.MODE_READ_ONLY)
-        try {
-            val raw = backendManager.installApkViaShizuku(
-                pfd = pfd,
-                size = apkFile.length(),
-                args = options.toPmArgs().toTypedArray()
-            )
-            val exitCode = raw.substringBefore('\n').toIntOrNull() ?: -1
-            val output = raw.substringAfter('\n', "").trim()
-            parseShellInstallResult(exitCode, output)
-        } catch (t: Throwable) {
-            ApkInstallResult.Error(t.message ?: "Shizuku install failed")
-        } finally {
-            runCatching { pfd.close() }
+        val args = options.toPmArgs().toTypedArray()
+
+        if (apkFiles.size == 1) {
+            val apkFile = apkFiles.first()
+            val pfd = ParcelFileDescriptor.open(apkFile, ParcelFileDescriptor.MODE_READ_ONLY)
+            return@withContext try {
+                val raw = backendManager.installApkViaShizuku(
+                    pfd = pfd,
+                    size = apkFile.length(),
+                    args = args
+                )
+                parseShizukuInstallRaw(raw)
+            } catch (t: Throwable) {
+                ApkInstallResult.Error(t.message ?: "Shizuku install failed")
+            } finally {
+                runCatching { pfd.close() }
+            }
         }
+
+        val pfds = mutableListOf<ParcelFileDescriptor>()
+        try {
+            apkFiles.forEach { file ->
+                pfds += ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            }
+            val sizes = apkFiles.map { it.length() }.toLongArray()
+            val raw = backendManager.installApksViaShizuku(
+                pfds = pfds.toTypedArray(),
+                sizes = sizes,
+                args = args
+            )
+            parseShizukuInstallRaw(raw)
+        } catch (t: Throwable) {
+            ApkInstallResult.Error(t.message ?: "Shizuku split install failed")
+        } finally {
+            pfds.forEach { runCatching { it.close() } }
+        }
+    }
+
+    private fun parseShizukuInstallRaw(raw: String): ApkInstallResult {
+        val exitCode = raw.substringBefore('\n').toIntOrNull() ?: -1
+        val output = raw.substringAfter('\n', "").trim()
+        return parseShellInstallResult(exitCode, output)
     }
 
     private suspend fun uninstallWithShizuku(

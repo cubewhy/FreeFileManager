@@ -187,6 +187,15 @@ class ShizukuFsBackend(private val context: Context) : FsBackend {
         service.installApkFromFd(pfd, size, args)
     }
 
+    suspend fun installApks(
+        pfds: Array<ParcelFileDescriptor>,
+        sizes: LongArray,
+        args: Array<String>
+    ): String = withContext(Dispatchers.IO) {
+        val service = requireService()
+        service.installApksFromFds(pfds, sizes, args)
+    }
+
     suspend fun uninstallPackage(packageName: String): String = withContext(Dispatchers.IO) {
         val service = requireService()
         service.uninstallPackage(packageName)

@@ -38,7 +38,9 @@ data class InstalledAppComparison(
 
 data class ParsedApkInfo(
     val file: File,
+    val apkFiles: List<File>,
     val tempFile: File?,
+    val tempDir: File?,
     val appLabel: String,
     val icon: Bitmap?,
     val packageName: String,
@@ -59,7 +61,9 @@ object ApkMetadataParser {
     ): ParsedApkInfo? = withContext(Dispatchers.IO) {
         val statNode = runCatching { vfsManager.stat(node.uri) }.getOrNull() ?: node
         var tempFile: File? = null
-        val apkFile = if (node.uri.scheme == VfsUri.SCHEME_LOCAL && File(node.uri.path).canRead()) {
+        var tempDir: File? = null
+
+        val sourceFile = if (node.uri.scheme == VfsUri.SCHEME_LOCAL && File(node.uri.path).canRead()) {
             File(node.uri.path)
         } else {
             val dir = File(context.cacheDir, "apk_preview").apply { mkdirs() }
@@ -71,16 +75,40 @@ object ApkMetadataParser {
             cached
         }
 
+        val apkFiles: List<File>
+        val baseApk: File
+
+        if (isSplitApkArchive(sourceFile)) {
+            val extractDir = File(
+                context.cacheDir,
+                "apks_extract_${System.currentTimeMillis()}"
+            ).apply { mkdirs() }
+            tempDir = extractDir
+
+            val extracted = runCatching { extractApksFromZip(sourceFile, extractDir) }.getOrNull()
+            if (extracted.isNullOrEmpty()) {
+                tempDir.deleteRecursively()
+                tempFile?.delete()
+                return@withContext null
+            }
+            baseApk = pickBaseApk(context.packageManager, extracted)
+            apkFiles = listOf(baseApk) + extracted.filter { it != baseApk }
+        } else {
+            baseApk = sourceFile
+            apkFiles = listOf(sourceFile)
+        }
+
         val pm = context.packageManager
-        val pkgInfo = loadArchivePackageInfo(pm, apkFile.absolutePath)
+        val pkgInfo = loadArchivePackageInfo(pm, baseApk.absolutePath)
         if (pkgInfo == null) {
+            tempDir?.deleteRecursively()
             tempFile?.delete()
             return@withContext null
         }
 
         val appInfo = pkgInfo.applicationInfo?.apply {
-            sourceDir = apkFile.absolutePath
-            publicSourceDir = apkFile.absolutePath
+            sourceDir = baseApk.absolutePath
+            publicSourceDir = baseApk.absolutePath
         }
 
         val label = appInfo?.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() }
@@ -101,19 +129,71 @@ object ApkMetadataParser {
         )
 
         ParsedApkInfo(
-            file = apkFile,
+            file = sourceFile,
+            apkFiles = apkFiles,
             tempFile = tempFile,
+            tempDir = tempDir,
             appLabel = label,
             icon = iconBitmap,
             packageName = pkgInfo.packageName,
             versionName = versionName,
             versionCode = versionCode,
-            fileSize = statNode.size.takeIf { it > 0L } ?: apkFile.length(),
+            fileSize = statNode.size.takeIf { it > 0L } ?: sourceFile.length(),
             minSdk = minSdk,
             targetSdk = targetSdk,
             signatures = signatures,
             installedComparison = installedComparison
         )
+    }
+
+    private fun isSplitApkArchive(file: File): Boolean {
+        return runCatching {
+            java.util.zip.ZipFile(file).use { zip ->
+                if (zip.getEntry("AndroidManifest.xml") != null) return@use false
+                val entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    if (!entry.isDirectory && entry.name.endsWith(".apk", ignoreCase = true)) {
+                        return@use true
+                    }
+                }
+                false
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun extractApksFromZip(zipFile: File, targetDir: File): List<File> {
+        val result = mutableListOf<File>()
+        java.util.zip.ZipFile(zipFile).use { zip ->
+            val entries = zip.entries()
+            var index = 0
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                if (entry.isDirectory || !entry.name.endsWith(".apk", ignoreCase = true)) continue
+                val safeName = File(entry.name).name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val outFile = File(targetDir, "${index++}_$safeName")
+                zip.getInputStream(entry).use { input ->
+                    FileOutputStream(outFile).use { output -> input.copyTo(output) }
+                }
+                result += outFile
+            }
+        }
+        return result
+    }
+
+    private fun pickBaseApk(pm: PackageManager, apks: List<File>): File {
+        apks.firstOrNull {
+            val n = it.name.lowercase()
+            n.endsWith("_base.apk") || n.endsWith("_base-master.apk") || n == "base.apk"
+        }?.let { return it }
+
+        apks.firstOrNull { file ->
+            val info = getPackageArchiveInfoCompat(pm, file.absolutePath, 0)
+            val app = info?.applicationInfo
+            app != null && (app.icon != 0 || app.labelRes != 0)
+        }?.let { return it }
+
+        return apks.maxByOrNull { it.length() } ?: apks.first()
     }
 
     fun loadIconThumbnail(

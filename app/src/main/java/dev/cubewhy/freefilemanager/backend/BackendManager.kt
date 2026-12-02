@@ -44,6 +44,14 @@ class BackendManager(context: Context) {
         return shizukuBackend.installApk(pfd, size, args)
     }
 
+    suspend fun installApksViaShizuku(
+        pfds: Array<android.os.ParcelFileDescriptor>,
+        sizes: LongArray,
+        args: Array<String>
+    ): String {
+        return shizukuBackend.installApks(pfds, sizes, args)
+    }
+
     suspend fun uninstallViaShizuku(packageName: String): String {
         return shizukuBackend.uninstallPackage(packageName)
     }

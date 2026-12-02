@@ -89,7 +89,7 @@ class ApkViewerOpener(
     override val fileIconTint = Color(0xFF3DDC84)
     override val priority: Int = 20
     override val supportsThumbnail: Boolean = true
-    override val supportedExtensions: Set<String> = setOf("apk")
+    override val supportedExtensions: Set<String> = setOf("apk", "apks", "xapk", "apkm")
 
     override suspend fun loadThumbnail(
         context: Context,
@@ -147,6 +147,14 @@ fun ApkViewerScreen(
     val uninstallingText = stringResource(R.string.apk_uninstalling)
 
     var apkInfo by remember(node.uri) { mutableStateOf<ParsedApkInfo?>(null) }
+
+    DisposableEffect(node.uri) {
+        onDispose {
+            apkInfo?.tempFile?.delete()
+            apkInfo?.tempDir?.deleteRecursively()
+        }
+    }
+
     var isLoading by remember(node.uri) { mutableStateOf(true) }
     var busyMessage by remember(node.uri) { mutableStateOf<String?>(null) }
     var conflictDialog by remember(node.uri) { mutableStateOf<ApkConflictType?>(null) }
@@ -539,6 +547,13 @@ fun ApkViewerScreen(
                                     label = stringResource(R.string.apk_label_target_sdk),
                                     value = formatSdkLevel(info.targetSdk)
                                 )
+
+                                if (info.apkFiles.size > 1) {
+                                    ApkInfoRow(
+                                        label = "Splits",
+                                        value = "${info.apkFiles.size} APKs"
+                                    )
+                                }
 
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
