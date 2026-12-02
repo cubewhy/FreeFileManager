@@ -21,6 +21,11 @@ The file manager, you've already known.
 
 If you enjoy this software, please share it with your friends!
 
+### Why Some Popular Features are not Implemented
+
+If you're looking for the activity inspector or the apk extractor,
+please consider [MuntashirAkon/AppManager](https://github.com/MuntashirAkon/AppManager)
+
 ## Download
 
 - [I want unstable features! (download from actions)](https://github.com/cubewhy/FreeFileManager/actions)
