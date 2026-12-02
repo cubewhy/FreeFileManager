@@ -170,8 +170,45 @@ class SftpRemoteClient(private val displayName: String, private val options: Sft
     private suspend fun openSftpChannel(): ChannelSftp {
         val activeSession = ensureSession()
         val channel = activeSession.openChannel("sftp") as ChannelSftp
-        channel.connect(15_000)
-        return channel
+
+        val cancelledByUser = AtomicBoolean(false)
+        var authToken: SshAuthSessionState? = null
+        val stderrBuf = StringBuilder()
+
+        channel.setExtOutputStream(object : OutputStream() {
+            override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                val chunk = String(b, off, len, Charsets.UTF_8)
+                stderrBuf.append(chunk)
+                val text = stderrBuf.toString().trim()
+                if (text.contains("https://") || text.contains("http://")) {
+                    if (authToken == null) {
+                        runCatching { activeSession.timeout = 180_000 }
+                        authToken = SshAuthInteractionManager.begin(
+                            host = options.host,
+                            onCancel = {
+                                cancelledByUser.set(true)
+                                runCatching { channel.disconnect() }
+                            }
+                        )
+                    }
+                    SshAuthInteractionManager.appendLog(text, showImmediately = true)
+                    stderrBuf.clear()
+                }
+            }
+        })
+
+        try {
+            channel.connect(180_000)
+            runCatching { activeSession.timeout = 30_000 }
+            return channel
+        } catch (t: Throwable) {
+            runCatching { channel.disconnect() }
+            if (cancelledByUser.get()) throw SshAuthCancelledException()
+            throw t
+        } finally {
+            authToken?.let { SshAuthInteractionManager.finish(it) }
+        }
     }
 
     private suspend fun <T> withMetaChannel(block: (ChannelSftp) -> T): T =
@@ -538,7 +575,8 @@ class SftpRemoteClient(private val displayName: String, private val options: Sft
                 execChannel.connect(15_000)
 
                 val buffer = ByteArray(1024)
-                while (stdout.read(buffer) != -1) { /* discard */ }
+                while (stdout.read(buffer) != -1) { /* discard */
+                }
 
                 val deadline = System.currentTimeMillis() + 5_000L
                 while (!execChannel.isClosed && System.currentTimeMillis() < deadline) {
