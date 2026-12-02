@@ -141,7 +141,7 @@ object ApkMetadataParser {
         return drawable.toScaledBitmapOrNull(sizePx)
     }
 
-    private fun Drawable.toScaledBitmapOrNull(sizePx: Int): Bitmap? {
+    private fun Drawable.toScaledBitmapOrNull(sizePx: Int): Bitmap {
         val target = sizePx.coerceAtLeast(1)
         val bmp = createBitmap(target, target)
         val canvas = Canvas(bmp)
@@ -179,26 +179,36 @@ object ApkMetadataParser {
 
     @Suppress("DEPRECATION")
     private fun loadArchivePackageInfo(pm: PackageManager, path: String): PackageInfo? {
-        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            PackageManager.GET_SIGNING_CERTIFICATES
+        val primaryInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            getPackageArchiveInfoCompat(pm, path, PackageManager.GET_SIGNING_CERTIFICATES)
         } else {
-            PackageManager.GET_SIGNATURES
+            null
         }
-        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.getPackageArchiveInfo(path, PackageManager.PackageInfoFlags.of(flags.toLong()))
-        } else {
-            pm.getPackageArchiveInfo(path, flags)
+        if (primaryInfo != null && extractSignatures(primaryInfo).isNotEmpty()) {
+            return primaryInfo
         }
-        if (info != null && extractSignatures(info).isNotEmpty()) return info
 
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.getPackageArchiveInfo(
-                path,
-                PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNATURES.toLong())
-            )
-        } else {
-            pm.getPackageArchiveInfo(path, PackageManager.GET_SIGNATURES)
-        } ?: info
+        val legacyInfo = getPackageArchiveInfoCompat(pm, path, PackageManager.GET_SIGNATURES)
+        if (legacyInfo != null && extractSignatures(legacyInfo).isNotEmpty()) {
+            return legacyInfo
+        }
+
+        return primaryInfo ?: legacyInfo ?: getPackageArchiveInfoCompat(pm, path, 0)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getPackageArchiveInfoCompat(
+        pm: PackageManager,
+        path: String,
+        flags: Int
+    ): PackageInfo? {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageArchiveInfo(path, PackageManager.PackageInfoFlags.of(flags.toLong()))
+            } else {
+                pm.getPackageArchiveInfo(path, flags)
+            }
+        }.getOrNull()
     }
 
     @Suppress("DEPRECATION")
