@@ -437,4 +437,10 @@
     <string name="action_edit_order">Edit order</string>
     <string name="drawer_edit_mode_title">Edit Order</string>
     <string name="cd_drag_to_reorder">Drag to reorder</string>
+    <string name="remote_smb_discover">Scan LAN for SMB servers</string>
+    <string name="remote_smb_scanning">Scanning network…</string>
+    <string name="remote_smb_no_devices">No SMB servers found on local network</string>
+    <string name="remote_smb_detect_shares">Detect shares</string>
+    <string name="remote_smb_no_shares">No disk shares found</string>
+    <string name="remote_smb_shares_failed">Failed to list shares (check credentials or host)</string>
 </resources>

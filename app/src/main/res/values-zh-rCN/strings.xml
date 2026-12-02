@@ -437,4 +437,10 @@
     <string name="action_edit_order">编辑顺序</string>
     <string name="drawer_edit_mode_title">编辑顺序</string>
     <string name="cd_drag_to_reorder">拖动以排序</string>
+    <string name="remote_smb_discover">扫描局域网 SMB 服务</string>
+    <string name="remote_smb_scanning">正在扫描局域网…</string>
+    <string name="remote_smb_no_devices">未在局域网中发现 SMB 服务</string>
+    <string name="remote_smb_detect_shares">识别共享名称</string>
+    <string name="remote_smb_no_shares">未发现可用的磁盘共享</string>
+    <string name="remote_smb_shares_failed">获取共享列表失败（请检查主机地址或凭据）</string>
 </resources>
