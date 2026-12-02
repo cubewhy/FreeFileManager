@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -36,6 +37,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -67,6 +69,7 @@ import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.DrawerValue
@@ -1644,14 +1647,22 @@ fun FreeFileManagerScreen(
                                             viewModel.openQuickSheet()
                                         }
                                     ) { viewModel.openDialog(FileDialogState.Create(uiState.activePane)) }
+                                    val oppositePaneUri = uiState.paneState(uiState.activePane.opposite()).uri
+                                    val syncDirectionIcon = if (uiState.activePane == PaneSide.LEFT) {
+                                        Icons.AutoMirrored.Filled.ArrowBack
+                                    } else {
+                                        Icons.AutoMirrored.Filled.ArrowForward
+                                    }
                                     BottomActionItem(
-                                        icon = Icons.Default.SwapHoriz,
-                                        contentDescription = stringResource(R.string.action_swap),
+                                        icon = Icons.Default.Sync,
+                                        badgeIcon = syncDirectionIcon,
+                                        contentDescription = stringResource(R.string.action_sync_pane),
+                                        enabled = oppositePaneUri != activePaneState.uri,
                                         onLongClick = {
                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                             viewModel.openFilter()
                                         }
-                                    ) { viewModel.swapPanes() }
+                                    ) { viewModel.syncActivePaneFromOpposite() }
                                     BottomActionItem(
                                         icon = Icons.Default.ArrowUpward,
                                         contentDescription = stringResource(R.string.action_up),
@@ -2133,7 +2144,7 @@ private fun BottomActionItem(
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
-    Row(
+    Box(
         modifier = Modifier
             .alpha(if (enabled) 1f else 0.38f)
             .combinedClickable(
@@ -2142,8 +2153,7 @@ private fun BottomActionItem(
                 onLongClick = onLongClick
             )
             .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
+        contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
@@ -2151,17 +2161,28 @@ private fun BottomActionItem(
             modifier = Modifier.size(22.dp)
         )
         if (badgeIcon != null) {
-            Icon(
-                imageVector = badgeIcon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(15.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = 5.dp, y = 4.dp)
+                    .size(13.dp)
+                    .background(
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = badgeIcon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(11.dp)
+                )
+            }
         }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DrawerReorderableRow(
     isEditMode: Boolean,

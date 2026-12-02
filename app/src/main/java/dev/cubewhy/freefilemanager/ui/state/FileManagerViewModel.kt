@@ -1024,6 +1024,15 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         refreshAll(showSpinner = false)
     }
 
+    fun syncActivePaneFromOpposite() {
+        val state = _uiState.value
+        val activePane = state.activePane
+        val targetUri = state.paneState(activePane.opposite()).uri
+        if (targetUri != state.paneState(activePane).uri) {
+            navigate(activePane, targetUri)
+        }
+    }
+
     fun selectBackendMode(mode: BackendMode) {
         backendManager.setMode(mode)
         _uiState.update { it.copy(backendMode = mode) }
