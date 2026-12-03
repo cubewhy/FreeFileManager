@@ -154,36 +154,41 @@ fun FilePane(
     var activeHighlightUris by remember { mutableStateOf<Set<VfsUri>>(emptySet()) }
 
     LaunchedEffect(state.highlightRequest?.token) {
-        val request = state.highlightRequest ?: return@LaunchedEffect
-        if (request.uris.isEmpty()) {
-            onHighlightConsumed()
+        val request = state.highlightRequest
+        if (request == null || request.uris.isEmpty()) {
+            activeHighlightUris = emptySet()
+            highlightAlpha.snapTo(0f)
+            if (request != null) onHighlightConsumed()
             return@LaunchedEffect
         }
-        activeHighlightUris = request.uris
 
-        val firstIndex = state.entries.indexOfFirst { it.uri in request.uris }
-        if (firstIndex >= 0) {
-            val visibleInfo = listState.layoutInfo.visibleItemsInfo
-            val isVisible = visibleInfo.any { it.index == firstIndex }
-            if (!isVisible) {
-                val scrollTarget = (firstIndex - 2).coerceAtLeast(0)
-                val currentFirst = visibleInfo.firstOrNull()?.index ?: 0
-                if (abs(scrollTarget - currentFirst) > 30) {
-                    listState.scrollToItem(scrollTarget)
-                } else {
-                    listState.animateScrollToItem(scrollTarget)
+        activeHighlightUris = request.uris
+        try {
+            val firstIndex = state.entries.indexOfFirst { it.uri in request.uris }
+            if (firstIndex >= 0) {
+                val visibleInfo = listState.layoutInfo.visibleItemsInfo
+                val isVisible = visibleInfo.any { it.index == firstIndex }
+                if (!isVisible) {
+                    val scrollTarget = (firstIndex - 2).coerceAtLeast(0)
+                    val currentFirst = visibleInfo.firstOrNull()?.index ?: 0
+                    if (abs(scrollTarget - currentFirst) > 30) {
+                        listState.scrollToItem(scrollTarget)
+                    } else {
+                        listState.animateScrollToItem(scrollTarget)
+                    }
                 }
             }
-        }
 
-        highlightAlpha.snapTo(0.45f)
-        delay(350L.milliseconds)
-        highlightAlpha.animateTo(
-            targetValue = 0f,
-            animationSpec = tween(durationMillis = 1000)
-        )
-        activeHighlightUris = emptySet()
-        onHighlightConsumed()
+            highlightAlpha.snapTo(0.45f)
+            delay(350L.milliseconds)
+            highlightAlpha.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 1000)
+            )
+            onHighlightConsumed()
+        } finally {
+            activeHighlightUris = emptySet()
+        }
     }
 
     Column(
