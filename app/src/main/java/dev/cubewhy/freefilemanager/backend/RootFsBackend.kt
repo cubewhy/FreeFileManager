@@ -42,6 +42,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.milliseconds
 
 class RootFsBackend(context: Context) : FsBackend {
     override val mode: BackendMode = BackendMode.ROOT
@@ -178,13 +179,13 @@ class RootFsBackend(context: Context) : FsBackend {
         }
 
         return try {
-            val rawBinder = withTimeout(BIND_TIMEOUT_MS) { binderDeferred.await() }
+            val rawBinder = withTimeout(BIND_TIMEOUT_MS.milliseconds) { binderDeferred.await() }
             val service = IRootFsService.Stub.asInterface(rawBinder)
             val fsManager = FileSystemManager.getRemote(service.fileSystemService)
             RootSession(rawBinder, service, fsManager, conn)
         } catch (t: Throwable) {
             mainHandler.post { runCatching { RootService.unbind(conn) } }
-            throw if (t is IOException) t else IOException("Failed to bind RootFileSystemService", t)
+            throw t as? IOException ?: IOException("Failed to bind RootFileSystemService", t)
         }
     }
 
@@ -288,7 +289,7 @@ class RootFsBackend(context: Context) : FsBackend {
     override suspend fun exists(path: String): Boolean = withContext(Dispatchers.IO) {
         withSession { s ->
             val file = s.fs.getFile(path)
-            file.exists() || file.isSymlink()
+            file.exists() || file.isSymlink
         }
     }
 
@@ -313,7 +314,7 @@ class RootFsBackend(context: Context) : FsBackend {
     override suspend fun createFile(path: String) = withContext(Dispatchers.IO) {
         withSession { s ->
             val file = s.fs.getFile(path)
-            if (file.exists() || file.isSymlink()) {
+            if (file.exists() || file.isSymlink) {
                 throw IOException("File already exists")
             }
             file.parentFile?.let { parent ->
@@ -331,7 +332,7 @@ class RootFsBackend(context: Context) : FsBackend {
         withSession { s ->
             val file = s.fs.getFile(path)
             if (file.isDirectory) return@withSession
-            if (file.exists() || file.isSymlink()) {
+            if (file.exists() || file.isSymlink) {
                 throw IOException("File already exists")
             }
             if (!file.mkdirs()) {
