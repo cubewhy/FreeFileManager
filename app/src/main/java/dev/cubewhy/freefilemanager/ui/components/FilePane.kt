@@ -43,12 +43,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -73,6 +75,7 @@ import dev.cubewhy.freefilemanager.vfs.VfsUri
 import dev.cubewhy.freefilemanager.viewer.FileOpenerRegistry
 import dev.cubewhy.freefilemanager.viewer.ThumbnailLoader
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -84,7 +87,6 @@ import kotlin.time.Duration.Companion.milliseconds
 fun FilePane(
     modifier: Modifier = Modifier,
     state: PaneState,
-    listState: LazyListState,
     openerRegistry: FileOpenerRegistry,
     thumbnailLoader: ThumbnailLoader,
     isActive: Boolean,
@@ -96,13 +98,34 @@ fun FilePane(
     onSwipeSelect: (VfsNode) -> Unit,
     onSelectionChange: (selected: Set<VfsUri>, commitExitIfEmpty: Boolean) -> Unit,
     onHighlightConsumed: () -> Unit,
-    onScrollToTopConsumed: () -> Unit
+    onScrollPositionChanged: (uri: VfsUri, index: Int, offset: Int) -> Unit
 ) {
     val scope = rememberCoroutineScope()
 
     val latestIsActive by rememberUpdatedState(isActive)
     val latestOnActivate by rememberUpdatedState(onActivate)
-    val latestOnScrollToTopConsumed by rememberUpdatedState(onScrollToTopConsumed)
+    val latestOnScrollPositionChanged by rememberUpdatedState(onScrollPositionChanged)
+
+    val listState = remember(state.instanceId, state.entriesUri) {
+        val maxIndex = state.entries.lastIndex.coerceAtLeast(0)
+        val targetIndex = state.initialScroll.index.coerceIn(0, maxIndex)
+        val targetOffset = if (targetIndex == state.initialScroll.index) state.initialScroll.offset else 0
+        LazyListState(
+            firstVisibleItemIndex = targetIndex,
+            firstVisibleItemScrollOffset = targetOffset
+        )
+    }
+
+    LaunchedEffect(listState, state.entriesUri, state.isNavigating, state.isLoading) {
+        if (state.isNavigating || state.isLoading) return@LaunchedEffect
+        snapshotFlow {
+            listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+        }
+            .distinctUntilChanged()
+            .collect { (index, offset) ->
+                latestOnScrollPositionChanged(state.entriesUri, index, offset)
+            }
+    }
 
     val shouldShowLoading = state.isLoading && !state.isRefreshing
     var showLoadingUi by remember { mutableStateOf(false) }
@@ -126,13 +149,6 @@ fun FilePane(
         selectedKeys = state.selectedUris,
         onSelectionChange = onSelectionChange
     )
-
-    LaunchedEffect(listState, state.pendingScrollToTop) {
-        if (state.pendingScrollToTop) {
-            listState.scrollToItem(0)
-            latestOnScrollToTopConsumed()
-        }
-    }
 
     val highlightAlpha = remember { Animatable(0f) }
     var activeHighlightUris by remember { mutableStateOf<Set<VfsUri>>(emptySet()) }

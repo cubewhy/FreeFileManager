@@ -88,9 +88,15 @@ data class HighlightRequest(
     val token: Long = System.nanoTime()
 )
 
+data class ScrollPosition(
+    val index: Int = 0,
+    val offset: Int = 0
+)
+
 data class PaneState(
     val instanceId: Int,
     val uri: VfsUri,
+    val entriesUri: VfsUri = uri,
     val entries: List<VfsNode> = emptyList(),
     val backStack: List<VfsUri> = emptyList(),
     val forwardStack: List<VfsUri> = emptyList(),
@@ -102,7 +108,7 @@ data class PaneState(
     val isNavigating: Boolean = false,
     val selectedUris: Set<VfsUri> = emptySet(),
     val highlightRequest: HighlightRequest? = null,
-    val pendingScrollToTop: Boolean = false,
+    val initialScroll: ScrollPosition = ScrollPosition(),
     val error: String? = null
 ) {
     val canGoBack: Boolean get() = backStack.isNotEmpty()
@@ -781,7 +787,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         side: PaneSide,
         uri: VfsUri,
         recordHistory: Boolean = true,
-        highlightUri: VfsUri? = null
+        highlightUri: VfsUri? = null,
+        restoreScroll: Boolean = false
     ) {
         val highlights = setOfNotNull(highlightUri)
         val current = _uiState.value.paneState(side).uri
@@ -792,6 +799,11 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         updatePane(side) { pane ->
             val nextBack =
                 if (recordHistory) (pane.backStack + current).takeLast(50) else pane.backStack
+            val targetScroll = if (restoreScroll && highlightUri == null) {
+                savedScrollPositionFor(pane.instanceId, uri)
+            } else {
+                ScrollPosition()
+            }
             pane.copy(
                 uri = uri,
                 backStack = nextBack,
@@ -800,7 +812,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 isNavigating = true,
                 selectedUris = emptySet(),
                 highlightRequest = null,
-                pendingScrollToTop = highlightUri == null,
+                initialScroll = targetScroll,
                 error = null
             )
         }
@@ -817,6 +829,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     fun navigateBack(side: PaneSide = _uiState.value.activePane) {
         val pane = _uiState.value.paneState(side)
         val prev = pane.backStack.lastOrNull() ?: return
+        val targetScroll = savedScrollPositionFor(pane.instanceId, prev)
         updatePane(side) {
             it.copy(
                 uri = prev,
@@ -826,7 +839,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 isNavigating = true,
                 selectedUris = emptySet(),
                 highlightRequest = null,
-                pendingScrollToTop = true,
+                initialScroll = targetScroll,
                 error = null
             )
         }
@@ -838,6 +851,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     fun navigateForward(side: PaneSide = _uiState.value.activePane) {
         val pane = _uiState.value.paneState(side)
         val next = pane.forwardStack.lastOrNull() ?: return
+        val targetScroll = savedScrollPositionFor(pane.instanceId, next)
         updatePane(side) {
             it.copy(
                 uri = next,
@@ -847,7 +861,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 isNavigating = true,
                 selectedUris = emptySet(),
                 highlightRequest = null,
-                pendingScrollToTop = true,
+                initialScroll = targetScroll,
                 error = null
             )
         }
@@ -856,18 +870,21 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         refreshPane(side, showSpinner = false, isNavigation = true)
     }
 
+    fun navigateUp(side: PaneSide = _uiState.value.activePane) {
+        val parent = vfsManager.parentOf(_uiState.value.paneState(side).uri) ?: return
+        navigate(side, parent, recordHistory = true, restoreScroll = true)
+    }
+
     fun swapPanes() {
         _uiState.update { state ->
             state.copy(
                 leftPane = state.rightPane.copy(
                     selectedUris = emptySet(),
-                    pendingScrollToTop = false,
                     isLoading = false,
                     isNavigating = false
                 ),
                 rightPane = state.leftPane.copy(
                     selectedUris = emptySet(),
-                    pendingScrollToTop = false,
                     isLoading = false,
                     isNavigating = false
                 ),
@@ -929,6 +946,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     val retained = pane.selectedUris.intersect(validUris)
                     val matchedHighlights = highlightUris.intersect(validUris)
                     val updatedPane = pane.copy(
+                        entriesUri = targetUri,
                         entries = entries,
                         folderCount = counts.first,
                         fileCount = counts.second,
@@ -958,10 +976,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     val pane = _uiState.value.paneState(side)
                     if (isNavigation && pane.uri == targetUri && pane.backStack.isNotEmpty()) {
                         val previousUri = pane.backStack.last()
-                        updatePane(side) {
-                            it.copy(
+                        updatePane(side) { pane ->
+                            pane.copy(
                                 uri = previousUri,
-                                backStack = it.backStack.dropLast(1),
+                                backStack = pane.backStack.dropLast(1),
                                 isRefreshing = false,
                                 isLoading = false,
                                 isNavigating = false,
@@ -999,6 +1017,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 updatePane(side) { pane ->
                     if (pane.uri != targetUri) return@updatePane pane
                     pane.copy(
+                        entriesUri = targetUri,
                         entries = fallbackEntries,
                         folderCount = 0,
                         fileCount = 0,
@@ -1164,8 +1183,22 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun clearScrollToTop(side: PaneSide) {
-        updatePane(side) { it.copy(pendingScrollToTop = false) }
+    private val scrollPositions = mutableMapOf<Int, LinkedHashMap<VfsUri, ScrollPosition>>()
+
+    fun saveScrollPosition(side: PaneSide, uri: VfsUri, index: Int, offset: Int) {
+        val instanceId = _uiState.value.paneState(side).instanceId
+        val cache = scrollPositions.getOrPut(instanceId) {
+            object : LinkedHashMap<VfsUri, ScrollPosition>(64, 0.75f, true) {
+                override fun removeEldestEntry(
+                    eldest: MutableMap.MutableEntry<VfsUri, ScrollPosition>?
+                ): Boolean = size > 200
+            }
+        }
+        cache[uri] = ScrollPosition(index = index, offset = offset)
+    }
+
+    private fun savedScrollPositionFor(instanceId: Int, uri: VfsUri): ScrollPosition {
+        return scrollPositions[instanceId]?.get(uri) ?: ScrollPosition()
     }
 
     fun toggleSelectBySwipe(side: PaneSide, node: VfsNode) {
@@ -1740,7 +1773,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
 
         if (node.isDirectory || node.isParentEntry) {
-            navigate(side, node.uri)
+            navigate(side, node.uri, restoreScroll = node.isParentEntry)
             return
         }
 
@@ -2229,11 +2262,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             SortMode.DATE_DESC -> compareBy<VfsNode> { !it.isDirectory }.thenByDescending { it.lastModified }
         }
         return entries.sortedWith(comparator)
-    }
-
-    fun navigateUp(side: PaneSide = _uiState.value.activePane) {
-        val parent = vfsManager.parentOf(_uiState.value.paneState(side).uri) ?: return
-        navigate(side, parent, recordHistory = true)
     }
 
     fun canNavigateUp(side: PaneSide = _uiState.value.activePane): Boolean {

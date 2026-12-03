@@ -223,11 +223,6 @@ fun FreeFileManagerScreen(
         }
     }
 
-    val listStateA = rememberLazyListState()
-    val listStateB = rememberLazyListState()
-    val leftListState = if (uiState.leftPane.instanceId == 0) listStateA else listStateB
-    val rightListState = if (uiState.rightPane.instanceId == 0) listStateA else listStateB
-
     val pendingArchivePassword by viewModel.pendingArchivePassword.collectAsState()
     val sshAuthSession by viewModel.sshAuthSession.collectAsState()
 
@@ -1703,7 +1698,6 @@ fun FreeFileManagerScreen(
                     FilePane(
                         modifier = Modifier.weight(1f),
                         state = uiState.displayedPaneState(PaneSide.LEFT),
-                        listState = leftListState,
                         isActive = uiState.activePane == PaneSide.LEFT,
                         isMultiSelectMode = uiState.isMultiSelectMode,
                         openerRegistry = viewModel.fileOpenerRegistry,
@@ -1717,7 +1711,9 @@ fun FreeFileManagerScreen(
                             viewModel.setSelection(PaneSide.LEFT, selected, exitIfEmpty)
                         },
                         onHighlightConsumed = { viewModel.clearHighlight(PaneSide.LEFT) },
-                        onScrollToTopConsumed = { viewModel.clearScrollToTop(PaneSide.LEFT) }
+                        onScrollPositionChanged = { uri, index, offset ->
+                            viewModel.saveScrollPosition(PaneSide.LEFT, uri, index, offset)
+                        }
                     )
 
                     VerticalDivider(
@@ -1728,7 +1724,6 @@ fun FreeFileManagerScreen(
                     FilePane(
                         modifier = Modifier.weight(1f),
                         state = uiState.displayedPaneState(PaneSide.RIGHT),
-                        listState = rightListState,
                         isActive = uiState.activePane == PaneSide.RIGHT,
                         isMultiSelectMode = uiState.isMultiSelectMode,
                         openerRegistry = viewModel.fileOpenerRegistry,
@@ -1742,7 +1737,9 @@ fun FreeFileManagerScreen(
                             viewModel.setSelection(PaneSide.RIGHT, selected, exitIfEmpty)
                         },
                         onHighlightConsumed = { viewModel.clearHighlight(PaneSide.RIGHT) },
-                        onScrollToTopConsumed = { viewModel.clearScrollToTop(PaneSide.RIGHT) }
+                        onScrollPositionChanged = { uri, index, offset ->
+                            viewModel.saveScrollPosition(PaneSide.RIGHT, uri, index, offset)
+                        }
                     )
                 }
             }
