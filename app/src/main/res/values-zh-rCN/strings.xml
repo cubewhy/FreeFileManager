@@ -268,7 +268,7 @@
     <string name="editor_save_as_title">另存为</string>
     <string name="editor_indent_symbol">Tab</string>
     <string name="editor_loading">正在加载文件…</string>
-    <string name="editor_indent_custom_label">自定义宽度 (1-16)</string>
+    <string name="editor_indent_custom_label">自定义宽度 (1–16)</string>
     <string name="editor_indent_auto_detect">自动检测</string>
     <string name="editor_indent_detected_tabs">已检测：Tab (%1$d)</string>
     <string name="editor_indent_detected_spaces">已检测：%1$d 空格</string>
@@ -453,4 +453,17 @@
     <string name="dialog_select_directory_title">选择目录</string>
     <string name="task_extracting">正在解压</string>
     <string name="msg_extract_done">解压完成</string>
+    <string name="settings_update_section">更新</string>
+    <string name="settings_auto_update_title">启动时自动检查更新</string>
+    <string name="settings_auto_update_desc">启动应用时通过 GitHub Releases 检查是否有新版本。</string>
+    <string name="settings_check_update_now">立即检查更新</string>
+    <string name="update_checking">正在检查更新…</string>
+    <string name="update_available_title">发现新版本</string>
+    <string name="update_version_transition">%1$s → %2$s</string>
+    <string name="update_action_ignore">忽略此版本</string>
+    <string name="update_action_later">稍后</string>
+    <string name="update_action_download">下载 APK</string>
+    <string name="update_action_view_release">查看发布页</string>
+    <string name="update_msg_up_to_date">当前已是最新版本</string>
+    <string name="update_msg_failed">检查更新失败：%1$s</string>
 </resources>

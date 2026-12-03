@@ -154,6 +154,7 @@ import dev.cubewhy.freefilemanager.ui.components.RenameDialog
 import dev.cubewhy.freefilemanager.ui.components.SortDialog
 import dev.cubewhy.freefilemanager.ui.components.SshAuthDialog
 import dev.cubewhy.freefilemanager.ui.components.TaskProgressDialog
+import dev.cubewhy.freefilemanager.ui.components.UpdateAvailableDialog
 import dev.cubewhy.freefilemanager.ui.components.rememberLazyListReorderState
 import dev.cubewhy.freefilemanager.ui.components.reorderableDragHandle
 import dev.cubewhy.freefilemanager.ui.components.reorderableItemVisual
@@ -1792,8 +1793,12 @@ fun FreeFileManagerScreen(
                     selectedMode = uiState.backendMode,
                     availability = uiState.backendAvailability,
                     calculateChecksumRemotely = uiState.calculateChecksumRemotely,
+                    autoCheckUpdates = uiState.autoCheckUpdates,
+                    isCheckingUpdate = uiState.isCheckingUpdate,
                     onSelectMode = { viewModel.selectBackendMode(it) },
                     onToggleRemoteChecksum = { viewModel.setCalculateChecksumRemotely(it) },
+                    onToggleAutoCheckUpdates = { viewModel.setAutoCheckUpdates(it) },
+                    onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
                     onBack = { viewModel.closeSettings() }
                 )
             }
@@ -2076,6 +2081,16 @@ fun FreeFileManagerScreen(
             state = visibleSshAuth,
             onSubmitChallenge = { viewModel.submitSshAuthChallenge(it) },
             onCancel = { viewModel.cancelSshAuth() }
+        )
+    }
+
+    uiState.pendingUpdate?.let { update ->
+        UpdateAvailableDialog(
+            currentVersion = update.currentVersion,
+            release = update.release,
+            onDismiss = { viewModel.dismissUpdateDialog() },
+            onIgnoreVersion = { viewModel.ignoreUpdateVersion(update.release.tagName) },
+            onOpenLinkFailed = { viewModel.emitStringMessage(R.string.about_open_link_failed) }
         )
     }
 }

@@ -65,6 +65,9 @@ import androidx.core.content.edit
 import dev.cubewhy.freefilemanager.util.ChecksumAlgorithm
 import dev.cubewhy.freefilemanager.util.ChecksumCalculator
 import dev.cubewhy.freefilemanager.util.ChecksumResult
+import dev.cubewhy.freefilemanager.util.GitHubRelease
+import dev.cubewhy.freefilemanager.util.UpdateCheckResult
+import dev.cubewhy.freefilemanager.util.UpdateChecker
 import dev.cubewhy.freefilemanager.vfs.remote.RemoteProtocolRegistry
 import dev.cubewhy.freefilemanager.vfs.remote.RemoteStorageConfig
 import dev.cubewhy.freefilemanager.vfs.remote.RemoteStorageStore
@@ -161,6 +164,11 @@ sealed interface FileDialogState {
     ) : FileDialogState
 }
 
+data class PendingAppUpdate(
+    val currentVersion: String,
+    val release: GitHubRelease
+)
+
 data class FileManagerUiState(
     val activePane: PaneSide = PaneSide.LEFT,
     val leftPane: PaneState,
@@ -191,7 +199,10 @@ data class FileManagerUiState(
     val detectedExternalStorages: List<DetectedExternalStorage> = emptyList(),
     val externalStorageOrder: List<String> = emptyList(),
     val remoteStorages: List<RemoteStorageConfig> = emptyList(),
-    val calculateChecksumRemotely: Boolean = true
+    val calculateChecksumRemotely: Boolean = true,
+    val autoCheckUpdates: Boolean = true,
+    val isCheckingUpdate: Boolean = false,
+    val pendingUpdate: PendingAppUpdate? = null
 ) {
     val orderedExternalStorages: List<ExternalStorageEntry>
         get() {
@@ -328,7 +339,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 searchHistory = searchHistoryStore.load(),
                 navigationHistory = loadNavigationHistory(),
                 remoteStorages = remoteStorageStore.load(),
-                calculateChecksumRemotely = settingsPrefs.getBoolean(KEY_REMOTE_CHECKSUM, true)
+                calculateChecksumRemotely = settingsPrefs.getBoolean(KEY_REMOTE_CHECKSUM, true),
+                autoCheckUpdates = settingsPrefs.getBoolean(KEY_AUTO_CHECK_UPDATES, true)
             )
         )
         uiState = _uiState.asStateFlow()
@@ -343,6 +355,63 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         refreshAll()
 
         refreshDrawerDiskUsages()
+
+        if (_uiState.value.autoCheckUpdates) {
+            checkForUpdates(manual = false)
+        }
+    }
+
+    fun setAutoCheckUpdates(enabled: Boolean) {
+        settingsPrefs.edit { putBoolean(KEY_AUTO_CHECK_UPDATES, enabled) }
+        _uiState.update { it.copy(autoCheckUpdates = enabled) }
+    }
+
+    fun checkForUpdates(manual: Boolean = true) {
+        if (_uiState.value.isCheckingUpdate) return
+        _uiState.update { it.copy(isCheckingUpdate = true) }
+
+        viewModelScope.launch {
+            val result = UpdateChecker.checkLatestRelease(getApplication())
+            _uiState.update { it.copy(isCheckingUpdate = false) }
+
+            when (result) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    val ignoredTag = settingsPrefs.getString(KEY_IGNORED_UPDATE_TAG, null)
+                    if (manual || result.release.tagName != ignoredTag) {
+                        _uiState.update {
+                            it.copy(
+                                pendingUpdate = PendingAppUpdate(
+                                    currentVersion = result.currentVersion,
+                                    release = result.release
+                                )
+                            )
+                        }
+                    }
+                }
+
+                is UpdateCheckResult.UpToDate -> {
+                    if (manual) {
+                        emitString(R.string.update_msg_up_to_date)
+                    }
+                }
+
+                is UpdateCheckResult.Failed -> {
+                    if (manual) {
+                        val app = getApplication<Application>()
+                        emitMessage(app.getString(R.string.update_msg_failed, result.message))
+                    }
+                }
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _uiState.update { it.copy(pendingUpdate = null) }
+    }
+
+    fun ignoreUpdateVersion(tagName: String) {
+        settingsPrefs.edit { putString(KEY_IGNORED_UPDATE_TAG, tagName) }
+        _uiState.update { it.copy(pendingUpdate = null) }
     }
 
     fun reorderBookmarks(reordered: List<Bookmark>) {
@@ -2436,5 +2505,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         private const val KEY_REMOTE_CHECKSUM = "calculate_checksum_remotely"
         private const val KEY_BOOKMARKS_ORDERED = "custom_bookmarks_ordered_v1"
         private const val KEY_EXTERNAL_STORAGE_ORDER = "external_storage_order_v1"
+        private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
+        private const val KEY_IGNORED_UPDATE_TAG = "ignored_update_tag"
     }
 }

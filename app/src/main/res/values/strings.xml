@@ -453,4 +453,17 @@
     <string name="dialog_select_directory_title">Select Directory</string>
     <string name="task_extracting">Extracting</string>
     <string name="msg_extract_done">Archive extracted</string>
+    <string name="settings_update_section">Updates</string>
+    <string name="settings_auto_update_title">Automatically check for updates</string>
+    <string name="settings_auto_update_desc">Check GitHub Releases for new versions on startup.</string>
+    <string name="settings_check_update_now">Check for updates</string>
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_available_title">Update Available</string>
+    <string name="update_version_transition">%1$s → %2$s</string>
+    <string name="update_action_ignore">Ignore</string>
+    <string name="update_action_later">Later</string>
+    <string name="update_action_download">Download APK</string>
+    <string name="update_action_view_release">View Release</string>
+    <string name="update_msg_up_to_date">You are using the latest version</string>
+    <string name="update_msg_failed">Failed to check for updates: %1$s</string>
 </resources>
