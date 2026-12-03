@@ -16,7 +16,7 @@ The file manager, you've already known.
 - Root/Shizuku support
 - Bookmarks
 - External mounts support
-- FTP/FTPS/SFTP/WebDAV/SMB support
+- FTP/FTPS/SFTP/WebDAV/SMB support (We support tailscale ssh!)
 - Checksum calculator
 
 If you enjoy this software, please share it with your friends!
