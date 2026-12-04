@@ -123,7 +123,6 @@ dependencies {
     implementation(libs.androidsvg)
     implementation(libs.xz)
     implementation(libs.commons.compress)
-    implementation(libs.zip4j)
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
     implementation(libs.commons.net)
