@@ -529,6 +529,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         val componentClass = intent.component?.className.orEmpty()
 
         when {
+            componentClass.endsWith(".LocateInFfmAlias") -> {
+                locateSharedUri(dataUri)
+                return
+            }
             componentClass.endsWith(".TextViewerAlias") -> {
                 openExternalFileWith(dataUri, TextEditorOpener)
                 return
