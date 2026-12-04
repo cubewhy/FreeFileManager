@@ -1,27 +1,28 @@
 package dev.cubewhy.freefilemanager.archive
 
+import android.os.ParcelFileDescriptor
+import android.system.OsConstants
 import dev.cubewhy.freefilemanager.vfs.VfsManager
 import dev.cubewhy.freefilemanager.vfs.VfsUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import net.lingala.zip4j.ZipFile as Zip4jFile
-import net.lingala.zip4j.model.ZipParameters
-import net.lingala.zip4j.model.enums.AesKeyStrength
-import net.lingala.zip4j.model.enums.CompressionMethod
-import net.lingala.zip4j.model.enums.EncryptionMethod
+import me.zhanghai.android.libarchive.Archive
+import me.zhanghai.android.libarchive.ArchiveEntry
+import me.zhanghai.android.libarchive.ArchiveException
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
 import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream
-import org.apache.commons.compress.archivers.zip.ZipFile as CommonsZipFile
-import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileNotFoundException
-import java.io.FileOutputStream
-import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
+import org.apache.commons.compress.archivers.zip.ZipFile as CommonsZipFile
 
 class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
     override val id: String = "zip"
@@ -32,7 +33,7 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         canModifyInPlace = true,
         compression = CompressionCapabilities(
             supportsPassword = true,
-            supportsSplit = true,
+            supportsSplit = false,
             supportedAlgorithms = listOf(CompressionAlgorithm.DEFLATE, CompressionAlgorithm.STORE),
             defaultAlgorithm = CompressionAlgorithm.DEFLATE
         )
@@ -40,29 +41,49 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
 
     override fun canModify(archiveFile: File): Boolean {
         if (!capabilities.canModifyInPlace) return false
-        return !runCatching { Zip4jFile(archiveFile).use { it.isEncrypted } }.getOrDefault(false)
+        return runCatching {
+            openLibArchiveForRead(archiveFile, password = null) { archive ->
+                while (true) {
+                    val entry = Archive.readNextHeader(archive)
+                    if (entry == 0L) break
+                    if (ArchiveEntry.isEncrypted(entry)) {
+                        return@openLibArchiveForRead false
+                    }
+                }
+                true
+            }
+        }.getOrDefault(false)
     }
 
     override suspend fun readEntries(
         archiveFile: File,
         archiveName: String,
         password: String?
-    ): List<ArchiveEntryInfo> {
+    ): List<ArchiveEntryInfo> = withContext(Dispatchers.IO) {
         val list = mutableListOf<ArchiveEntryInfo>()
-        Zip4jFile(archiveFile).use { zip ->
-            for (header in zip.fileHeaders) {
+        openLibArchiveForRead(archiveFile, password) { archive ->
+            while (true) {
                 currentCoroutineContext().ensureActive()
+                val entry = Archive.readNextHeader(archive)
+                if (entry == 0L) break
+
+                val rawName = decodeEntryPath(entry) ?: continue
+                val isDir =
+                    ArchiveEntry.filetype(entry) == OsConstants.S_IFDIR || rawName.endsWith("/")
+                val size = if (isDir) 0L else ArchiveEntry.size(entry).coerceAtLeast(0L)
+                val lastModified = (ArchiveEntry.mtime(entry) * 1000L).coerceAtLeast(0L)
+
                 list.add(
                     ArchiveEntryInfo(
-                        path = header.fileName,
-                        isDirectory = header.isDirectory,
-                        size = if (header.isDirectory) 0L else header.uncompressedSize.coerceAtLeast(0L),
-                        lastModified = header.lastModifiedTimeEpoch.coerceAtLeast(0L)
+                        path = rawName,
+                        isDirectory = isDir,
+                        size = size,
+                        lastModified = lastModified
                     )
                 )
             }
         }
-        return list
+        list
     }
 
     override fun openEntryStream(
@@ -70,67 +91,57 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         innerPath: String,
         password: String?
     ): InputStream {
-        val zip = Zip4jFile(archiveFile)
+        val pfd = ParcelFileDescriptor.open(archiveFile, ParcelFileDescriptor.MODE_READ_ONLY)
+        val archive = Archive.readNew()
         try {
-            val header = zip.fileHeaders.firstOrNull {
-                it.fileName.replace('\\', '/').trim('/') == innerPath
-            } ?: run {
-                zip.close()
+            Archive.readSupportFilterAll(archive)
+            Archive.readSupportFormatZip(archive)
+            if (!password.isNullOrEmpty()) {
+                Archive.readAddPassphrase(archive, password.toByteArray(StandardCharsets.UTF_8))
+            }
+            Archive.readOpenFd(archive, pfd.fd, READ_BLOCK_SIZE)
+
+            var targetEntry = 0L
+            while (true) {
+                val entry = Archive.readNextHeader(archive)
+                if (entry == 0L) break
+                val normalized = decodeEntryPath(entry)?.replace('\\', '/')?.trim('/')
+                if (normalized == innerPath) {
+                    targetEntry = entry
+                    break
+                }
+            }
+
+            if (targetEntry == 0L) {
                 throw FileNotFoundException(innerPath)
             }
 
-            if (header.isEncrypted) {
-                if (password == null) {
-                    zip.close()
-                    throw ArchivePasswordRequiredException(wrongPassword = false)
-                }
-                zip.setPassword(password.toCharArray())
+            val isEncrypted = ArchiveEntry.isEncrypted(targetEntry)
+            if (isEncrypted && password == null) {
+                throw ArchivePasswordRequiredException(wrongPassword = false)
             }
 
-            val raw = zip.getInputStream(header)
-            if (!header.isEncrypted) {
-                return object : FilterInputStream(raw) {
-                    override fun close() {
-                        try {
-                            super.close()
-                        } finally {
-                            runCatching { zip.close() }
-                        }
-                    }
-                }
+            val rawStream = LibArchiveEntryInputStream(archive, pfd)
+            if (!isEncrypted) {
+                return rawStream
             }
 
+            // Probe the first chunk to verify the password before returning the stream
             val probe = ByteArray(4096)
             val probeRead = try {
-                val n = raw.read(probe)
+                val n = rawStream.read(probe)
                 if (n < 0) 0 else n
-            } catch (e: net.lingala.zip4j.exception.ZipException) {
-                runCatching { raw.close() }
-                runCatching { zip.close() }
-                if (e.type == net.lingala.zip4j.exception.ZipException.Type.WRONG_PASSWORD ||
-                    e.type == net.lingala.zip4j.exception.ZipException.Type.CHECKSUM_MISMATCH
-                ) {
-                    throw ArchivePasswordRequiredException(wrongPassword = true, cause = e)
-                }
-                throw e
             } catch (e: IOException) {
-                runCatching { raw.close() }
-                runCatching { zip.close() }
+                runCatching { rawStream.close() }
                 throw ArchivePasswordRequiredException(wrongPassword = true, cause = e)
             }
 
-            return ProbedEntryInputStream(probe, probeRead, raw) { zip.close() }
-        } catch (e: net.lingala.zip4j.exception.ZipException) {
-            runCatching { zip.close() }
-            if (e.type == net.lingala.zip4j.exception.ZipException.Type.WRONG_PASSWORD) {
-                throw ArchivePasswordRequiredException(
-                    wrongPassword = password != null,
-                    cause = e
-                )
+            return ProbedEntryInputStream(probe, probeRead, rawStream) {
+                runCatching { rawStream.close() }
             }
-            throw e
         } catch (t: Throwable) {
-            runCatching { zip.close() }
+            runCatching { Archive.readFree(archive) }
+            runCatching { pfd.close() }
             throw t
         }
     }
@@ -162,7 +173,6 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         }
 
         val workDir = File(cacheDir, "zip_work_${System.currentTimeMillis()}").apply { mkdirs() }
-        val stagingDir = File(workDir, "stage").apply { mkdirs() }
         val outZipFile = File(workDir, archiveName)
 
         try {
@@ -170,30 +180,82 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
             var processedBytes = 0L
             var processedItems = 0
 
-            val method = when (request.algorithm) {
-                CompressionAlgorithm.STORE -> CompressionMethod.STORE
-                else -> CompressionMethod.DEFLATE
-            }
-
             val password = request.password?.takeIf { it.isNotEmpty() }
-            val splitSize = request.splitSizeBytes?.coerceAtLeast(64L * 1024L)
 
-            if (splitSize != null) {
+            val pfd = ParcelFileDescriptor.open(
+                outZipFile,
+                ParcelFileDescriptor.MODE_CREATE or
+                        ParcelFileDescriptor.MODE_TRUNCATE or
+                        ParcelFileDescriptor.MODE_WRITE_ONLY
+            )
+            val archive = Archive.writeNew()
+            try {
+                Archive.writeSetFormatZip(archive)
+
+                val options = buildList {
+                    add(
+                        when (request.algorithm) {
+                            CompressionAlgorithm.STORE -> "zip:compression=store"
+                            else -> "zip:compression=deflate"
+                        }
+                    )
+                    if (password != null) {
+                        add("zip:encryption=aes256")
+                    }
+                }.joinToString(",")
+                Archive.writeSetOptions(archive, options.toByteArray(StandardCharsets.UTF_8))
+
+                if (password != null) {
+                    Archive.writeSetPassphrase(
+                        archive,
+                        password.toByteArray(StandardCharsets.UTF_8)
+                    )
+                }
+
+                Archive.writeOpenFd(archive, pfd.fd)
+
+                val buffer = ByteArray(WRITE_BUFFER_SIZE)
+                val byteBuffer = ByteBuffer.wrap(buffer)
+
                 for ((node, relPath) in items) {
                     currentCoroutineContext().ensureActive()
-                    val staged = File(stagingDir, relPath)
-                    if (node.isDirectory) {
-                        staged.mkdirs()
-                    } else {
-                        staged.parentFile?.mkdirs()
-                        vfsManager.openInputStream(node.uri).use { input ->
-                            FileOutputStream(staged).use { output ->
-                                ArchiveUtils.copyStreamCancellable(input, output) { delta ->
-                                    processedBytes += delta
+                    val entry = ArchiveEntry.new2(archive)
+                    try {
+                        val entryPath =
+                            if (node.isDirectory) "${relPath.trimEnd('/')}/" else relPath
+                        ArchiveEntry.setPathnameUtf8(entry, entryPath)
+                        ArchiveEntry.setFiletype(
+                            entry,
+                            if (node.isDirectory) OsConstants.S_IFDIR else OsConstants.S_IFREG
+                        )
+                        ArchiveEntry.setPerm(
+                            entry,
+                            if (node.isDirectory) 0b111101101 else 0b110100100 // 0755 / 0644
+                        )
+                        ArchiveEntry.setMtime(entry, System.currentTimeMillis() / 1000L, 0L)
+                        if (!node.isDirectory) {
+                            ArchiveEntry.setSize(entry, node.size.coerceAtLeast(0L))
+                        }
+
+                        Archive.writeHeader(archive, entry)
+
+                        if (!node.isDirectory) {
+                            vfsManager.openInputStream(node.uri).use { input ->
+                                while (true) {
+                                    currentCoroutineContext().ensureActive()
+                                    val read = input.read(buffer)
+                                    if (read <= 0) break
+                                    byteBuffer.clear()
+                                    byteBuffer.limit(read)
+                                    while (byteBuffer.hasRemaining()) {
+                                        Archive.writeData(archive, byteBuffer)
+                                    }
+
+                                    processedBytes += read
                                     onProgress(
                                         OperationProgress(
                                             currentItem = node.name,
-                                            completedBytes = processedBytes / 2,
+                                            completedBytes = processedBytes,
                                             totalBytes = totalBytes.coerceAtLeast(1L),
                                             completedItems = processedItems,
                                             totalItems = items.size
@@ -202,91 +264,25 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
                                 }
                             }
                         }
+                    } finally {
+                        ArchiveEntry.free(entry)
                     }
                     processedItems++
                 }
 
-                val zipFile = if (password != null) {
-                    Zip4jFile(outZipFile, password.toCharArray())
-                } else {
-                    Zip4jFile(outZipFile)
-                }
-                val params = ZipParameters().apply {
-                    compressionMethod = method
-                    isIncludeRootFolder = false
-                    if (password != null) {
-                        isEncryptFiles = true
-                        encryptionMethod = EncryptionMethod.AES
-                        aesKeyStrength = AesKeyStrength.KEY_STRENGTH_256
-                    }
-                }
-                zipFile.createSplitZipFileFromFolder(stagingDir, params, true, splitSize)
-
-                val generatedParts = workDir.listFiles { f ->
-                    f.isFile && (f.name == archiveName || f.name.startsWith("${archiveName.removeSuffix(".zip")}.z"))
-                }.orEmpty().sortedBy { it.name }
-
-                for (part in generatedParts) {
-                    currentCoroutineContext().ensureActive()
-                    val destUri = vfsManager.resolve(request.targetDir, part.name)
-                    FileInputStream(part).use { input ->
-                        vfsManager.openOutputStream(destUri).use { output ->
-                            ArchiveUtils.copyStreamCancellable(input, output)
-                        }
-                    }
-                }
-
-                val primaryName = generatedParts.firstOrNull { it.name == archiveName }?.name
-                    ?: generatedParts.firstOrNull()?.name
-                    ?: archiveName
-                vfsManager.resolve(request.targetDir, primaryName)
-            } else {
-                val zipFile = if (password != null) {
-                    Zip4jFile(outZipFile, password.toCharArray())
-                } else {
-                    Zip4jFile(outZipFile)
-                }
-                for ((node, relPath) in items) {
-                    currentCoroutineContext().ensureActive()
-                    val params = ZipParameters().apply {
-                        fileNameInZip = relPath
-                        compressionMethod = method
-                        if (password != null && !node.isDirectory) {
-                            isEncryptFiles = true
-                            encryptionMethod = EncryptionMethod.AES
-                            aesKeyStrength = AesKeyStrength.KEY_STRENGTH_256
-                        }
-                    }
-                    if (node.isDirectory) {
-                        zipFile.addStream(ByteArrayInputStream(ByteArray(0)), params)
-                    } else {
-                        vfsManager.openInputStream(node.uri).use { raw ->
-                            val tracked = CountingInputStream(raw) { delta ->
-                                processedBytes += delta
-                                onProgress(
-                                    OperationProgress(
-                                        currentItem = node.name,
-                                        completedBytes = processedBytes,
-                                        totalBytes = totalBytes.coerceAtLeast(1L),
-                                        completedItems = processedItems,
-                                        totalItems = items.size
-                                    )
-                                )
-                            }
-                            zipFile.addStream(tracked, params)
-                        }
-                    }
-                    processedItems++
-                }
-
-                val destUri = vfsManager.resolve(request.targetDir, archiveName)
-                FileInputStream(outZipFile).use { input ->
-                    vfsManager.openOutputStream(destUri).use { output ->
-                        ArchiveUtils.copyStreamCancellable(input, output)
-                    }
-                }
-                destUri
+                Archive.writeClose(archive)
+            } finally {
+                runCatching { Archive.writeFree(archive) }
+                runCatching { pfd.close() }
             }
+
+            val destUri = vfsManager.resolve(request.targetDir, archiveName)
+            FileInputStream(outZipFile).use { input ->
+                vfsManager.openOutputStream(destUri).use { output ->
+                    ArchiveUtils.copyStreamCancellable(input, output)
+                }
+            }
+            destUri
         } finally {
             workDir.deleteRecursively()
         }
@@ -297,7 +293,8 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         putEntry: Pair<String, ByteArray>? = null,
         deletePrefix: String? = null
     ) {
-        val tempFile = File(hostFile.parentFile, "${hostFile.name}.tmp_${System.currentTimeMillis()}")
+        val tempFile =
+            File(hostFile.parentFile, "${hostFile.name}.tmp_${System.currentTimeMillis()}")
         try {
             CommonsZipFile.builder().setFile(hostFile).get().use { sourceZip ->
                 ZipArchiveOutputStream(tempFile).use { out ->
@@ -345,25 +342,88 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
 
     override fun matchesMagic(header: ByteArray, length: Int, file: File): Boolean =
         ArchiveUtils.hasPrefix(header, length, 0x50, 0x4B, 0x03, 0x04) || // Local file header
-                ArchiveUtils.hasPrefix(header, length, 0x50, 0x4B, 0x05, 0x06) || // Empty archive EOCD
+                ArchiveUtils.hasPrefix(
+                    header,
+                    length,
+                    0x50,
+                    0x4B,
+                    0x05,
+                    0x06
+                ) || // Empty archive EOCD
                 ArchiveUtils.hasPrefix(header, length, 0x50, 0x4B, 0x07, 0x08) // Spanned archive
+
+    private inline fun <T> openLibArchiveForRead(
+        archiveFile: File,
+        password: String?,
+        block: (Long) -> T
+    ): T {
+        val pfd = ParcelFileDescriptor.open(archiveFile, ParcelFileDescriptor.MODE_READ_ONLY)
+        val archive = Archive.readNew()
+        try {
+            Archive.readSupportFilterAll(archive)
+            Archive.readSupportFormatZip(archive)
+            if (!password.isNullOrEmpty()) {
+                Archive.readAddPassphrase(archive, password.toByteArray(StandardCharsets.UTF_8))
+            }
+            Archive.readOpenFd(archive, pfd.fd, READ_BLOCK_SIZE)
+            return block(archive)
+        } finally {
+            runCatching { Archive.readFree(archive) }
+            runCatching { pfd.close() }
+        }
+    }
+
+    private fun decodeEntryPath(entry: Long): String? {
+        ArchiveEntry.pathnameUtf8(entry)?.let { return it }
+        val rawBytes = ArchiveEntry.pathname(entry) ?: return null
+        return try {
+            StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(rawBytes))
+                .toString()
+        } catch (_: CharacterCodingException) {
+            String(rawBytes, GB18030_CHARSET)
+        }
+    }
+
+    private companion object {
+        const val READ_BLOCK_SIZE = 64L * 1024L
+        const val WRITE_BUFFER_SIZE = 64 * 1024
+        val GB18030_CHARSET: Charset = Charset.forName("GB18030")
+    }
 }
 
-private class CountingInputStream(
-    private val delegate: InputStream,
-    private val onBytes: (Long) -> Unit
+private class LibArchiveEntryInputStream(
+    private val archive: Long,
+    private val pfd: ParcelFileDescriptor
 ) : InputStream() {
+    private var closed = false
+    private val singleByte = ByteArray(1)
+
     override fun read(): Int {
-        val v = delegate.read()
-        if (v != -1) onBytes(1L)
-        return v
+        val n = read(singleByte, 0, 1)
+        return if (n == -1) -1 else (singleByte[0].toInt() and 0xFF)
     }
 
     override fun read(b: ByteArray, off: Int, len: Int): Int {
-        val count = delegate.read(b, off, len)
-        if (count > 0) onBytes(count.toLong())
-        return count
+        if (closed) throw IOException("Stream closed")
+        if (len == 0) return 0
+        val byteBuffer = ByteBuffer.wrap(b, off, len)
+        val startPos = byteBuffer.position()
+        try {
+            Archive.readData(archive, byteBuffer)
+        } catch (e: ArchiveException) {
+            throw IOException(e.message ?: "Failed to read archive entry", e)
+        }
+        val bytesRead = byteBuffer.position() - startPos
+        return if (bytesRead == 0) -1 else bytesRead
     }
 
-    override fun close() = delegate.close()
+    override fun close() {
+        if (closed) return
+        closed = true
+        runCatching { Archive.readFree(archive) }
+        runCatching { pfd.close() }
+    }
 }
