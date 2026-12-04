@@ -62,6 +62,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import androidx.core.content.edit
+import dev.cubewhy.freefilemanager.server.FileServerManager
 import dev.cubewhy.freefilemanager.util.ChecksumAlgorithm
 import dev.cubewhy.freefilemanager.util.ChecksumCalculator
 import dev.cubewhy.freefilemanager.util.ChecksumResult
@@ -202,7 +203,8 @@ data class FileManagerUiState(
     val calculateChecksumRemotely: Boolean = true,
     val autoCheckUpdates: Boolean = true,
     val isCheckingUpdate: Boolean = false,
-    val pendingUpdate: PendingAppUpdate? = null
+    val pendingUpdate: PendingAppUpdate? = null,
+    val showServer: Boolean = false
 ) {
     val orderedExternalStorages: List<ExternalStorageEntry>
         get() {
@@ -296,6 +298,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         vfsManager.register(SafVfsProvider(application))
         vfsManager.register(remoteVfsProvider)
 
+        FileServerManager.attachVfs(vfsManager)
+
         fileOpenerRegistry.register(TextEditorOpener)
         fileOpenerRegistry.register(HexViewerOpener)
         fileOpenerRegistry.register(ImageViewerOpener)
@@ -359,6 +363,14 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         if (_uiState.value.autoCheckUpdates) {
             checkForUpdates(manual = false)
         }
+    }
+
+    fun openServer() {
+        _uiState.update { it.copy(showServer = true) }
+    }
+
+    fun closeServer() {
+        _uiState.update { it.copy(showServer = false) }
     }
 
     fun setAutoCheckUpdates(enabled: Boolean) {

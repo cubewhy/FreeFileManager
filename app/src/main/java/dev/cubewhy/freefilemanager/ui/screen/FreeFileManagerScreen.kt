@@ -349,6 +349,7 @@ fun FreeFileManagerScreen(
     val editorState by viewModel.textEditorSession.state.collectAsState()
     val hasOverlay = uiState.showSettings ||
             uiState.showSearch ||
+            uiState.showServer ||
             uiState.activeViewer != null ||
             editorState.isVisible
 
@@ -1103,6 +1104,34 @@ fun FreeFileManagerScreen(
                                             }
                                         }
                                     )
+
+                                    val serverState by dev.cubewhy.freefilemanager.server.FileServerManager.state.collectAsState()
+                                    NavigationDrawerItem(
+                                        icon = {
+                                            Icon(
+                                                Icons.Default.CloudQueue,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        label = { Text(stringResource(R.string.server_title)) },
+                                        badge = if (serverState.isAnyRunning) {
+                                            {
+                                                Text(
+                                                    text = stringResource(R.string.server_badge_on),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        } else null,
+                                        selected = false,
+                                        onClick = {
+                                            if (!isDrawerEditMode) {
+                                                scope.launch { drawerState.close() }
+                                                viewModel.openServer()
+                                            }
+                                        }
+                                    )
+
                                     NavigationDrawerItem(
                                         icon = {
                                             Icon(
@@ -1800,6 +1829,16 @@ fun FreeFileManagerScreen(
                     onToggleAutoCheckUpdates = { viewModel.setAutoCheckUpdates(it) },
                     onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
                     onBack = { viewModel.closeSettings() }
+                )
+            }
+        }
+
+        if (uiState.showServer) {
+            PredictiveBackContainer(onBack = { viewModel.closeServer() }) {
+                dev.cubewhy.freefilemanager.server.FileServerScreen(
+                    activePaneUri = uiState.activePaneState.uri,
+                    onMessage = { viewModel.emitMessage(it) },
+                    onBack = { viewModel.closeServer() }
                 )
             }
         }
