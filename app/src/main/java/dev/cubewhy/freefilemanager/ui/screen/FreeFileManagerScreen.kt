@@ -132,6 +132,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.cubewhy.freefilemanager.R
+import dev.cubewhy.freefilemanager.server.FileServerScreen
 import dev.cubewhy.freefilemanager.task.ActiveTaskState
 import dev.cubewhy.freefilemanager.task.FileTaskManager
 import dev.cubewhy.freefilemanager.ui.components.ArchivePasswordDialog
@@ -1835,8 +1836,10 @@ fun FreeFileManagerScreen(
 
         if (uiState.showServer) {
             PredictiveBackContainer(onBack = { viewModel.closeServer() }) {
-                dev.cubewhy.freefilemanager.server.FileServerScreen(
+                FileServerScreen(
                     activePaneUri = uiState.activePaneState.uri,
+                    vfsManager = viewModel.vfsManager,
+                    showHidden = uiState.showHidden,
                     onMessage = { viewModel.emitMessage(it) },
                     onBack = { viewModel.closeServer() }
                 )

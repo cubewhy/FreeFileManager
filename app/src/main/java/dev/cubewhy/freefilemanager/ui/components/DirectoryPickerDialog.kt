@@ -54,6 +54,7 @@ fun DirectoryPickerDialog(
     initialDir: VfsUri,
     showHidden: Boolean,
     vfsManager: VfsManager,
+    requireWritable: Boolean = true,
     onDismiss: () -> Unit,
     onSelect: (VfsUri) -> Unit
 ) {
@@ -197,7 +198,7 @@ fun DirectoryPickerDialog(
         confirmButton = {
             TextButton(
                 onClick = { onSelect(currentDir) },
-                enabled = isWritable
+                enabled = !requireWritable || isWritable
             ) {
                 Text(stringResource(R.string.action_select_this_directory))
             }

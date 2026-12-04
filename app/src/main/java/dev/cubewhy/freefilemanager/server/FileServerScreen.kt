@@ -18,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -51,12 +52,16 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.cubewhy.freefilemanager.R
+import dev.cubewhy.freefilemanager.ui.components.DirectoryPickerDialog
+import dev.cubewhy.freefilemanager.vfs.VfsManager
 import dev.cubewhy.freefilemanager.vfs.VfsUri
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FileServerScreen(
     activePaneUri: VfsUri,
+    vfsManager: VfsManager,
+    showHidden: Boolean,
     onMessage: (String) -> Unit,
     onBack: () -> Unit
 ) {
@@ -69,8 +74,11 @@ fun FileServerScreen(
     var webDavPortText by remember { mutableStateOf(config.webDavPort.toString()) }
     var rootPathText by remember { mutableStateOf(config.rootUri.displayPath()) }
     var showPassword by remember { mutableStateOf(false) }
+    var showDirPicker by remember { mutableStateOf(false) }
 
     val copiedMsg = stringResource(R.string.server_url_copied)
+    val invalidPortMsg = stringResource(R.string.server_invalid_port)
+    val startFailedMsg = stringResource(R.string.server_start_failed)
 
     LaunchedEffect(Unit) {
         FileServerManager.refreshLanAddresses()
@@ -121,7 +129,7 @@ fun FileServerScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // FTP Server 卡片
+            // FTP Server
             ServerToggleCard(
                 title = stringResource(R.string.server_ftp_title),
                 running = runtime.ftpRunning,
@@ -141,14 +149,14 @@ fun FileServerScreen(
                     if (enabled) {
                         val port = ftpPortText.toIntOrNull()?.takeIf { it in 1024..65535 }
                         if (port == null) {
-                            onMessage(context.getString(R.string.server_invalid_port))
+                            onMessage(invalidPortMsg)
                             return@ServerToggleCard
                         }
                         val next = config.copy(ftpPort = port)
                         config = next
                         store.save(next)
                         FileServerManager.startFtp(context, next)
-                            .onFailure { onMessage(it.message ?: context.getString(R.string.server_start_failed)) }
+                            .onFailure { onMessage(it.message ?: startFailedMsg) }
                     } else {
                         FileServerManager.stopFtp(context)
                     }
@@ -156,7 +164,7 @@ fun FileServerScreen(
                 onCopyUrl = ::copyUrl
             )
 
-            // WebDAV Server 卡片
+            // WebDAV Server
             ServerToggleCard(
                 title = stringResource(R.string.server_webdav_title),
                 running = runtime.webDavRunning,
@@ -176,14 +184,14 @@ fun FileServerScreen(
                     if (enabled) {
                         val port = webDavPortText.toIntOrNull()?.takeIf { it in 1024..65535 }
                         if (port == null) {
-                            onMessage(context.getString(R.string.server_invalid_port))
+                            onMessage(invalidPortMsg)
                             return@ServerToggleCard
                         }
                         val next = config.copy(webDavPort = port)
                         config = next
                         store.save(next)
                         FileServerManager.startWebDav(context, next)
-                            .onFailure { onMessage(it.message ?: context.getString(R.string.server_start_failed)) }
+                            .onFailure { onMessage(it.message ?: startFailedMsg) }
                     } else {
                         FileServerManager.stopWebDav(context)
                     }
@@ -201,7 +209,6 @@ fun FileServerScreen(
 
             HorizontalDivider()
 
-            // 共享根目录
             Text(
                 text = stringResource(R.string.server_section_root),
                 style = MaterialTheme.typography.titleSmall,
@@ -217,6 +224,17 @@ fun FileServerScreen(
                 enabled = isEditable,
                 label = { Text(stringResource(R.string.server_root_path_label)) },
                 singleLine = true,
+                trailingIcon = {
+                    IconButton(
+                        onClick = { showDirPicker = true },
+                        enabled = isEditable
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FolderOpen,
+                            contentDescription = stringResource(R.string.action_select_directory)
+                        )
+                    }
+                },
                 modifier = Modifier.fillMaxWidth()
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -241,7 +259,7 @@ fun FileServerScreen(
 
             HorizontalDivider()
 
-            // 认证设置
+            // auth config
             Text(
                 text = stringResource(R.string.server_section_auth),
                 style = MaterialTheme.typography.titleSmall,
@@ -283,7 +301,7 @@ fun FileServerScreen(
 
             HorizontalDivider()
 
-            // 权限限制
+            // permissions
             Text(
                 text = stringResource(R.string.server_section_permissions),
                 style = MaterialTheme.typography.titleSmall,
@@ -320,6 +338,21 @@ fun FileServerScreen(
                 enabled = isEditable && !config.permissions.readOnly,
                 onCheckedChange = { v ->
                     updateConfig { it.copy(permissions = it.permissions.copy(allowRenameMove = v)) }
+                }
+            )
+        }
+
+        if (showDirPicker) {
+            DirectoryPickerDialog(
+                initialDir = config.rootUri,
+                showHidden = showHidden,
+                vfsManager = vfsManager,
+                requireWritable = false,
+                onDismiss = { showDirPicker = false },
+                onSelect = { selectedUri ->
+                    showDirPicker = false
+                    rootPathText = selectedUri.displayPath()
+                    updateConfig { it.copy(rootUri = selectedUri) }
                 }
             )
         }
