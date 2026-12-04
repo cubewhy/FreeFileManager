@@ -466,4 +466,8 @@
     <string name="update_action_view_release">View Release</string>
     <string name="update_msg_up_to_date">You are using the latest version</string>
     <string name="update_msg_failed">Failed to check for updates: %1$s</string>
+    <string name="text_viewer_label">FFM Text Editor</string>
+    <string name="image_viewer_label">FFM Image Viewer</string>
+    <string name="audio_player_label">FFM Audio Player</string>
+    <string name="msg_external_file_open_failed">Failed to open file</string>
 </resources>

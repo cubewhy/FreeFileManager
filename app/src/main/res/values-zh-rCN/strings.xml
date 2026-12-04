@@ -466,4 +466,8 @@
     <string name="update_action_view_release">查看发布页</string>
     <string name="update_msg_up_to_date">当前已是最新版本</string>
     <string name="update_msg_failed">检查更新失败：%1$s</string>
+    <string name="text_viewer_label">FFM 文本编辑器</string>
+    <string name="image_viewer_label">FFM 图片查看器</string>
+    <string name="audio_player_label">FFM 音频播放器</string>
+    <string name="msg_external_file_open_failed">无法打开该文件</string>
 </resources>
