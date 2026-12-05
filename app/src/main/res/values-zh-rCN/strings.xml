@@ -514,4 +514,9 @@
     <string name="settings_home_section">主页目录</string>
     <string name="settings_home_left_pane">左栏主页</string>
     <string name="settings_home_right_pane">右栏主页</string>
+    <string name="settings_custom_su_path_title">自定义 su 路径</string>
+    <string name="settings_custom_su_path_auto">自动识别（默认）</string>
+    <string name="settings_custom_su_path_label">su 可执行文件路径</string>
+    <string name="settings_custom_su_path_hint">例如 /data/adb/ap/bin/su</string>
+    <string name="settings_custom_su_path_desc">留空则自动识别 su。若当前已建立 Root 会话，修改后可能需要重启应用才能完全生效。</string>
 </resources>

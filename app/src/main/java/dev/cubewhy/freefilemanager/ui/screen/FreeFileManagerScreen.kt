@@ -1822,6 +1822,7 @@ fun FreeFileManagerScreen(
                 SettingsScreen(
                     selectedMode = uiState.backendMode,
                     availability = uiState.backendAvailability,
+                    customSuPath = uiState.customSuPath,
                     leftHomeUri = uiState.leftHomeUri,
                     rightHomeUri = uiState.rightHomeUri,
                     showHidden = uiState.showHidden,
@@ -1830,6 +1831,7 @@ fun FreeFileManagerScreen(
                     autoCheckUpdates = uiState.autoCheckUpdates,
                     isCheckingUpdate = uiState.isCheckingUpdate,
                     onSelectMode = { viewModel.selectBackendMode(it) },
+                    onSetCustomSuPath = { viewModel.setCustomSuPath(it) },
                     onSetHomeUri = { side, uri -> viewModel.setHomeUri(side, uri) },
                     onToggleRemoteChecksum = { viewModel.setCalculateChecksumRemotely(it) },
                     onToggleAutoCheckUpdates = { viewModel.setAutoCheckUpdates(it) },

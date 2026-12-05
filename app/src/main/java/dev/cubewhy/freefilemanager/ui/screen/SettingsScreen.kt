@@ -18,7 +18,9 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Update
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -33,6 +35,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -57,6 +60,7 @@ import dev.cubewhy.freefilemanager.vfs.VfsUri
 fun SettingsScreen(
     selectedMode: BackendMode,
     availability: Map<BackendMode, Boolean>,
+    customSuPath: String,
     leftHomeUri: VfsUri,
     rightHomeUri: VfsUri,
     showHidden: Boolean,
@@ -65,6 +69,7 @@ fun SettingsScreen(
     autoCheckUpdates: Boolean,
     isCheckingUpdate: Boolean,
     onSelectMode: (BackendMode) -> Unit,
+    onSetCustomSuPath: (String) -> Unit,
     onSetHomeUri: (PaneSide, VfsUri) -> Unit,
     onToggleRemoteChecksum: (Boolean) -> Unit,
     onToggleAutoCheckUpdates: (Boolean) -> Unit,
@@ -74,6 +79,7 @@ fun SettingsScreen(
     var expanded by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
     var pickingHomeForPane by remember { mutableStateOf<PaneSide?>(null) }
+    var showSuPathDialog by remember { mutableStateOf(false) }
 
     val selectedLabel = backendTitle(selectedMode)
     val selectedDesc = backendDescription(selectedMode)
@@ -182,6 +188,43 @@ fun SettingsScreen(
                     text = selectedDesc,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showSuPathDialog = true }
+                    .padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Terminal,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.width(16.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.settings_custom_su_path_title),
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = customSuPath.ifBlank {
+                            stringResource(R.string.settings_custom_su_path_auto)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
@@ -359,6 +402,47 @@ fun SettingsScreen(
                 onSelect = { selectedUri ->
                     pickingHomeForPane = null
                     onSetHomeUri(targetPane, selectedUri)
+                }
+            )
+        }
+
+        if (showSuPathDialog) {
+            var draft by remember(customSuPath) { mutableStateOf(customSuPath) }
+            AlertDialog(
+                onDismissRequest = { showSuPathDialog = false },
+                title = { Text(stringResource(R.string.settings_custom_su_path_title)) },
+                text = {
+                    Column {
+                        OutlinedTextField(
+                            value = draft,
+                            onValueChange = { draft = it },
+                            singleLine = true,
+                            label = { Text(stringResource(R.string.settings_custom_su_path_label)) },
+                            placeholder = { Text(stringResource(R.string.settings_custom_su_path_hint)) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = stringResource(R.string.settings_custom_su_path_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showSuPathDialog = false
+                            onSetCustomSuPath(draft)
+                        }
+                    ) {
+                        Text(stringResource(R.string.action_confirm))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showSuPathDialog = false }) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
                 }
             )
         }

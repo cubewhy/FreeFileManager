@@ -44,7 +44,10 @@ import java.io.OutputStream
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.milliseconds
 
-class RootFsBackend(context: Context) : FsBackend {
+class RootFsBackend(
+    context: Context,
+    private val customSuPathProvider: () -> String = { "" }
+) : FsBackend {
     override val mode: BackendMode = BackendMode.ROOT
 
     private val appContext = context.applicationContext
@@ -75,7 +78,8 @@ class RootFsBackend(context: Context) : FsBackend {
     }
 
     private fun canProbeSu(): Boolean = runCatching {
-        val process = ProcessBuilder("su", "-v")
+        val suCmd = customSuPathProvider().ifBlank { "su" }
+        val process = ProcessBuilder(suCmd, "-v")
             .redirectErrorStream(true)
             .start()
         try {
@@ -576,6 +580,10 @@ class RootFsBackend(context: Context) : FsBackend {
     }
 
     private fun hasSuBinary(): Boolean {
+        val customPath = customSuPathProvider()
+        if (customPath.isNotBlank()) {
+            return File(customPath).exists()
+        }
         val candidates = listOf(
             "/system/bin/su",
             "/system/xbin/su",
@@ -591,24 +599,31 @@ class RootFsBackend(context: Context) : FsBackend {
         }
     }
 
+    private fun ensureShellConfigured() {
+        ensureShellConfigured(customSuPathProvider())
+    }
+
     companion object {
         private const val BIND_TIMEOUT_MS = 10_000L
 
         @Volatile
-        private var shellConfigured = false
+        private var configuredSuPath: String? = null
 
-        fun ensureShellConfigured() {
-            if (shellConfigured) return
+        fun ensureShellConfigured(customSuPath: String = "") {
+            if (configuredSuPath == customSuPath) return
+            configureShell(customSuPath)
+        }
+
+        fun configureShell(customSuPath: String) {
             synchronized(this) {
-                if (shellConfigured) return
-                runCatching {
-                    Shell.setDefaultBuilder(
-                        Shell.Builder.create()
-                            .setFlags(Shell.FLAG_MOUNT_MASTER)
-                            .setTimeout(10)
-                    )
+                val builder = Shell.Builder.create().setTimeout(10)
+                if (customSuPath.isNotBlank()) {
+                    builder.setCommands(customSuPath)
+                } else {
+                    builder.setFlags(Shell.FLAG_MOUNT_MASTER)
                 }
-                shellConfigured = true
+                runCatching { Shell.setDefaultBuilder(builder) }
+                configuredSuPath = customSuPath
             }
         }
     }

@@ -208,7 +208,8 @@ data class FileManagerUiState(
     val autoCheckUpdates: Boolean = true,
     val isCheckingUpdate: Boolean = false,
     val pendingUpdate: PendingAppUpdate? = null,
-    val showServer: Boolean = false
+    val showServer: Boolean = false,
+    val customSuPath: String = ""
 ) {
     val orderedExternalStorages: List<ExternalStorageEntry>
         get() {
@@ -356,7 +357,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 navigationHistory = loadNavigationHistory(),
                 remoteStorages = remoteStorageStore.load(),
                 calculateChecksumRemotely = settingsPrefs.getBoolean(KEY_REMOTE_CHECKSUM, true),
-                autoCheckUpdates = settingsPrefs.getBoolean(KEY_AUTO_CHECK_UPDATES, true)
+                autoCheckUpdates = settingsPrefs.getBoolean(KEY_AUTO_CHECK_UPDATES, true),
+                customSuPath = backendManager.customSuPath,
             )
         )
         uiState = _uiState.asStateFlow()
@@ -383,6 +385,16 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun closeServer() {
         _uiState.update { it.copy(showServer = false) }
+    }
+
+    fun setCustomSuPath(path: String) {
+        val normalized = path.trim()
+        backendManager.setCustomSuPath(normalized)
+        _uiState.update { it.copy(customSuPath = normalized) }
+        refreshBackendAvailability()
+        if (_uiState.value.backendMode == BackendMode.ROOT) {
+            refreshAll(showSpinner = false)
+        }
     }
 
     fun setAutoCheckUpdates(enabled: Boolean) {

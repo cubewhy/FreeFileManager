@@ -5,9 +5,11 @@ import androidx.core.content.edit
 
 class BackendManager(context: Context) {
     private val prefs = context.getSharedPreferences("ffm_settings", Context.MODE_PRIVATE)
+    var customSuPath: String = loadCustomSuPath()
+        private set
 
     val standardBackend = StandardFsBackend()
-    val rootBackend = RootFsBackend(context.applicationContext)
+    val rootBackend = RootFsBackend(context.applicationContext) { customSuPath }
     val shizukuBackend = ShizukuFsBackend(context.applicationContext)
 
     private val backends: Map<BackendMode, FsBackend> = mapOf(
@@ -62,7 +64,21 @@ class BackendManager(context: Context) {
             .getOrDefault(BackendMode.NO_ROOT)
     }
 
+    fun setCustomSuPath(path: String) {
+        val normalized = path.trim()
+        if (normalized == customSuPath) return
+        customSuPath = normalized
+        prefs.edit { putString(KEY_CUSTOM_SU_PATH, normalized) }
+        rootBackend.close()
+        RootFsBackend.configureShell(normalized)
+    }
+
+    private fun loadCustomSuPath(): String {
+        return prefs.getString(KEY_CUSTOM_SU_PATH, "").orEmpty().trim()
+    }
+
     companion object {
         private const val KEY_BACKEND_MODE = "backend_mode"
+        private const val KEY_CUSTOM_SU_PATH = "custom_su_path"
     }
 }
