@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.CheckCircle
@@ -102,7 +104,10 @@ fun HistoryBookmarksBottomSheet(
     onReorderBookmarks: (List<Bookmark>) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.ordinal) }
+    val pagerState = rememberPagerState(
+        initialPage = initialTab.ordinal,
+        pageCount = { QuickSheetTab.entries.size }
+    )
     var isBookmarkSelectMode by remember(preselectedBookmarkUri) {
         mutableStateOf(preselectedBookmarkUri != null)
     }
@@ -111,8 +116,24 @@ fun HistoryBookmarksBottomSheet(
     }
     var isReorderingBookmarks by remember { mutableStateOf(false) }
 
+    LaunchedEffect(initialTab) {
+        if (pagerState.currentPage != initialTab.ordinal) {
+            pagerState.scrollToPage(initialTab.ordinal)
+        }
+    }
+
+    LaunchedEffect(pagerState.settledPage) {
+        val tab = QuickSheetTab.entries[pagerState.settledPage]
+        if (tab == QuickSheetTab.HISTORY) {
+            isBookmarkSelectMode = false
+            selectedBookmarks = emptySet()
+            isReorderingBookmarks = false
+        }
+        onTabChanged(tab)
+    }
+
     PredictiveBackHandler(
-        enabled = selectedTab == QuickSheetTab.BOOKMARKS.ordinal && isBookmarkSelectMode
+        enabled = pagerState.currentPage == QuickSheetTab.BOOKMARKS.ordinal && isBookmarkSelectMode
     ) { events ->
         try {
             events.collect {}
@@ -249,71 +270,77 @@ fun HistoryBookmarksBottomSheet(
                 }
 
                 PrimaryTabRow(
-                    selectedTabIndex = selectedTab,
+                    selectedTabIndex = pagerState.currentPage,
                     containerColor = BottomSheetDefaults.ContainerColor
                 ) {
                     Tab(
-                        selected = selectedTab == QuickSheetTab.HISTORY.ordinal,
+                        selected = pagerState.currentPage == QuickSheetTab.HISTORY.ordinal,
                         onClick = {
-                            selectedTab = QuickSheetTab.HISTORY.ordinal
-                            isBookmarkSelectMode = false
-                            selectedBookmarks = emptySet()
-                            isReorderingBookmarks = false
-                            onTabChanged(QuickSheetTab.HISTORY)
+                            scope.launch {
+                                pagerState.animateScrollToPage(QuickSheetTab.HISTORY.ordinal)
+                            }
                         },
                         text = { Text(stringResource(R.string.sheet_tab_history)) }
                     )
                     Tab(
-                        selected = selectedTab == QuickSheetTab.BOOKMARKS.ordinal,
+                        selected = pagerState.currentPage == QuickSheetTab.BOOKMARKS.ordinal,
                         onClick = {
-                            selectedTab = QuickSheetTab.BOOKMARKS.ordinal
-                            onTabChanged(QuickSheetTab.BOOKMARKS)
+                            scope.launch {
+                                pagerState.animateScrollToPage(QuickSheetTab.BOOKMARKS.ordinal)
+                            }
                         },
                         text = { Text(stringResource(R.string.sheet_tab_bookmarks)) }
                     )
                 }
 
-                if (selectedTab == QuickSheetTab.HISTORY.ordinal) {
-                    HistoryTabContent(
-                        history = history,
-                        onNavigate = {
-                            onDismiss()
-                            onNavigateHistory(it)
-                        },
-                        onRemoveItem = onRemoveHistoryItem,
-                        onClearAll = onClearHistory
-                    )
-                } else {
-                    BookmarksTabContent(
-                        bookmarks = bookmarks,
-                        isMultiSelectMode = isBookmarkSelectMode,
-                        selectedUris = selectedBookmarks,
-                        onEnterMultiSelect = { initial ->
-                            isBookmarkSelectMode = true
-                            selectedBookmarks = initial
-                        },
-                        onExitMultiSelect = {
-                            isBookmarkSelectMode = false
-                            selectedBookmarks = emptySet()
-                        },
-                        onSelectionChange = { next, commitExitIfEmpty ->
-                            selectedBookmarks = next
-                            if (commitExitIfEmpty && next.isEmpty()) {
+                HorizontalPager(
+                    state = pagerState,
+                    userScrollEnabled = !isReorderingBookmarks,
+                    verticalAlignment = Alignment.Top,
+                    modifier = Modifier.fillMaxWidth()
+                ) { page ->
+                    if (page == QuickSheetTab.HISTORY.ordinal) {
+                        HistoryTabContent(
+                            history = history,
+                            onNavigate = {
+                                onDismiss()
+                                onNavigateHistory(it)
+                            },
+                            onRemoveItem = onRemoveHistoryItem,
+                            onClearAll = onClearHistory
+                        )
+                    } else {
+                        BookmarksTabContent(
+                            bookmarks = bookmarks,
+                            isMultiSelectMode = isBookmarkSelectMode,
+                            selectedUris = selectedBookmarks,
+                            onEnterMultiSelect = { initial ->
+                                isBookmarkSelectMode = true
+                                selectedBookmarks = initial
+                            },
+                            onExitMultiSelect = {
                                 isBookmarkSelectMode = false
-                            }
-                        },
-                        onOpenBookmark = {
-                            onDismiss()
-                            onOpenBookmark(it)
-                        },
-                        onDeleteSelected = { uris ->
-                            onDeleteBookmarks(uris)
-                            isBookmarkSelectMode = false
-                            selectedBookmarks = emptySet()
-                        },
-                        onReorderBookmarks = onReorderBookmarks,
-                        onReorderingStateChanged = { isReorderingBookmarks = it }
-                    )
+                                selectedBookmarks = emptySet()
+                            },
+                            onSelectionChange = { next, commitExitIfEmpty ->
+                                selectedBookmarks = next
+                                if (commitExitIfEmpty && next.isEmpty()) {
+                                    isBookmarkSelectMode = false
+                                }
+                            },
+                            onOpenBookmark = {
+                                onDismiss()
+                                onOpenBookmark(it)
+                            },
+                            onDeleteSelected = { uris ->
+                                onDeleteBookmarks(uris)
+                                isBookmarkSelectMode = false
+                                selectedBookmarks = emptySet()
+                            },
+                            onReorderBookmarks = onReorderBookmarks,
+                            onReorderingStateChanged = { isReorderingBookmarks = it }
+                        )
+                    }
                 }
             }
         }
