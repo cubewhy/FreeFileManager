@@ -223,7 +223,19 @@ fun VideoPlayerScreen(
 
     var session by remember { mutableStateOf<PreparedVideoSession?>(null) }
     var surfaceHolder by remember { mutableStateOf<SurfaceHolder?>(null) }
+
     var isLoading by remember { mutableStateOf(true) }
+    var showLoadingIndicator by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isLoading) {
+        if (isLoading) {
+            delay(120L.milliseconds)
+            showLoadingIndicator = true
+        } else {
+            showLoadingIndicator = false
+        }
+    }
+
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     var isPlaying by remember { mutableStateOf(false) }
@@ -930,7 +942,9 @@ fun VideoPlayerScreen(
 
         // Loading / Error states
         if (isLoading) {
-            CircularProgressIndicator(color = Color.White)
+            if (showLoadingIndicator) {
+                CircularProgressIndicator(color = Color.White)
+            }
         } else if (errorMessage != null) {
             Text(
                 text = errorMessage ?: loadFailedText,
