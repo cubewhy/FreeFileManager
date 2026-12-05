@@ -639,15 +639,34 @@ class VfsManager {
         providerFor(parent).createSymlink(parent, linkName, targetPath)
 
     suspend fun resolveSymlinkTarget(node: VfsNode): VfsUri? {
-        if (node.uri.scheme != VfsUri.SCHEME_LOCAL) return null
         val rawTarget = node.symlinkTarget ?: readLink(node.uri) ?: return null
-        val combined = if (rawTarget.startsWith("/")) {
-            rawTarget
-        } else {
-            val parentPath = java.io.File(node.uri.path).parent ?: "/"
-            if (parentPath == "/") "/$rawTarget" else "$parentPath/$rawTarget"
+        return when (node.uri.scheme) {
+            VfsUri.SCHEME_LOCAL -> {
+                val combined = if (rawTarget.startsWith("/")) {
+                    rawTarget
+                } else {
+                    val parentPath = java.io.File(node.uri.path).parent ?: "/"
+                    if (parentPath == "/") "/$rawTarget" else "$parentPath/$rawTarget"
+                }
+                VfsUri.local(normalizePosixPath(combined))
+            }
+
+            VfsUri.SCHEME_REMOTE -> {
+                val slash = node.uri.path.indexOf('/')
+                val configId = if (slash >= 0) node.uri.path.substring(0, slash) else node.uri.path
+                val currentRel = if (slash >= 0) node.uri.path.substring(slash + 1).trim('/') else ""
+                val combined = if (rawTarget.startsWith("/")) {
+                    rawTarget
+                } else {
+                    val parentRel = if ('/' in currentRel) currentRel.substringBeforeLast('/') else ""
+                    if (parentRel.isEmpty()) "/$rawTarget" else "/$parentRel/$rawTarget"
+                }
+                val normalizedRel = normalizePosixPath(combined).trim('/')
+                VfsUri.remote(configId, normalizedRel)
+            }
+
+            else -> null
         }
-        return VfsUri.local(normalizePosixPath(combined))
     }
 
     private fun normalizePosixPath(path: String): String {
