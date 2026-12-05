@@ -400,6 +400,21 @@ fun FreeFileManagerScreen(
                 !drawerState.isOpen &&
                 !uiState.isMultiSelectMode &&
                 !uiState.isFilterVisible &&
+                (activePaneState.isLoading || activePaneState.isNavigating)
+    ) { events ->
+        try {
+            events.collect {}
+            viewModel.cancelPaneLoading()
+        } catch (_: CancellationException) {
+        }
+    }
+
+    PredictiveBackHandler(
+        enabled = !hasOverlay &&
+                !isQuickSheetMounted &&
+                !drawerState.isOpen &&
+                !uiState.isMultiSelectMode &&
+                !uiState.isFilterVisible &&
                 viewModel.canHandleSystemBack()
     ) { events ->
         try {

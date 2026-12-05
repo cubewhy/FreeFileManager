@@ -405,6 +405,31 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    fun cancelPaneLoading(side: PaneSide = _uiState.value.activePane) {
+        val pane = _uiState.value.paneState(side)
+        if (!pane.isLoading && !pane.isNavigating && !pane.isRefreshing) return
+
+        refreshJobs[side]?.cancel()
+        refreshJobs.remove(side)
+        refreshTokens[side] = (refreshTokens[side] ?: 0L) + 1L
+
+        updatePane(side) { current ->
+            val shouldRevertUri = current.isNavigating && current.uri != current.entriesUri
+            val nextBackStack = if (shouldRevertUri && current.backStack.lastOrNull() == current.entriesUri) {
+                current.backStack.dropLast(1)
+            } else {
+                current.backStack
+            }
+            current.copy(
+                uri = if (shouldRevertUri) current.entriesUri else current.uri,
+                backStack = nextBackStack,
+                isLoading = false,
+                isNavigating = false,
+                isRefreshing = false
+            )
+        }
+    }
+
     fun setBackButtonBehavior(behavior: BackButtonBehavior) {
         settingsPrefs.edit { putString(KEY_BACK_BUTTON_BEHAVIOR, behavior.name) }
         _uiState.update { it.copy(backButtonBehavior = behavior) }
