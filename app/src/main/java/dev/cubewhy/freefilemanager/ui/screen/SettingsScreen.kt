@@ -51,6 +51,7 @@ import dev.cubewhy.freefilemanager.R
 import dev.cubewhy.freefilemanager.backend.BackendMode
 import dev.cubewhy.freefilemanager.ui.components.DirectoryPickerDialog
 import dev.cubewhy.freefilemanager.ui.components.PredictiveBackContainer
+import dev.cubewhy.freefilemanager.ui.state.BackButtonBehavior
 import dev.cubewhy.freefilemanager.ui.state.PaneSide
 import dev.cubewhy.freefilemanager.vfs.VfsManager
 import dev.cubewhy.freefilemanager.vfs.VfsUri
@@ -70,6 +71,7 @@ fun SettingsScreen(
     isCheckingUpdate: Boolean,
     autoBackupOnSave: Boolean,
     autoBackupOnRemote: Boolean,
+    backButtonBehavior: BackButtonBehavior,
     onSelectMode: (BackendMode) -> Unit,
     onSetCustomSuPath: (String) -> Unit,
     onSetHomeUri: (PaneSide, VfsUri) -> Unit,
@@ -77,6 +79,7 @@ fun SettingsScreen(
     onToggleAutoCheckUpdates: (Boolean) -> Unit,
     onToggleAutoBackupOnSave: (Boolean) -> Unit,
     onToggleAutoBackupOnRemote: (Boolean) -> Unit,
+    onSelectBackButtonBehavior: (BackButtonBehavior) -> Unit,
     onCheckForUpdates: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -84,6 +87,7 @@ fun SettingsScreen(
     var showAbout by remember { mutableStateOf(false) }
     var pickingHomeForPane by remember { mutableStateOf<PaneSide?>(null) }
     var showSuPathDialog by remember { mutableStateOf(false) }
+    var backBehaviorExpanded by remember { mutableStateOf(false) }
 
     val selectedLabel = backendTitle(selectedMode)
     val selectedDesc = backendDescription(selectedMode)
@@ -252,6 +256,47 @@ fun SettingsScreen(
                 path = rightHomeUri.displayPath(),
                 onClick = { pickingHomeForPane = PaneSide.RIGHT }
             )
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+            Text(
+                text = stringResource(R.string.settings_navigation_section),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+
+            ExposedDropdownMenuBox(
+                expanded = backBehaviorExpanded,
+                onExpandedChange = { backBehaviorExpanded = !backBehaviorExpanded }
+            ) {
+                OutlinedTextField(
+                    value = backBehaviorTitle(backButtonBehavior),
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text(stringResource(R.string.settings_back_behavior_label)) },
+                    trailingIcon = {
+                        ExposedDropdownMenuDefaults.TrailingIcon(expanded = backBehaviorExpanded)
+                    },
+                    modifier = Modifier
+                        .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                        .fillMaxWidth()
+                )
+                ExposedDropdownMenu(
+                    expanded = backBehaviorExpanded,
+                    onDismissRequest = { backBehaviorExpanded = false }
+                ) {
+                    BackButtonBehavior.entries.forEach { behavior ->
+                        DropdownMenuItem(
+                            text = { Text(backBehaviorTitle(behavior)) },
+                            onClick = {
+                                backBehaviorExpanded = false
+                                onSelectBackButtonBehavior(behavior)
+                            }
+                        )
+                    }
+                }
+            }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
@@ -524,6 +569,12 @@ fun SettingsScreen(
             )
         }
     }
+}
+
+@Composable
+private fun backBehaviorTitle(behavior: BackButtonBehavior): String = when (behavior) {
+    BackButtonBehavior.HISTORY_STACK -> stringResource(R.string.settings_back_behavior_history)
+    BackButtonBehavior.PARENT_DIRECTORY -> stringResource(R.string.settings_back_behavior_parent)
 }
 
 @Composable

@@ -400,11 +400,11 @@ fun FreeFileManagerScreen(
                 !drawerState.isOpen &&
                 !uiState.isMultiSelectMode &&
                 !uiState.isFilterVisible &&
-                activePaneState.canGoBack
+                viewModel.canHandleSystemBack()
     ) { events ->
         try {
             events.collect {}
-            viewModel.navigateBack()
+            viewModel.handleSystemBack()
         } catch (_: CancellationException) {
         }
     }
@@ -1832,6 +1832,7 @@ fun FreeFileManagerScreen(
                     isCheckingUpdate = uiState.isCheckingUpdate,
                     autoBackupOnSave = uiState.autoBackupOnSave,
                     autoBackupOnRemote = uiState.autoBackupOnRemote,
+                    backButtonBehavior = uiState.backButtonBehavior,
                     onSelectMode = { viewModel.selectBackendMode(it) },
                     onSetCustomSuPath = { viewModel.setCustomSuPath(it) },
                     onSetHomeUri = { side, uri -> viewModel.setHomeUri(side, uri) },
@@ -1839,6 +1840,7 @@ fun FreeFileManagerScreen(
                     onToggleAutoCheckUpdates = { viewModel.setAutoCheckUpdates(it) },
                     onToggleAutoBackupOnSave = { viewModel.setAutoBackupOnSave(it) },
                     onToggleAutoBackupOnRemote = { viewModel.setAutoBackupOnRemote(it) },
+                    onSelectBackButtonBehavior = { viewModel.setBackButtonBehavior(it) },
                     onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
                     onBack = { viewModel.closeSettings() }
                 )

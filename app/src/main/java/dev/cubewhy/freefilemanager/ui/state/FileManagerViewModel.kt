@@ -173,6 +173,11 @@ data class PendingAppUpdate(
     val release: GitHubRelease
 )
 
+enum class BackButtonBehavior {
+    HISTORY_STACK,
+    PARENT_DIRECTORY
+}
+
 data class FileManagerUiState(
     val activePane: PaneSide = PaneSide.LEFT,
     val leftPane: PaneState,
@@ -187,6 +192,7 @@ data class FileManagerUiState(
     val backendMode: BackendMode = BackendMode.NO_ROOT,
     val backendAvailability: Map<BackendMode, Boolean> = emptyMap(),
     val bookmarks: List<Bookmark> = emptyList(),
+    val backButtonBehavior: BackButtonBehavior = BackButtonBehavior.HISTORY_STACK,
     val contextSheet: ContextSheetTarget? = null,
     val dialog: FileDialogState = FileDialogState.None,
     val activeViewer: ActiveViewer? = null,
@@ -352,6 +358,14 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
         initDefaultBookmarks()
 
+        val savedBackBehavior = settingsPrefs.getString(
+            KEY_BACK_BUTTON_BEHAVIOR,
+            BackButtonBehavior.HISTORY_STACK.name
+        ).let { raw ->
+            runCatching { BackButtonBehavior.valueOf(raw ?: "") }
+                .getOrDefault(BackButtonBehavior.HISTORY_STACK)
+        }
+
         _uiState = MutableStateFlow(
             FileManagerUiState(
                 leftPane = PaneState(uri = savedLeftHome, instanceId = 0),
@@ -360,6 +374,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 rightHomeUri = savedRightHome,
                 backendMode = backendManager.currentMode,
                 bookmarks = loadBookmarks(),
+                backButtonBehavior = savedBackBehavior,
                 mountedStorages = mountedStorageStore.load(),
                 externalStorageOrder = loadExternalStorageOrder(),
                 searchHistory = searchHistoryStore.load(),
@@ -387,6 +402,35 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
         if (_uiState.value.autoCheckUpdates) {
             checkForUpdates(manual = false)
+        }
+    }
+
+    fun setBackButtonBehavior(behavior: BackButtonBehavior) {
+        settingsPrefs.edit { putString(KEY_BACK_BUTTON_BEHAVIOR, behavior.name) }
+        _uiState.update { it.copy(backButtonBehavior = behavior) }
+    }
+
+    fun canHandleSystemBack(side: PaneSide = _uiState.value.activePane): Boolean {
+        return when (_uiState.value.backButtonBehavior) {
+            BackButtonBehavior.HISTORY_STACK -> _uiState.value.paneState(side).canGoBack
+            BackButtonBehavior.PARENT_DIRECTORY -> canNavigateUp(side)
+        }
+    }
+
+    fun handleSystemBack(side: PaneSide = _uiState.value.activePane) {
+        when (_uiState.value.backButtonBehavior) {
+            BackButtonBehavior.HISTORY_STACK -> navigateBack(side)
+            BackButtonBehavior.PARENT_DIRECTORY -> {
+                val pane = _uiState.value.paneState(side)
+                val parent = vfsManager.parentOf(pane.uri) ?: return
+                if (pane.backStack.lastOrNull() == parent) {
+                    // Pop history stack directly and restore saved scroll position
+                    navigateBack(side)
+                } else {
+                    // Navigate to parent while still restoring saved scroll position
+                    navigate(side, parent, recordHistory = true, restoreScroll = true)
+                }
+            }
         }
     }
 
@@ -2793,5 +2837,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         private const val KEY_IGNORED_UPDATE_TAG = "ignored_update_tag"
         private const val KEY_AUTO_BACKUP_ON_SAVE = "auto_backup_on_save"
         private const val KEY_AUTO_BACKUP_ON_REMOTE = "auto_backup_on_remote"
+        private const val KEY_BACK_BUTTON_BEHAVIOR = "back_button_behavior"
     }
 }

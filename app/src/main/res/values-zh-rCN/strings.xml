@@ -524,4 +524,8 @@
     <string name="settings_auto_backup_desc">覆盖保存已有文件前，自动在同目录生成 .bak 备份副本。</string>
     <string name="settings_auto_backup_remote_title">在远程文件系统创建 .bak 备份</string>
     <string name="settings_auto_backup_remote_desc">在 SFTP、SMB、FTP、WebDAV 等远程存储中保存文件时也创建 .bak 备份。</string>
+    <string name="settings_navigation_section">导航</string>
+    <string name="settings_back_behavior_label">返回键行为</string>
+    <string name="settings_back_behavior_history">返回历史记录中的上一目录</string>
+    <string name="settings_back_behavior_parent">返回上级目录</string>
 </resources>

@@ -524,4 +524,8 @@
     <string name="settings_auto_backup_desc">Automatically save a copy with a .bak extension before overwriting an existing file.</string>
     <string name="settings_auto_backup_remote_title">Create .bak on remote filesystems</string>
     <string name="settings_auto_backup_remote_desc">Also create .bak backups when saving files on SFTP, SMB, FTP, or WebDAV storage.</string>
+    <string name="settings_navigation_section">Navigation</string>
+    <string name="settings_back_behavior_label">Back button behavior</string>
+    <string name="settings_back_behavior_history">Previous folder in history</string>
+    <string name="settings_back_behavior_parent">Parent directory</string>
 </resources>
