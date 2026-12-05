@@ -76,6 +76,7 @@ import dev.cubewhy.freefilemanager.vfs.remote.RemoteVfsProvider
 import dev.cubewhy.freefilemanager.vfs.remote.SshAuthCancelledException
 import dev.cubewhy.freefilemanager.vfs.remote.SshAuthInteractionManager
 import dev.cubewhy.freefilemanager.viewer.ThumbnailLoader
+import java.io.File
 
 enum class PaneSide {
     LEFT, RIGHT;
@@ -330,6 +331,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             Environment.DIRECTORY_DOWNLOADS
         ).absolutePath
         val savedHome = loadHomeUri(VfsUri.local(storageRoot))
+
+        initDefaultBookmarks()
 
         _uiState = MutableStateFlow(
             FileManagerUiState(
@@ -1547,9 +1550,34 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }.sortedBy { it.label.lowercase() }
     }
 
+    private fun initDefaultBookmarks() {
+        if (bookmarkPrefs.getBoolean("is_default_initialized", false)) return
+
+        val downloadDir =
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+
+        if (downloadDir != null && downloadDir.exists() && downloadDir.isDirectory) {
+            val defaultBookmark = Bookmark(
+                label = downloadDir.name,
+                uri = VfsUri.local(downloadDir.path),
+                isDirectory = true
+            )
+
+            val existing = loadBookmarks()
+            val merged = (existing + defaultBookmark).distinctBy { it.uri.toUriString() }
+
+            saveBookmarks(merged)
+        }
+
+        bookmarkPrefs.edit {
+            putBoolean("is_default_initialized", true)
+        }
+    }
+
     private fun saveBookmarks(list: List<Bookmark>) {
+        val deduped = list.distinctBy { it.uri.toUriString() }
         val arr = org.json.JSONArray()
-        list.forEach { bookmark ->
+        deduped.forEach { bookmark ->
             arr.put(
                 org.json.JSONObject().apply {
                     put("label", bookmark.label)
@@ -1563,6 +1591,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             remove(KEY_BOOKMARKS)
         }
     }
+
     fun showContextSheet(pane: PaneSide, node: VfsNode) {
         if (node.isParentEntry) return
         _uiState.update { it.copy(contextSheet = ContextSheetTarget(pane, node)) }
