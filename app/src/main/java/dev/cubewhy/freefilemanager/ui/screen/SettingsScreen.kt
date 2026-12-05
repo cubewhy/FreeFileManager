@@ -15,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Update
@@ -41,20 +42,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.cubewhy.freefilemanager.R
 import dev.cubewhy.freefilemanager.backend.BackendMode
+import dev.cubewhy.freefilemanager.ui.components.DirectoryPickerDialog
 import dev.cubewhy.freefilemanager.ui.components.PredictiveBackContainer
+import dev.cubewhy.freefilemanager.ui.state.PaneSide
+import dev.cubewhy.freefilemanager.vfs.VfsManager
+import dev.cubewhy.freefilemanager.vfs.VfsUri
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     selectedMode: BackendMode,
     availability: Map<BackendMode, Boolean>,
+    leftHomeUri: VfsUri,
+    rightHomeUri: VfsUri,
+    showHidden: Boolean,
+    vfsManager: VfsManager,
     calculateChecksumRemotely: Boolean,
     autoCheckUpdates: Boolean,
     isCheckingUpdate: Boolean,
     onSelectMode: (BackendMode) -> Unit,
+    onSetHomeUri: (PaneSide, VfsUri) -> Unit,
     onToggleRemoteChecksum: (Boolean) -> Unit,
     onToggleAutoCheckUpdates: (Boolean) -> Unit,
     onCheckForUpdates: () -> Unit,
@@ -62,6 +73,7 @@ fun SettingsScreen(
 ) {
     var expanded by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
+    var pickingHomeForPane by remember { mutableStateOf<PaneSide?>(null) }
 
     val selectedLabel = backendTitle(selectedMode)
     val selectedDesc = backendDescription(selectedMode)
@@ -172,6 +184,27 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+            Text(
+                text = stringResource(R.string.settings_home_section),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+
+            HomeDirectoryRow(
+                title = stringResource(R.string.settings_home_left_pane),
+                path = leftHomeUri.displayPath(),
+                onClick = { pickingHomeForPane = PaneSide.LEFT }
+            )
+
+            HomeDirectoryRow(
+                title = stringResource(R.string.settings_home_right_pane),
+                path = rightHomeUri.displayPath(),
+                onClick = { pickingHomeForPane = PaneSide.RIGHT }
+            )
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
@@ -314,6 +347,62 @@ fun SettingsScreen(
                 AboutScreen(onBack = { showAbout = false })
             }
         }
+
+        pickingHomeForPane?.let { targetPane ->
+            val initialDir = if (targetPane == PaneSide.LEFT) leftHomeUri else rightHomeUri
+            DirectoryPickerDialog(
+                initialDir = initialDir,
+                showHidden = showHidden,
+                vfsManager = vfsManager,
+                requireWritable = false,
+                onDismiss = { pickingHomeForPane = null },
+                onSelect = { selectedUri ->
+                    pickingHomeForPane = null
+                    onSetHomeUri(targetPane, selectedUri)
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeDirectoryRow(
+    title: String,
+    path: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = Icons.Default.Home,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.width(16.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = path,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 

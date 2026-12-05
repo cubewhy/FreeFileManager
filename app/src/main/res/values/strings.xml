@@ -511,4 +511,7 @@
     <string name="cd_video_rotate">Rotate screen</string>
     <string name="cd_video_lock">Lock screen controls</string>
     <string name="cd_video_unlock">Unlock screen controls</string>
+    <string name="settings_home_section">Home Directory</string>
+    <string name="settings_home_left_pane">Left Pane Home</string>
+    <string name="settings_home_right_pane">Right Pane Home</string>
 </resources>

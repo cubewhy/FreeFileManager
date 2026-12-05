@@ -1265,16 +1265,19 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun setCurrentAsHome() {
-        val state = _uiState.value
-        val side = state.activePane
-        val uri = state.paneState(side).uri
+    fun setHomeUri(side: PaneSide, uri: VfsUri) {
         settingsPrefs.edit { putString(homeKeyFor(side), uri.toUriString()) }
         _uiState.update { current ->
             if (side == PaneSide.LEFT) current.copy(leftHomeUri = uri)
             else current.copy(rightHomeUri = uri)
         }
         emitString(R.string.msg_home_updated)
+    }
+
+    fun setCurrentAsHome() {
+        val state = _uiState.value
+        val side = state.activePane
+        setHomeUri(side, state.paneState(side).uri)
     }
 
     fun openSettings() {

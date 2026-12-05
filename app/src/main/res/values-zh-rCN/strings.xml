@@ -511,4 +511,7 @@
     <string name="cd_video_rotate">旋转屏幕</string>
     <string name="cd_video_lock">锁定屏幕控制</string>
     <string name="cd_video_unlock">解锁屏幕控制</string>
+    <string name="settings_home_section">主页目录</string>
+    <string name="settings_home_left_pane">左栏主页</string>
+    <string name="settings_home_right_pane">右栏主页</string>
 </resources>
