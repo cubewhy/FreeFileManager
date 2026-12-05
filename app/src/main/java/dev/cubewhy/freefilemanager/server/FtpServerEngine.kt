@@ -77,6 +77,7 @@ class FtpServerEngine(
             var authenticated = false
             var cwd = "/"
             var renameFromVirtual: String? = null
+            var copyFromVirtual: String? = null
             var restOffset = 0L
             var activeHost: String? = null
             var activePort = -1
@@ -174,6 +175,7 @@ class FtpServerEngine(
                                         " EPSV\r\n" +
                                         " MLST type*;size*;modify*;perm*;\r\n" +
                                         " MLSD\r\n" +
+                                        " SITE COPY\r\n" +
                                         "211 End\r\n"
                             )
                             writer.flush()
@@ -524,6 +526,68 @@ class FtpServerEngine(
                                 else reply(550, "Rename failed")
                             }
 
+                            "SITE" -> {
+                                val siteSpaceIdx = arg.indexOf(' ')
+                                val subCmd = (if (siteSpaceIdx > 0) arg.substring(0, siteSpaceIdx) else arg)
+                                    .trim()
+                                    .uppercase(Locale.US)
+                                val subArg = if (siteSpaceIdx > 0) arg.substring(siteSpaceIdx + 1) else ""
+
+                                when (subCmd) {
+                                    "CPFR" -> {
+                                        if (!guard.permissions.canUpload) {
+                                            copyFromVirtual = null
+                                            reply(550, "Permission denied")
+                                            continue
+                                        }
+                                        if (subArg.isBlank()) {
+                                            copyFromVirtual = null
+                                            reply(501, "Syntax error in parameters")
+                                            continue
+                                        }
+                                        val target = guard.normalizeVirtualPath(cwd, subArg)
+                                        val uri = guard.toVfsUri(target)
+                                        if (uri != null && target != "/" && runCatching { vfsManager.exists(uri) }.getOrDefault(false)) {
+                                            copyFromVirtual = target
+                                            reply(350, "File or directory exists, ready for destination name")
+                                        } else {
+                                            copyFromVirtual = null
+                                            reply(550, "Source not found")
+                                        }
+                                    }
+
+                                    "CPTO" -> {
+                                        if (!guard.permissions.canUpload) {
+                                            copyFromVirtual = null
+                                            reply(550, "Permission denied")
+                                            continue
+                                        }
+                                        val fromVirtual = copyFromVirtual
+                                        copyFromVirtual = null
+                                        if (fromVirtual == null) {
+                                            reply(503, "Use SITE CPFR first")
+                                            continue
+                                        }
+                                        if (subArg.isBlank()) {
+                                            reply(501, "Syntax error in parameters")
+                                            continue
+                                        }
+                                        val toVirtual = guard.normalizeVirtualPath(cwd, subArg)
+                                        if (toVirtual == fromVirtual || toVirtual.startsWith("$fromVirtual/")) {
+                                            reply(550, "Cannot copy into itself")
+                                            continue
+                                        }
+                                        val copied = runCatching {
+                                            copyVirtualRecursive(fromVirtual, toVirtual)
+                                        }.getOrDefault(false)
+                                        if (copied) reply(250, "Copy successful")
+                                        else reply(550, "Copy failed")
+                                    }
+
+                                    else -> reply(502, "SITE command not implemented")
+                                }
+                            }
+
                             else -> reply(502, "Command not implemented")
                         }
                     }
@@ -534,6 +598,41 @@ class FtpServerEngine(
         } finally {
             runCatching { passiveServer?.close() }
             runCatching { socket.close() }
+        }
+    }
+
+    private suspend fun copyVirtualRecursive(srcVirtual: String, dstVirtual: String): Boolean {
+        val srcUri = guard.toVfsUri(srcVirtual) ?: return false
+        val srcNode = vfsManager.stat(srcUri) ?: return false
+        val dstSplit = guard.splitParentAndName(dstVirtual) ?: return false
+        if (!vfsManager.isWritable(dstSplit.first)) return false
+
+        return if (srcNode.isDirectory) {
+            val dstUri = guard.toVfsUri(dstVirtual) ?: return false
+            val dstStat = runCatching { vfsManager.stat(dstUri) }.getOrNull()
+            if (dstStat != null) {
+                if (!dstStat.isDirectory) return false
+            } else {
+                vfsManager.createDirectory(dstSplit.first, dstSplit.second)
+            }
+            val children = guard.listChildren(srcVirtual)
+            if (children != null) {
+                for ((_, name) in children) {
+                    val childSrc = if (srcVirtual == "/") "/$name" else "$srcVirtual/$name"
+                    val childDst = if (dstVirtual == "/") "/$name" else "$dstVirtual/$name"
+                    if (!copyVirtualRecursive(childSrc, childDst)) return false
+                }
+            }
+            true
+        } else {
+            val dstUri = vfsManager.resolve(dstSplit.first, dstSplit.second)
+            vfsManager.openInputStream(srcUri).use { input ->
+                vfsManager.openOutputStream(dstUri).use { output ->
+                    input.copyTo(output, 64 * 1024)
+                    output.flush()
+                }
+            }
+            true
         }
     }
 
