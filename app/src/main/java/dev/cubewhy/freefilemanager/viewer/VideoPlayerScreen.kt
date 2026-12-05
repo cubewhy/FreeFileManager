@@ -18,7 +18,6 @@ import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.os.Build
-import android.graphics.drawable.Icon as AndroidIcon
 import android.util.Rational
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -129,6 +128,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
+import android.graphics.drawable.Icon as AndroidIcon
 
 private const val ACTION_PIP_PLAY_PAUSE = "dev.cubewhy.freefilemanager.viewer.VIDEO_PIP_PLAY_PAUSE"
 private const val ACTION_PIP_PREVIOUS = "dev.cubewhy.freefilemanager.viewer.VIDEO_PIP_PREVIOUS"
@@ -496,9 +496,11 @@ fun VideoPlayerScreen(
                     ACTION_PIP_PREVIOUS -> if (playlist.size > 1) {
                         currentIndex = (currentIndex - 1 + playlist.size) % playlist.size
                     }
+
                     ACTION_PIP_NEXT -> if (playlist.size > 1) {
                         currentIndex = (currentIndex + 1) % playlist.size
                     }
+
                     ACTION_PIP_REWIND -> latestSeekBy(-10_000)
                     ACTION_PIP_FORWARD -> latestSeekBy(10_000)
                 }
@@ -523,7 +525,15 @@ fun VideoPlayerScreen(
         }
     }
 
-    LaunchedEffect(supportsPip, isPlaying, isInPipMode, videoWidth, videoHeight, hasMultipleVideos, activity) {
+    LaunchedEffect(
+        supportsPip,
+        isPlaying,
+        isInPipMode,
+        videoWidth,
+        videoHeight,
+        hasMultipleVideos,
+        activity
+    ) {
         if (!supportsPip || activity == null) return@LaunchedEffect
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ||
             (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPipMode)
@@ -929,7 +939,7 @@ fun VideoPlayerScreen(
             )
         }
 
-// Speed boost indicator pill
+        // Speed boost indicator pill
         AnimatedVisibility(
             visible = isSpeedBoostActive && !isInPipMode,
             enter = fadeIn(),
