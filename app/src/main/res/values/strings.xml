@@ -499,4 +499,6 @@
     <string name="audio_mode_list">List playback</string>
     <string name="audio_mode_repeat_one">Repeat one</string>
     <string name="audio_mode_shuffle">Shuffle</string>
+    <string name="cd_lyrics">Lyrics</string>
+    <string name="audio_no_lyrics">No lyrics found</string>
 </resources>

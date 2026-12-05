@@ -26,6 +26,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -40,6 +41,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -50,6 +54,7 @@ import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -136,7 +141,8 @@ private data class PreparedAudioSession(
     val player: MediaPlayer,
     val info: AudioTrackInfo,
     val durationMs: Int,
-    val tempFile: File?
+    val tempFile: File?,
+    val lyrics: ParsedLyrics?
 )
 
 private val playbackSpeeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
@@ -461,6 +467,7 @@ fun AudioPlayerScreen(
     var isSeeking by remember { mutableStateOf(false) }
     var sliderDraft by remember { mutableFloatStateOf(0f) }
     var showMetadataSheet by remember { mutableStateOf(false) }
+    var showLyrics by remember { mutableStateOf(false) }
 
     var notificationController by remember {
         mutableStateOf<AudioNotificationController?>(null)
@@ -743,6 +750,17 @@ fun AudioPlayerScreen(
                 },
                 actions = {
                     if (session != null) {
+                        IconButton(onClick = { showLyrics = !showLyrics }) {
+                            Icon(
+                                imageVector = Icons.Default.Lyrics,
+                                contentDescription = stringResource(R.string.cd_lyrics),
+                                tint = if (showLyrics) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
                         IconButton(onClick = { showMetadataSheet = true }) {
                             Icon(
                                 imageVector = Icons.Default.Info,
@@ -804,35 +822,46 @@ fun AudioPlayerScreen(
                             .padding(horizontal = horizontalPadding, vertical = verticalPadding),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Surface(
-                            tonalElevation = 4.dp,
-                            shape = RoundedCornerShape(artCornerRadius),
-                            modifier = Modifier.size(albumArtSize)
-                        ) {
-                            if (active.info.albumArt != null) {
-                                Image(
-                                    bitmap = active.info.albumArt.asImageBitmap(),
-                                    contentDescription = active.info.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clip(RoundedCornerShape(artCornerRadius))
-                                )
-                            } else {
-                                Box(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.MusicNote,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(fallbackIconSize)
+                        if (showLyrics) {
+                            AudioLyricsPanel(
+                                lyrics = active.lyrics,
+                                positionMs = displayedPosition.toLong(),
+                                onSeekTo = { targetMs -> seekToTarget(targetMs.toInt()) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(albumArtSize)
+                            )
+                        } else {
+                            Surface(
+                                tonalElevation = 4.dp,
+                                shape = RoundedCornerShape(artCornerRadius),
+                                modifier = Modifier
+                                    .size(albumArtSize)
+                                    .clip(RoundedCornerShape(artCornerRadius))
+                                    .clickable { showLyrics = true }
+                            ) {
+                                if (active.info.albumArt != null) {
+                                    Image(
+                                        bitmap = active.info.albumArt.asImageBitmap(),
+                                        contentDescription = active.info.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
                                     )
+                                } else {
+                                    Box(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.MusicNote,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(fallbackIconSize)
+                                        )
+                                    }
                                 }
                             }
                         }
-
                         Spacer(modifier = Modifier.height(primarySpacer))
 
                         Text(
@@ -1061,6 +1090,101 @@ fun AudioPlayerScreen(
     }
 }
 
+@Composable
+private fun AudioLyricsPanel(
+    lyrics: ParsedLyrics?,
+    positionMs: Long,
+    onSeekTo: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val listState = rememberLazyListState()
+    val activeIndex = remember(lyrics, positionMs) {
+        lyrics?.findActiveLineIndex(positionMs) ?: -1
+    }
+
+    LaunchedEffect(activeIndex, lyrics) {
+        if (lyrics?.isSynced == true && activeIndex >= 0 && !listState.isScrollInProgress) {
+            listState.animateScrollToItem(
+                index = (activeIndex - 1).coerceAtLeast(0)
+            )
+        }
+    }
+
+    Surface(
+        tonalElevation = 2.dp,
+        shape = RoundedCornerShape(16.dp),
+        modifier = modifier
+    ) {
+        if (lyrics == null || lyrics.isEmpty) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = stringResource(R.string.audio_no_lyrics),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                itemsIndexed(lyrics.lines) { index, line ->
+                    val isActive = lyrics.isSynced && index == activeIndex
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .then(
+                                if (lyrics.isSynced) {
+                                    Modifier.clickable { onSeekTo(line.timeMs) }
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = line.text,
+                            style = if (isActive) {
+                                MaterialTheme.typography.titleMedium
+                            } else {
+                                MaterialTheme.typography.bodyMedium
+                            },
+                            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isActive) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            textAlign = TextAlign.Center
+                        )
+                        line.secondaryText?.let { sub ->
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = sub,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isActive) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                                },
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AudioMetadataBottomSheet(
@@ -1189,11 +1313,18 @@ private suspend fun prepareAudioSession(
         durationFallbackMs = durationMs
     )
 
+    val lyrics = LyricsParser.loadLyrics(
+        node = node,
+        sourceFile = sourceFile,
+        vfsManager = vfsManager
+    )
+
     return PreparedAudioSession(
         player = player,
         info = info,
         durationMs = durationMs,
-        tempFile = tempFile
+        tempFile = tempFile,
+        lyrics = lyrics
     )
 }
 

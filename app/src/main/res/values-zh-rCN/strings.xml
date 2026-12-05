@@ -499,4 +499,6 @@
     <string name="audio_mode_list">列表播放</string>
     <string name="audio_mode_repeat_one">单曲循环</string>
     <string name="audio_mode_shuffle">随机播放</string>
+    <string name="cd_lyrics">歌词</string>
+    <string name="audio_no_lyrics">未找到歌词</string>
 </resources>
