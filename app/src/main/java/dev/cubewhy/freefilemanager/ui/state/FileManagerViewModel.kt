@@ -76,6 +76,7 @@ import dev.cubewhy.freefilemanager.vfs.remote.RemoteVfsProvider
 import dev.cubewhy.freefilemanager.vfs.remote.SshAuthCancelledException
 import dev.cubewhy.freefilemanager.vfs.remote.SshAuthInteractionManager
 import dev.cubewhy.freefilemanager.viewer.ThumbnailLoader
+import dev.cubewhy.freefilemanager.viewer.VideoPlayerOpener
 
 enum class PaneSide {
     LEFT, RIGHT;
@@ -309,6 +310,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         fileOpenerRegistry.register(HexViewerOpener)
         fileOpenerRegistry.register(ImageViewerOpener)
         fileOpenerRegistry.register(AudioPlayerOpener)
+        fileOpenerRegistry.register(VideoPlayerOpener)
         fileOpenerRegistry.register(ArchiveOpener(archiveRegistry))
         fileOpenerRegistry.register(
             ApkViewerOpener(
@@ -564,6 +566,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             }
             componentClass.endsWith(".AudioPlayerAlias") -> {
                 openExternalFileWith(dataUri, AudioPlayerOpener)
+                return
+            }
+            componentClass.endsWith(".VideoPlayerAlias") -> {
+                openExternalFileWith(dataUri, VideoPlayerOpener)
                 return
             }
         }

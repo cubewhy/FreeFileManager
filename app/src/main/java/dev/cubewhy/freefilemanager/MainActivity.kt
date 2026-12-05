@@ -42,6 +42,7 @@ import dev.cubewhy.freefilemanager.ui.screen.FreeFileManagerScreen
 import dev.cubewhy.freefilemanager.ui.state.FileManagerViewModel
 import dev.cubewhy.freefilemanager.ui.theme.FreeFileManagerTheme
 import androidx.core.net.toUri
+import dev.cubewhy.freefilemanager.viewer.VideoPipController
 
 class MainActivity : ComponentActivity() {
     private val fileManagerViewModel: FileManagerViewModel by viewModels()
@@ -112,6 +113,11 @@ class MainActivity : ComponentActivity() {
             fileManagerViewModel.locateSharedUri(sharedUri)
         }
         return true
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        VideoPipController.onUserLeaveHint(this)
     }
 }
 

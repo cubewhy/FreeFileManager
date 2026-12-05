@@ -501,4 +501,14 @@
     <string name="audio_mode_shuffle">Shuffle</string>
     <string name="cd_lyrics">Lyrics</string>
     <string name="audio_no_lyrics">No lyrics found</string>
+    <string name="viewer_video">Video Player</string>
+    <string name="video_player_label">FFM Video Player</string>
+    <string name="video_load_failed">Unable to play video file</string>
+    <string name="video_speed_boost_badge">%1$s</string>
+    <string name="video_feedback_play">Play</string>
+    <string name="video_feedback_pause">Pause</string>
+    <string name="cd_video_pip">Picture-in-picture</string>
+    <string name="cd_video_rotate">Rotate screen</string>
+    <string name="cd_video_lock">Lock screen controls</string>
+    <string name="cd_video_unlock">Unlock screen controls</string>
 </resources>

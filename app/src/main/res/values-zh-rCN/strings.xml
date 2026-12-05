@@ -501,4 +501,14 @@
     <string name="audio_mode_shuffle">随机播放</string>
     <string name="cd_lyrics">歌词</string>
     <string name="audio_no_lyrics">未找到歌词</string>
+    <string name="viewer_video">视频播放器</string>
+    <string name="video_player_label">FFM 视频播放器</string>
+    <string name="video_load_failed">无法播放该视频文件</string>
+    <string name="video_speed_boost_badge">%1$s 倍速播放中</string>
+    <string name="video_feedback_play">继续播放</string>
+    <string name="video_feedback_pause">已暂停</string>
+    <string name="cd_video_pip">画中画</string>
+    <string name="cd_video_rotate">旋转屏幕</string>
+    <string name="cd_video_lock">锁定屏幕控制</string>
+    <string name="cd_video_unlock">解锁屏幕控制</string>
 </resources>
