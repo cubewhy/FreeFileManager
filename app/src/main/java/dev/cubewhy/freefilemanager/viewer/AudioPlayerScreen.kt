@@ -91,6 +91,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -961,18 +962,19 @@ fun AudioPlayerScreen(
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            val resources = LocalResources.current
+
                             IconButton(
                                 onClick = {
                                     val nextMode = playbackMode.next()
                                     playbackMode = nextMode
-                                    active.player.isLooping =
-                                        (nextMode == AudioPlaybackMode.REPEAT_ONE)
+                                    active.player.isLooping = (nextMode == AudioPlaybackMode.REPEAT_ONE)
                                     val msgRes = when (nextMode) {
                                         AudioPlaybackMode.LIST -> R.string.audio_mode_list
                                         AudioPlaybackMode.REPEAT_ONE -> R.string.audio_mode_repeat_one
                                         AudioPlaybackMode.SHUFFLE -> R.string.audio_mode_shuffle
                                     }
-                                    onMessage(context.getString(msgRes))
+                                    onMessage(resources.getString(msgRes))
                                 },
                                 modifier = Modifier.requiredSize(secondaryButtonSize)
                             ) {
