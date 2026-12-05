@@ -1893,6 +1893,7 @@ fun FreeFileManagerScreen(
             ) {
                 activeViewer.opener.Content(
                     node = activeViewer.node,
+                    siblings = activeViewer.siblings,
                     vfsManager = viewModel.vfsManager,
                     onClose = { viewModel.closeViewer() },
                     onMessage = { viewModel.emitMessage(it) }

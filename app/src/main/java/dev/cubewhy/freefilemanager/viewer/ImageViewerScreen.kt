@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -53,9 +55,13 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -138,13 +144,24 @@ private data class PreparedImageSource(
 @Composable
 fun ImageViewerScreen(
     node: VfsNode,
+    siblings: List<VfsNode> = emptyList(),
     vfsManager: VfsManager,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val decaySpec = rememberSplineBasedDecay<Float>()
+
+    val pages = remember(node.uri, siblings) {
+        if (siblings.any { it.uri == node.uri }) siblings else listOf(node)
+    }
+    val initialPage = remember(pages, node.uri) {
+        pages.indexOfFirst { it.uri == node.uri }.coerceAtLeast(0)
+    }
+    val pagerState = rememberPagerState(
+        initialPage = initialPage,
+        pageCount = { pages.size }
+    )
 
     val imageLoader = remember(context) {
         ImageLoader.Builder(context)
@@ -159,39 +176,294 @@ fun ImageViewerScreen(
             .build()
     }
 
+    val currentNode = pages.getOrElse(pagerState.currentPage) { node }
+    val preparedByUri = remember { mutableStateMapOf<VfsUri, PreparedImageSource?>() }
+    val currentPrepared = preparedByUri[currentNode.uri]
+
+    var showMetadataSheet by remember { mutableStateOf(false) }
+    var activeScale by remember { mutableFloatStateOf(1f) }
+    var resetZoomToken by remember { mutableIntStateOf(0) }
+    var isDismissDragging by remember { mutableStateOf(false) }
+    var isClosing by remember { mutableStateOf(false) }
+    var viewportHeightPx by remember { mutableFloatStateOf(0f) }
+
+    val dismissYAnim = remember { Animatable(0f) }
+    val dismissThresholdPx = with(density) { 120.dp.toPx() }
+    val dismissFlingVelocityPx = with(density) { 750.dp.toPx() }
+
+    LaunchedEffect(pagerState.currentPage) {
+        activeScale = 1f
+        showMetadataSheet = false
+    }
+
+    val dismissProgress = (-dismissYAnim.value / (dismissThresholdPx * 2.2f)).coerceIn(0f, 1f)
+    val backdropAlpha = (1f - dismissProgress * 0.9f).coerceIn(0f, 1f)
+    val dismissScale = 1f - 0.14f * dismissProgress
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = backdropAlpha))
+    ) {
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(
+                            alpha = (1f - dismissProgress * 1.4f).coerceIn(0f, 1f)
+                        )
+                    ),
+                    modifier = Modifier.graphicsLayer {
+                        alpha = (1f - dismissProgress * 1.4f).coerceIn(0f, 1f)
+                    },
+                    title = {
+                        Column {
+                            Text(
+                                text = currentNode.name,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val meta = currentPrepared?.metadata
+                            val indexPrefix = if (pages.size > 1) {
+                                "${pagerState.currentPage + 1}/${pages.size}"
+                            } else {
+                                ""
+                            }
+                            val dimsText = if (meta != null && meta.width > 0 && meta.height > 0) {
+                                val zoomText = if (activeScale > 1.01f) {
+                                    " · ${(activeScale * 100).roundToInt()}%"
+                                } else {
+                                    ""
+                                }
+                                "${meta.width} × ${meta.height}$zoomText"
+                            } else {
+                                ""
+                            }
+                            val subtitle = listOf(indexPrefix, dimsText)
+                                .filter { it.isNotEmpty() }
+                                .joinToString(" · ")
+                            if (subtitle.isNotEmpty()) {
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onClose) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(R.string.cd_back)
+                            )
+                        }
+                    },
+                    actions = {
+                        if (activeScale > 1.01f) {
+                            IconButton(onClick = { resetZoomToken++ }) {
+                                Icon(
+                                    Icons.Default.CenterFocusStrong,
+                                    contentDescription = stringResource(R.string.cd_reset_zoom)
+                                )
+                            }
+                        }
+                        if (currentPrepared != null) {
+                            IconButton(onClick = { showMetadataSheet = true }) {
+                                Icon(
+                                    Icons.Default.Info,
+                                    contentDescription = stringResource(R.string.cd_image_info)
+                                )
+                            }
+                        }
+                    }
+                )
+            }
+        ) { padding ->
+            HorizontalPager(
+                state = pagerState,
+                beyondViewportPageCount = 1,
+                pageSpacing = 16.dp,
+                userScrollEnabled = pages.size > 1 && activeScale <= 1.02f && !isDismissDragging && !isClosing,
+                key = { pages[it].uri.toUriString() },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .onSizeChanged { viewportHeightPx = it.height.toFloat() }
+            ) { pageIndex ->
+                val pageNode = pages[pageIndex]
+                val isCurrentPage = pagerState.currentPage == pageIndex
+                val isSettledPage = pagerState.settledPage == pageIndex
+
+                ImageViewerPage(
+                    node = pageNode,
+                    vfsManager = vfsManager,
+                    imageLoader = imageLoader,
+                    isCurrentPage = isCurrentPage,
+                    isSettledPage = isSettledPage,
+                    isClosing = isClosing,
+                    dismissY = if (isCurrentPage) dismissYAnim.value else 0f,
+                    dismissScale = if (isCurrentPage) dismissScale else 1f,
+                    resetZoomToken = resetZoomToken,
+                    onPreparedChanged = { src ->
+                        if (src != null) {
+                            preparedByUri[pageNode.uri] = src
+                        } else {
+                            preparedByUri.remove(pageNode.uri)
+                        }
+                    },
+                    onActiveScaleChanged = { scale ->
+                        if (pagerState.currentPage == pageIndex) {
+                            activeScale = scale
+                        }
+                    },
+                    onDismissDragStart = {
+                        isDismissDragging = true
+                        scope.launch { dismissYAnim.stop() }
+                    },
+                    onDismissDragDelta = { deltaY ->
+                        val nextY = (dismissYAnim.value + deltaY).coerceAtMost(0f)
+                        scope.launch { dismissYAnim.snapTo(nextY) }
+                    },
+                    onDismissDragEnd = { velocityY ->
+                        isDismissDragging = false
+                        val shouldDismiss = dismissYAnim.value < -dismissThresholdPx ||
+                                velocityY < -dismissFlingVelocityPx
+                        if (shouldDismiss) {
+                            isClosing = true
+                            scope.launch {
+                                val target = -(viewportHeightPx.coerceAtLeast(800f))
+                                dismissYAnim.animateTo(
+                                    targetValue = target,
+                                    initialVelocity = velocityY.coerceAtMost(-400f),
+                                    animationSpec = tween(200)
+                                )
+                                onClose()
+                            }
+                        } else {
+                            scope.launch {
+                                dismissYAnim.animateTo(
+                                    0f,
+                                    spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMedium
+                                    )
+                                )
+                            }
+                        }
+                    },
+                    onDismissDragCancel = {
+                        isDismissDragging = false
+                        scope.launch { dismissYAnim.snapTo(0f) }
+                    },
+                    onArchivePasswordCancelled = {
+                        if (pagerState.currentPage == pageIndex) {
+                            onClose()
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    if (showMetadataSheet && currentPrepared != null) {
+        ImageMetadataBottomSheet(
+            node = currentNode,
+            metadata = currentPrepared.metadata,
+            onDismiss = { showMetadataSheet = false }
+        )
+    }
+}
+
+@Composable
+private fun ImageViewerPage(
+    node: VfsNode,
+    vfsManager: VfsManager,
+    imageLoader: ImageLoader,
+    isCurrentPage: Boolean,
+    isSettledPage: Boolean,
+    isClosing: Boolean,
+    dismissY: Float,
+    dismissScale: Float,
+    resetZoomToken: Int,
+    onPreparedChanged: (PreparedImageSource?) -> Unit,
+    onActiveScaleChanged: (Float) -> Unit,
+    onDismissDragStart: () -> Unit,
+    onDismissDragDelta: (Float) -> Unit,
+    onDismissDragEnd: (Float) -> Unit,
+    onDismissDragCancel: () -> Unit,
+    onArchivePasswordCancelled: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val decaySpec = rememberSplineBasedDecay<Float>()
+
+    val latestIsClosing by rememberUpdatedState(isClosing)
+    val latestOnActiveScaleChanged by rememberUpdatedState(onActiveScaleChanged)
+
     var prepared by remember(node.uri) { mutableStateOf<PreparedImageSource?>(null) }
     var isLoading by remember(node.uri) { mutableStateOf(true) }
-    var showMetadataSheet by remember(node.uri) { mutableStateOf(false) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
-    var isClosing by remember(node.uri) { mutableStateOf(false) }
 
     val scaleAnim = remember(node.uri) { Animatable(1f) }
     val offsetXAnim = remember(node.uri) { Animatable(0f) }
     val offsetYAnim = remember(node.uri) { Animatable(0f) }
-    val dismissYAnim = remember(node.uri) { Animatable(0f) }
-
-    val dismissThresholdPx = with(density) { 120.dp.toPx() }
-    val dismissFlingVelocityPx = with(density) { 750.dp.toPx() }
 
     LaunchedEffect(node.uri) {
         isLoading = true
         val result = withContext(Dispatchers.IO) {
             runCatching { prepareImageSource(context.cacheDir, node, vfsManager) }
         }
-        result.onSuccess { prepared = it }
-            .onFailure { err ->
-                if (err is ArchivePasswordCancelledException) {
-                    onClose()
-                    return@LaunchedEffect
-                }
-                prepared = null
+        result.onSuccess {
+            prepared = it
+            onPreparedChanged(it)
+        }.onFailure { err ->
+            if (err is ArchivePasswordCancelledException) {
+                onArchivePasswordCancelled()
+                return@LaunchedEffect
             }
+            prepared = null
+            onPreparedChanged(null)
+        }
         isLoading = false
     }
 
     DisposableEffect(node.uri) {
         onDispose {
+            onPreparedChanged(null)
             prepared?.tempFile?.delete()
+        }
+    }
+
+    LaunchedEffect(isCurrentPage, scaleAnim.value) {
+        if (isCurrentPage) {
+            latestOnActiveScaleChanged(scaleAnim.value)
+        }
+    }
+
+    LaunchedEffect(isSettledPage) {
+        if (!isSettledPage && (scaleAnim.value != 1f || offsetXAnim.value != 0f || offsetYAnim.value != 0f)) {
+            offsetXAnim.updateBounds(null, null)
+            offsetYAnim.updateBounds(null, null)
+            scaleAnim.snapTo(1f)
+            offsetXAnim.snapTo(0f)
+            offsetYAnim.snapTo(0f)
+        }
+    }
+
+    LaunchedEffect(resetZoomToken) {
+        if (resetZoomToken > 0 && isCurrentPage && scaleAnim.value > 1.01f) {
+            offsetXAnim.updateBounds(null, null)
+            offsetYAnim.updateBounds(null, null)
+            val spec = spring<Float>(
+                dampingRatio = 0.85f,
+                stiffness = Spring.StiffnessMediumLow
+            )
+            launch { scaleAnim.animateTo(1f, spec) }
+            launch { offsetXAnim.animateTo(0f, spec) }
+            launch { offsetYAnim.animateTo(0f, spec) }
         }
     }
 
@@ -257,398 +529,281 @@ fun ImageViewerScreen(
         return limit + overshoot * 0.32f
     }
 
-    val dismissProgress = (-dismissYAnim.value / (dismissThresholdPx * 2.2f)).coerceIn(0f, 1f)
-    val backdropAlpha = (1f - dismissProgress * 0.9f).coerceIn(0f, 1f)
-    val dismissScale = 1f - 0.14f * dismissProgress
-
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = backdropAlpha))
+            .clipToBounds()
+            .onSizeChanged { containerSize = it },
+        contentAlignment = Alignment.Center
     ) {
-        Scaffold(
-            containerColor = Color.Transparent,
-            topBar = {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(
-                            alpha = (1f - dismissProgress * 1.4f).coerceIn(0f, 1f)
-                        )
-                    ),
-                    modifier = Modifier.graphicsLayer {
-                        alpha = (1f - dismissProgress * 1.4f).coerceIn(0f, 1f)
-                    },
-                    title = {
-                        Column {
-                            Text(
-                                text = node.name,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            val meta = prepared?.metadata
-                            if (meta != null && meta.width > 0 && meta.height > 0) {
-                                val zoomText = if (scaleAnim.value > 1.01f) {
-                                    " · ${(scaleAnim.value * 100).roundToInt()}%"
-                                } else {
-                                    ""
-                                }
-                                Text(
-                                    text = "${meta.width} × ${meta.height}$zoomText",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = onClose) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = stringResource(R.string.cd_back)
-                            )
-                        }
-                    },
-                    actions = {
-                        if (scaleAnim.value > 1.01f) {
-                            IconButton(
-                                onClick = {
+        when {
+            isLoading -> CircularProgressIndicator()
+            prepared != null && painter != null -> {
+                val painterState by painter.state.collectAsState()
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(node.uri, containerSize) {
+                            detectTapGestures(
+                                onDoubleTap = { tapOffset ->
+                                    if (latestIsClosing) return@detectTapGestures
                                     scope.launch {
+                                        offsetXAnim.stop()
+                                        offsetYAnim.stop()
                                         offsetXAnim.updateBounds(null, null)
                                         offsetYAnim.updateBounds(null, null)
                                         val spec = spring<Float>(
                                             dampingRatio = 0.85f,
                                             stiffness = Spring.StiffnessMediumLow
                                         )
-                                        launch { scaleAnim.animateTo(1f, spec) }
-                                        launch { offsetXAnim.animateTo(0f, spec) }
-                                        launch { offsetYAnim.animateTo(0f, spec) }
+                                        if (scaleAnim.value > 1.05f) {
+                                            launch { scaleAnim.animateTo(1f, spec) }
+                                            launch { offsetXAnim.animateTo(0f, spec) }
+                                            launch { offsetYAnim.animateTo(0f, spec) }
+                                        } else {
+                                            val targetScale = 2.5f
+                                            val center = Offset(
+                                                containerSize.width / 2f,
+                                                containerSize.height / 2f
+                                            )
+                                            val desired = (center - tapOffset) * (targetScale - 1f)
+                                            val (maxX, maxY) = maxBoundsForScale(targetScale)
+                                            launch { scaleAnim.animateTo(targetScale, spec) }
+                                            launch {
+                                                offsetXAnim.animateTo(
+                                                    desired.x.coerceIn(-maxX, maxX),
+                                                    spec
+                                                )
+                                            }
+                                            launch {
+                                                offsetYAnim.animateTo(
+                                                    desired.y.coerceIn(-maxY, maxY),
+                                                    spec
+                                                )
+                                            }
+                                        }
                                     }
                                 }
-                            ) {
-                                Icon(
-                                    Icons.Default.CenterFocusStrong,
-                                    contentDescription = stringResource(R.string.cd_reset_zoom)
-                                )
-                            }
+                            )
                         }
-                        if (prepared != null) {
-                            IconButton(onClick = { showMetadataSheet = true }) {
-                                Icon(
-                                    Icons.Default.Info,
-                                    contentDescription = stringResource(R.string.cd_image_info)
-                                )
-                            }
-                        }
-                    }
-                )
-            }
-        ) { padding ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .clipToBounds()
-                    .onSizeChanged { containerSize = it },
-                contentAlignment = Alignment.Center
-            ) {
-                when {
-                    isLoading -> CircularProgressIndicator()
-                    prepared != null && painter != null -> {
-                        val painterState by painter.state.collectAsState()
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .pointerInput(node.uri, containerSize) {
-                                    detectTapGestures(
-                                        onDoubleTap = { tapOffset ->
-                                            if (isClosing) return@detectTapGestures
-                                            scope.launch {
-                                                offsetXAnim.stop()
-                                                offsetYAnim.stop()
-                                                offsetXAnim.updateBounds(null, null)
-                                                offsetYAnim.updateBounds(null, null)
-                                                val spec = spring<Float>(
-                                                    dampingRatio = 0.85f,
-                                                    stiffness = Spring.StiffnessMediumLow
-                                                )
-                                                if (scaleAnim.value > 1.05f) {
-                                                    launch { scaleAnim.animateTo(1f, spec) }
-                                                    launch { offsetXAnim.animateTo(0f, spec) }
-                                                    launch { offsetYAnim.animateTo(0f, spec) }
-                                                } else {
-                                                    val targetScale = 2.5f
-                                                    val center = Offset(
-                                                        containerSize.width / 2f,
-                                                        containerSize.height / 2f
-                                                    )
-                                                    val desired = (center - tapOffset) * (targetScale - 1f)
-                                                    val (maxX, maxY) = maxBoundsForScale(targetScale)
-                                                    launch { scaleAnim.animateTo(targetScale, spec) }
-                                                    launch {
-                                                        offsetXAnim.animateTo(
-                                                            desired.x.coerceIn(-maxX, maxX),
-                                                            spec
-                                                        )
-                                                    }
-                                                    launch {
-                                                        offsetYAnim.animateTo(
-                                                            desired.y.coerceIn(-maxY, maxY),
-                                                            spec
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    )
+                        .pointerInput(node.uri, containerSize) {
+                            val touchSlop = viewConfiguration.touchSlop
+                            awaitEachGesture {
+                                val firstDown = awaitFirstDown(requireUnconsumed = false)
+                                if (latestIsClosing) return@awaitEachGesture
+
+                                scope.launch {
+                                    scaleAnim.stop()
+                                    offsetXAnim.stop()
+                                    offsetYAnim.stop()
                                 }
-                                .pointerInput(node.uri, containerSize) {
-                                    val touchSlop = viewConfiguration.touchSlop
-                                    awaitEachGesture {
-                                        val firstDown = awaitFirstDown(requireUnconsumed = false)
-                                        if (isClosing) return@awaitEachGesture
+                                offsetXAnim.updateBounds(null, null)
+                                offsetYAnim.updateBounds(null, null)
 
-                                        scope.launch {
-                                            scaleAnim.stop()
-                                            offsetXAnim.stop()
-                                            offsetYAnim.stop()
-                                            dismissYAnim.stop()
+                                val velocityTracker = VelocityTracker()
+                                velocityTracker.addPosition(firstDown.uptimeMillis, firstDown.position)
+
+                                var gestureStarted = false
+                                var isDismissSwipe = false
+                                var hadMultiTouch = false
+                                var totalDrag = Offset.Zero
+                                var accumulatedZoom = 1f
+
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val pressedChanges = event.changes.filter { it.pressed }
+                                    if (pressedChanges.isEmpty()) break
+
+                                    // 若 HorizontalPager 已接管横向滑动，则退出本页手势监听
+                                    if (!gestureStarted && pressedChanges.any { it.isConsumed }) {
+                                        break
+                                    }
+
+                                    val zoomChange = event.calculateZoom()
+                                    val panChange = event.calculatePan()
+                                    val centroid = event.calculateCentroid(useCurrent = true)
+                                    val pointerCount = pressedChanges.size
+
+                                    if (pointerCount > 1) {
+                                        hadMultiTouch = true
+                                        if (isDismissSwipe) {
+                                            isDismissSwipe = false
+                                            onDismissDragCancel()
                                         }
-                                        offsetXAnim.updateBounds(null, null)
-                                        offsetYAnim.updateBounds(null, null)
+                                    } else {
+                                        val single = pressedChanges.first()
+                                        velocityTracker.addPosition(single.uptimeMillis, single.position)
+                                    }
 
-                                        val velocityTracker = VelocityTracker()
-                                        velocityTracker.addPosition(firstDown.uptimeMillis, firstDown.position)
-
-                                        var gestureStarted = false
-                                        var isDismissSwipe = false
-                                        var hadMultiTouch = false
-                                        var totalDrag = Offset.Zero
-                                        var accumulatedZoom = 1f
-
-                                        while (true) {
-                                            val event = awaitPointerEvent()
-                                            val pressedChanges = event.changes.filter { it.pressed }
-                                            if (pressedChanges.isEmpty()) break
-
-                                            val zoomChange = event.calculateZoom()
-                                            val panChange = event.calculatePan()
-                                            val centroid = event.calculateCentroid(useCurrent = true)
-                                            val pointerCount = pressedChanges.size
-
-                                            if (pointerCount > 1) {
-                                                hadMultiTouch = true
-                                                if (isDismissSwipe) {
-                                                    isDismissSwipe = false
-                                                    scope.launch { dismissYAnim.snapTo(0f) }
+                                    if (!gestureStarted) {
+                                        totalDrag += panChange
+                                        accumulatedZoom *= zoomChange
+                                        val zoomDelta = abs(1f - accumulatedZoom)
+                                        if (pointerCount > 1 || zoomDelta > 0.03f) {
+                                            gestureStarted = true
+                                        } else if (totalDrag.getDistance() > touchSlop) {
+                                            if (scaleAnim.value <= 1.02f) {
+                                                if (totalDrag.y < -touchSlop && abs(totalDrag.y) > abs(totalDrag.x) * 1.15f) {
+                                                    gestureStarted = true
+                                                    isDismissSwipe = true
+                                                    onDismissDragStart()
                                                 }
                                             } else {
-                                                val single = pressedChanges.first()
-                                                velocityTracker.addPosition(single.uptimeMillis, single.position)
-                                            }
-
-                                            if (!gestureStarted) {
-                                                totalDrag += panChange
-                                                accumulatedZoom *= zoomChange
-                                                val zoomDelta = abs(1f - accumulatedZoom)
-                                                if (pointerCount > 1 || zoomDelta > 0.03f) {
-                                                    gestureStarted = true
-                                                } else if (totalDrag.getDistance() > touchSlop) {
-                                                    if (scaleAnim.value <= 1.02f) {
-                                                        if (totalDrag.y < -touchSlop && abs(totalDrag.y) > abs(totalDrag.x) * 1.15f) {
-                                                            gestureStarted = true
-                                                            isDismissSwipe = true
-                                                        }
-                                                    } else {
-                                                        gestureStarted = true
-                                                    }
-                                                }
-                                            }
-
-                                            if (gestureStarted) {
-                                                pressedChanges.forEach { it.consume() }
-
-                                                if (isDismissSwipe) {
-                                                    val nextY = (dismissYAnim.value + panChange.y).coerceAtMost(0f)
-                                                    scope.launch { dismissYAnim.snapTo(nextY) }
-                                                } else {
-                                                    val oldScale = scaleAnim.value
-                                                    val newScale = (oldScale * zoomChange).coerceIn(0.75f, 10f)
-                                                    val center = Offset(
-                                                        containerSize.width / 2f,
-                                                        containerSize.height / 2f
-                                                    )
-                                                    val scaleRatio = if (oldScale > 0f) newScale / oldScale else 1f
-                                                    val currentOffset = Offset(offsetXAnim.value, offsetYAnim.value)
-                                                    val centroidShift = if (pointerCount > 1 && centroid != Offset.Unspecified) {
-                                                        (centroid - center - currentOffset) * (1f - scaleRatio)
-                                                    } else {
-                                                        Offset.Zero
-                                                    }
-                                                    val rawNext = currentOffset + panChange + centroidShift
-                                                    val (maxX, maxY) = maxBoundsForScale(newScale.coerceAtLeast(1f))
-                                                    val dampedX = applyRubberBand(rawNext.x, maxX)
-                                                    val dampedY = applyRubberBand(rawNext.y, maxY)
-
-                                                    scope.launch {
-                                                        scaleAnim.snapTo(newScale)
-                                                        offsetXAnim.snapTo(dampedX)
-                                                        offsetYAnim.snapTo(dampedY)
-                                                    }
-                                                }
+                                                gestureStarted = true
                                             }
                                         }
+                                    }
 
-                                        if (!gestureStarted) return@awaitEachGesture
+                                    if (gestureStarted) {
+                                        pressedChanges.forEach { it.consume() }
 
                                         if (isDismissSwipe) {
-                                            val vel = velocityTracker.calculateVelocity()
-                                            val shouldDismiss = dismissYAnim.value < -dismissThresholdPx ||
-                                                    vel.y < -dismissFlingVelocityPx
-                                            if (shouldDismiss) {
-                                                isClosing = true
-                                                scope.launch {
-                                                    val target = -(containerSize.height.toFloat().coerceAtLeast(800f))
-                                                    dismissYAnim.animateTo(
-                                                        targetValue = target,
-                                                        initialVelocity = vel.y.coerceAtMost(-400f),
-                                                        animationSpec = tween(200)
-                                                    )
-                                                    onClose()
-                                                }
-                                            } else {
-                                                scope.launch {
-                                                    dismissYAnim.animateTo(
-                                                        0f,
-                                                        spring(
-                                                            dampingRatio = Spring.DampingRatioNoBouncy,
-                                                            stiffness = Spring.StiffnessMedium
-                                                        )
-                                                    )
-                                                }
-                                            }
+                                            onDismissDragDelta(panChange.y)
                                         } else {
-                                            val clampedScale = scaleAnim.value.coerceIn(1f, 8f)
-                                            val (maxX, maxY) = maxBoundsForScale(clampedScale)
-                                            val bounceSpring = spring<Float>(
-                                                dampingRatio = 0.82f,
-                                                stiffness = Spring.StiffnessMediumLow
+                                            val oldScale = scaleAnim.value
+                                            val newScale = (oldScale * zoomChange).coerceIn(0.75f, 10f)
+                                            val center = Offset(
+                                                containerSize.width / 2f,
+                                                containerSize.height / 2f
                                             )
-
-                                            if (clampedScale != scaleAnim.value) {
-                                                scope.launch { scaleAnim.animateTo(clampedScale, bounceSpring) }
-                                            }
-
-                                            if (clampedScale <= 1.01f) {
-                                                scope.launch {
-                                                    launch { offsetXAnim.animateTo(0f, bounceSpring) }
-                                                    launch { offsetYAnim.animateTo(0f, bounceSpring) }
-                                                }
-                                            } else if (hadMultiTouch) {
-                                                scope.launch {
-                                                    launch {
-                                                        offsetXAnim.animateTo(
-                                                            offsetXAnim.value.coerceIn(-maxX, maxX),
-                                                            bounceSpring
-                                                        )
-                                                    }
-                                                    launch {
-                                                        offsetYAnim.animateTo(
-                                                            offsetYAnim.value.coerceIn(-maxY, maxY),
-                                                            bounceSpring
-                                                        )
-                                                    }
-                                                }
+                                            val scaleRatio = if (oldScale > 0f) newScale / oldScale else 1f
+                                            val currentOffset = Offset(offsetXAnim.value, offsetYAnim.value)
+                                            val centroidShift = if (pointerCount > 1 && centroid != Offset.Unspecified) {
+                                                (centroid - center - currentOffset) * (1f - scaleRatio)
                                             } else {
-                                                val vel = velocityTracker.calculateVelocity()
-                                                scope.launch {
-                                                    launch {
-                                                        if (offsetXAnim.value < -maxX || offsetXAnim.value > maxX) {
-                                                            offsetXAnim.animateTo(
-                                                                offsetXAnim.value.coerceIn(-maxX, maxX),
-                                                                bounceSpring
-                                                            )
-                                                        } else if (maxX > 0f && abs(vel.x) > 50f) {
-                                                            offsetXAnim.updateBounds(-maxX, maxX)
-                                                            offsetXAnim.animateDecay(vel.x, decaySpec)
-                                                            offsetXAnim.updateBounds(null, null)
-                                                        }
-                                                    }
-                                                    launch {
-                                                        if (offsetYAnim.value < -maxY || offsetYAnim.value > maxY) {
-                                                            offsetYAnim.animateTo(
-                                                                offsetYAnim.value.coerceIn(-maxY, maxY),
-                                                                bounceSpring
-                                                            )
-                                                        } else if (maxY > 0f && abs(vel.y) > 50f) {
-                                                            offsetYAnim.updateBounds(-maxY, maxY)
-                                                            offsetYAnim.animateDecay(vel.y, decaySpec)
-                                                            offsetYAnim.updateBounds(null, null)
-                                                        }
-                                                    }
+                                                Offset.Zero
+                                            }
+                                            val rawNext = currentOffset + panChange + centroidShift
+                                            val (maxX, maxY) = maxBoundsForScale(newScale.coerceAtLeast(1f))
+                                            val dampedX = applyRubberBand(rawNext.x, maxX)
+                                            val dampedY = applyRubberBand(rawNext.y, maxY)
+
+                                            scope.launch {
+                                                scaleAnim.snapTo(newScale)
+                                                offsetXAnim.snapTo(dampedX)
+                                                offsetYAnim.snapTo(dampedY)
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (!gestureStarted) return@awaitEachGesture
+
+                                if (isDismissSwipe) {
+                                    val vel = velocityTracker.calculateVelocity()
+                                    onDismissDragEnd(vel.y)
+                                } else {
+                                    val clampedScale = scaleAnim.value.coerceIn(1f, 8f)
+                                    val (maxX, maxY) = maxBoundsForScale(clampedScale)
+                                    val bounceSpring = spring<Float>(
+                                        dampingRatio = 0.82f,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+
+                                    if (clampedScale != scaleAnim.value) {
+                                        scope.launch { scaleAnim.animateTo(clampedScale, bounceSpring) }
+                                    }
+
+                                    if (clampedScale <= 1.01f) {
+                                        scope.launch {
+                                            launch { offsetXAnim.animateTo(0f, bounceSpring) }
+                                            launch { offsetYAnim.animateTo(0f, bounceSpring) }
+                                        }
+                                    } else if (hadMultiTouch) {
+                                        scope.launch {
+                                            launch {
+                                                offsetXAnim.animateTo(
+                                                    offsetXAnim.value.coerceIn(-maxX, maxX),
+                                                    bounceSpring
+                                                )
+                                            }
+                                            launch {
+                                                offsetYAnim.animateTo(
+                                                    offsetYAnim.value.coerceIn(-maxY, maxY),
+                                                    bounceSpring
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        val vel = velocityTracker.calculateVelocity()
+                                        scope.launch {
+                                            launch {
+                                                if (offsetXAnim.value < -maxX || offsetXAnim.value > maxX) {
+                                                    offsetXAnim.animateTo(
+                                                        offsetXAnim.value.coerceIn(-maxX, maxX),
+                                                        bounceSpring
+                                                    )
+                                                } else if (maxX > 0f && abs(vel.x) > 50f) {
+                                                    offsetXAnim.updateBounds(-maxX, maxX)
+                                                    offsetXAnim.animateDecay(vel.x, decaySpec)
+                                                    offsetXAnim.updateBounds(null, null)
+                                                }
+                                            }
+                                            launch {
+                                                if (offsetYAnim.value < -maxY || offsetYAnim.value > maxY) {
+                                                    offsetYAnim.animateTo(
+                                                        offsetYAnim.value.coerceIn(-maxY, maxY),
+                                                        bounceSpring
+                                                    )
+                                                } else if (maxY > 0f && abs(vel.y) > 50f) {
+                                                    offsetYAnim.updateBounds(-maxY, maxY)
+                                                    offsetYAnim.animateDecay(vel.y, decaySpec)
+                                                    offsetYAnim.updateBounds(null, null)
                                                 }
                                             }
                                         }
                                     }
                                 }
-                                .pointerInput(node.uri, containerSize) {
-                                    awaitPointerEventScope {
-                                        while (true) {
-                                            val event = awaitPointerEvent()
-                                            if (event.type == PointerEventType.Scroll) {
-                                                val deltaY = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
-                                                if (deltaY != 0f) {
-                                                    val factor = if (deltaY < 0f) 1.15f else (1f / 1.15f)
-                                                    val newScale = (scaleAnim.value * factor).coerceIn(1f, 8f)
-                                                    val (maxX, maxY) = maxBoundsForScale(newScale)
-                                                    scope.launch {
-                                                        offsetXAnim.updateBounds(null, null)
-                                                        offsetYAnim.updateBounds(null, null)
-                                                        scaleAnim.snapTo(newScale)
-                                                        offsetXAnim.snapTo(offsetXAnim.value.coerceIn(-maxX, maxX))
-                                                        offsetYAnim.snapTo(offsetYAnim.value.coerceIn(-maxY, maxY))
-                                                    }
-                                                }
+                            }
+                        }
+                        .pointerInput(node.uri, containerSize) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    if (event.type == PointerEventType.Scroll) {
+                                        val deltaY = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
+                                        if (deltaY != 0f) {
+                                            val factor = if (deltaY < 0f) 1.15f else (1f / 1.15f)
+                                            val newScale = (scaleAnim.value * factor).coerceIn(1f, 8f)
+                                            val (maxX, maxY) = maxBoundsForScale(newScale)
+                                            scope.launch {
+                                                offsetXAnim.updateBounds(null, null)
+                                                offsetYAnim.updateBounds(null, null)
+                                                scaleAnim.snapTo(newScale)
+                                                offsetXAnim.snapTo(offsetXAnim.value.coerceIn(-maxX, maxX))
+                                                offsetYAnim.snapTo(offsetYAnim.value.coerceIn(-maxY, maxY))
                                             }
                                         }
                                     }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Image(
-                                painter = painter,
-                                contentDescription = node.name,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        val effectiveScale = scaleAnim.value * dismissScale
-                                        scaleX = effectiveScale
-                                        scaleY = effectiveScale
-                                        translationX = offsetXAnim.value
-                                        translationY = offsetYAnim.value + dismissYAnim.value
-                                    }
-                            )
-
-                            if (painterState is AsyncImagePainter.State.Loading) {
-                                CircularProgressIndicator()
-                            } else if (painterState is AsyncImagePainter.State.Error) {
-                                Text(text = stringResource(R.string.msg_image_decode_failed))
+                                }
                             }
-                        }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        painter = painter,
+                        contentDescription = node.name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val effectiveScale = scaleAnim.value * dismissScale
+                                scaleX = effectiveScale
+                                scaleY = effectiveScale
+                                translationX = offsetXAnim.value
+                                translationY = offsetYAnim.value + dismissY
+                            }
+                    )
+
+                    if (painterState is AsyncImagePainter.State.Loading) {
+                        CircularProgressIndicator()
+                    } else if (painterState is AsyncImagePainter.State.Error) {
+                        Text(text = stringResource(R.string.msg_image_decode_failed))
                     }
-                    else -> Text(text = stringResource(R.string.msg_image_decode_failed))
                 }
             }
+            else -> Text(text = stringResource(R.string.msg_image_decode_failed))
         }
-    }
-
-    if (showMetadataSheet && prepared != null) {
-        ImageMetadataBottomSheet(
-            node = node,
-            metadata = prepared!!.metadata,
-            onDismiss = { showMetadataSheet = false }
-        )
     }
 }
 
@@ -1014,8 +1169,26 @@ object ImageViewerOpener : ViewerOpener {
         onClose: () -> Unit,
         onMessage: (String) -> Unit
     ) {
+        Content(
+            node = node,
+            siblings = emptyList(),
+            vfsManager = vfsManager,
+            onClose = onClose,
+            onMessage = onMessage
+        )
+    }
+
+    @Composable
+    override fun Content(
+        node: VfsNode,
+        siblings: List<VfsNode>,
+        vfsManager: VfsManager,
+        onClose: () -> Unit,
+        onMessage: (String) -> Unit
+    ) {
         ImageViewerScreen(
             node = node,
+            siblings = siblings,
             vfsManager = vfsManager,
             onClose = onClose
         )

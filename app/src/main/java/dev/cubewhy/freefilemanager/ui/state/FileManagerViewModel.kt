@@ -121,7 +121,8 @@ data class PaneState(
 
 data class ActiveViewer(
     val node: VfsNode,
-    val opener: ViewerOpener
+    val opener: ViewerOpener,
+    val siblings: List<VfsNode> = emptyList()
 )
 
 data class ContextSheetTarget(
@@ -2157,11 +2158,23 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 navigate(side, opener.targetUri(node))
             }
             is TextEditorFileOpener -> textEditorSession.openFile(node)
-            is ViewerOpener -> _uiState.update {
-                it.copy(activeViewer = ActiveViewer(node, opener))
+            is ViewerOpener -> {
+                val paneEntries = _uiState.value.displayedPaneState(side).entries
+                val siblings = if (paneEntries.any { it.uri == node.uri }) {
+                    paneEntries.filter {
+                        !it.isDirectory && !it.isParentEntry && !it.isBrokenSymlink &&
+                                (it.uri == node.uri || opener.matches(it))
+                    }
+                } else {
+                    listOf(node)
+                }
+                _uiState.update {
+                    it.copy(activeViewer = ActiveViewer(node, opener, siblings))
+                }
             }
         }
     }
+
     fun closeViewer() {
         _uiState.update { it.copy(activeViewer = null) }
         refreshAll(showSpinner = false)

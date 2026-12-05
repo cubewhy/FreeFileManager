@@ -50,6 +50,17 @@ interface ViewerOpener : FileOpener {
         onClose: () -> Unit,
         onMessage: (String) -> Unit
     )
+
+    @Composable
+    fun Content(
+        node: VfsNode,
+        siblings: List<VfsNode>,
+        vfsManager: VfsManager,
+        onClose: () -> Unit,
+        onMessage: (String) -> Unit
+    ) {
+        Content(node, vfsManager, onClose, onMessage)
+    }
 }
 
 interface NavigationOpener : FileOpener {
