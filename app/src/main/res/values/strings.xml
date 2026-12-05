@@ -519,4 +519,9 @@
     <string name="settings_custom_su_path_label">su binary path</string>
     <string name="settings_custom_su_path_hint">e.g. /data/adb/ap/bin/su</string>
     <string name="settings_custom_su_path_desc">Leave empty to auto-detect su. If a root shell is already active, restart the app for changes to take full effect.</string>
+    <string name="settings_backup_section">Backup</string>
+    <string name="settings_auto_backup_title">Create .bak backup on save</string>
+    <string name="settings_auto_backup_desc">Automatically save a copy with a .bak extension before overwriting an existing file.</string>
+    <string name="settings_auto_backup_remote_title">Create .bak on remote filesystems</string>
+    <string name="settings_auto_backup_remote_desc">Also create .bak backups when saving files on SFTP, SMB, FTP, or WebDAV storage.</string>
 </resources>

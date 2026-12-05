@@ -7,6 +7,11 @@ import kotlinx.coroutines.withContext
 import java.io.InputStream
 import java.io.OutputStream
 
+data class AutoBackupPolicy(
+    val enabled: Boolean = false,
+    val includeRemote: Boolean = false
+)
+
 interface VfsProvider {
     val scheme: String
     fun isWritable(uri: VfsUri): Boolean
@@ -56,6 +61,9 @@ interface VfsProvider {
 class VfsManager {
     private val providers = mutableMapOf<String, VfsProvider>()
 
+    @Volatile
+    var autoBackupPolicy: AutoBackupPolicy = AutoBackupPolicy()
+
     fun register(provider: VfsProvider) {
         providers[provider.scheme] = provider
     }
@@ -73,7 +81,41 @@ class VfsManager {
 
     suspend fun openInputStream(uri: VfsUri): InputStream = providerFor(uri).openInputStream(uri)
 
-    suspend fun openOutputStream(uri: VfsUri): OutputStream = providerFor(uri).openOutputStream(uri)
+    suspend fun openOutputStream(uri: VfsUri): OutputStream {
+        createBackupIfNeeded(uri)
+        return providerFor(uri).openOutputStream(uri)
+    }
+
+    private suspend fun createBackupIfNeeded(uri: VfsUri) = withContext(Dispatchers.IO) {
+        val policy = autoBackupPolicy
+        if (!policy.enabled) return@withContext
+        if (uri.scheme == VfsUri.SCHEME_REMOTE && !policy.includeRemote) return@withContext
+        if (uri.scheme == VfsUri.SCHEME_ARCHIVE) return@withContext
+
+        val provider = providerFor(uri)
+        if (!provider.isWritable(uri)) return@withContext
+
+        val parent = provider.parentOf(uri) ?: return@withContext
+        val fileName = runCatching { provider.stat(uri)?.name }.getOrNull()
+            ?: uri.displayPath().trimEnd('/').substringAfterLast('/')
+        if (fileName.isBlank() || fileName.endsWith(".bak", ignoreCase = true)) return@withContext
+
+        val exists = runCatching { provider.exists(uri) }.getOrDefault(false)
+        if (!exists) return@withContext
+
+        val backupName = "$fileName.bak"
+        val backupUri = provider.resolve(parent, backupName)
+
+        runCatching {
+            if (!provider.copyDirect(uri, parent, backupName, recursive = false)) {
+                provider.openInputStream(uri).use { input ->
+                    provider.openOutputStream(backupUri).use { output ->
+                        input.copyTo(output, 64 * 1024)
+                    }
+                }
+            }
+        }
+    }
 
     suspend fun createFile(parent: VfsUri, name: String): VfsUri =
         providerFor(parent).createFile(parent, name)

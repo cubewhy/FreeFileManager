@@ -209,7 +209,9 @@ data class FileManagerUiState(
     val isCheckingUpdate: Boolean = false,
     val pendingUpdate: PendingAppUpdate? = null,
     val showServer: Boolean = false,
-    val customSuPath: String = ""
+    val customSuPath: String = "",
+    val autoBackupOnSave: Boolean = false,
+    val autoBackupOnRemote: Boolean = false
 ) {
     val orderedExternalStorages: List<ExternalStorageEntry>
         get() {
@@ -301,6 +303,13 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     private val mountedStorageStore = MountedStorageStore(application)
 
     init {
+        val autoBackupOnSave = settingsPrefs.getBoolean(KEY_AUTO_BACKUP_ON_SAVE, false)
+        val autoBackupOnRemote = settingsPrefs.getBoolean(KEY_AUTO_BACKUP_ON_REMOTE, false)
+        vfsManager.autoBackupPolicy = dev.cubewhy.freefilemanager.vfs.AutoBackupPolicy(
+            enabled = autoBackupOnSave,
+            includeRemote = autoBackupOnRemote
+        )
+
         vfsManager.register(LocalVfsProvider(backendManager))
         vfsManager.register(ArchiveVfsProvider(vfsManager, archiveRegistry, application.cacheDir))
         vfsManager.register(SafVfsProvider(application))
@@ -359,6 +368,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 calculateChecksumRemotely = settingsPrefs.getBoolean(KEY_REMOTE_CHECKSUM, true),
                 autoCheckUpdates = settingsPrefs.getBoolean(KEY_AUTO_CHECK_UPDATES, true),
                 customSuPath = backendManager.customSuPath,
+                autoBackupOnSave = autoBackupOnSave,
+                autoBackupOnRemote = autoBackupOnRemote,
             )
         )
         uiState = _uiState.asStateFlow()
@@ -377,6 +388,18 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         if (_uiState.value.autoCheckUpdates) {
             checkForUpdates(manual = false)
         }
+    }
+
+    fun setAutoBackupOnSave(enabled: Boolean) {
+        settingsPrefs.edit { putBoolean(KEY_AUTO_BACKUP_ON_SAVE, enabled) }
+        _uiState.update { it.copy(autoBackupOnSave = enabled) }
+        vfsManager.autoBackupPolicy = vfsManager.autoBackupPolicy.copy(enabled = enabled)
+    }
+
+    fun setAutoBackupOnRemote(enabled: Boolean) {
+        settingsPrefs.edit { putBoolean(KEY_AUTO_BACKUP_ON_REMOTE, enabled) }
+        _uiState.update { it.copy(autoBackupOnRemote = enabled) }
+        vfsManager.autoBackupPolicy = vfsManager.autoBackupPolicy.copy(includeRemote = enabled)
     }
 
     fun openServer() {
@@ -2768,5 +2791,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         private const val KEY_EXTERNAL_STORAGE_ORDER = "external_storage_order_v1"
         private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
         private const val KEY_IGNORED_UPDATE_TAG = "ignored_update_tag"
+        private const val KEY_AUTO_BACKUP_ON_SAVE = "auto_backup_on_save"
+        private const val KEY_AUTO_BACKUP_ON_REMOTE = "auto_backup_on_remote"
     }
 }

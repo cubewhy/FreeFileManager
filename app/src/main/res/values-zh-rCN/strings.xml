@@ -519,4 +519,9 @@
     <string name="settings_custom_su_path_label">su 可执行文件路径</string>
     <string name="settings_custom_su_path_hint">例如 /data/adb/ap/bin/su</string>
     <string name="settings_custom_su_path_desc">留空则自动识别 su。若当前已建立 Root 会话，修改后可能需要重启应用才能完全生效。</string>
+    <string name="settings_backup_section">自动备份</string>
+    <string name="settings_auto_backup_title">保存时自动创建 .bak 备份</string>
+    <string name="settings_auto_backup_desc">覆盖保存已有文件前，自动在同目录生成 .bak 备份副本。</string>
+    <string name="settings_auto_backup_remote_title">在远程文件系统创建 .bak 备份</string>
+    <string name="settings_auto_backup_remote_desc">在 SFTP、SMB、FTP、WebDAV 等远程存储中保存文件时也创建 .bak 备份。</string>
 </resources>

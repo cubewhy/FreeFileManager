@@ -68,11 +68,15 @@ fun SettingsScreen(
     calculateChecksumRemotely: Boolean,
     autoCheckUpdates: Boolean,
     isCheckingUpdate: Boolean,
+    autoBackupOnSave: Boolean,
+    autoBackupOnRemote: Boolean,
     onSelectMode: (BackendMode) -> Unit,
     onSetCustomSuPath: (String) -> Unit,
     onSetHomeUri: (PaneSide, VfsUri) -> Unit,
     onToggleRemoteChecksum: (Boolean) -> Unit,
     onToggleAutoCheckUpdates: (Boolean) -> Unit,
+    onToggleAutoBackupOnSave: (Boolean) -> Unit,
+    onToggleAutoBackupOnRemote: (Boolean) -> Unit,
     onCheckForUpdates: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -248,6 +252,79 @@ fun SettingsScreen(
                 path = rightHomeUri.displayPath(),
                 onClick = { pickingHomeForPane = PaneSide.RIGHT }
             )
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+            Text(
+                text = stringResource(R.string.settings_backup_section),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggleAutoBackupOnSave(!autoBackupOnSave) }
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.settings_auto_backup_title),
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = stringResource(R.string.settings_auto_backup_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Switch(
+                    checked = autoBackupOnSave,
+                    onCheckedChange = onToggleAutoBackupOnSave
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = autoBackupOnSave) {
+                        onToggleAutoBackupOnRemote(!autoBackupOnRemote)
+                    }
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.settings_auto_backup_remote_title),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (autoBackupOnSave) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                        }
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = stringResource(R.string.settings_auto_backup_remote_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (autoBackupOnSave) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                        }
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Switch(
+                    checked = autoBackupOnRemote,
+                    enabled = autoBackupOnSave,
+                    onCheckedChange = onToggleAutoBackupOnRemote
+                )
+            }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 

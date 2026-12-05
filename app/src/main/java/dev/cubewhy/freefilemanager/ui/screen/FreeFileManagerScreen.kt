@@ -1830,11 +1830,15 @@ fun FreeFileManagerScreen(
                     calculateChecksumRemotely = uiState.calculateChecksumRemotely,
                     autoCheckUpdates = uiState.autoCheckUpdates,
                     isCheckingUpdate = uiState.isCheckingUpdate,
+                    autoBackupOnSave = uiState.autoBackupOnSave,
+                    autoBackupOnRemote = uiState.autoBackupOnRemote,
                     onSelectMode = { viewModel.selectBackendMode(it) },
                     onSetCustomSuPath = { viewModel.setCustomSuPath(it) },
                     onSetHomeUri = { side, uri -> viewModel.setHomeUri(side, uri) },
                     onToggleRemoteChecksum = { viewModel.setCalculateChecksumRemotely(it) },
                     onToggleAutoCheckUpdates = { viewModel.setAutoCheckUpdates(it) },
+                    onToggleAutoBackupOnSave = { viewModel.setAutoBackupOnSave(it) },
+                    onToggleAutoBackupOnRemote = { viewModel.setAutoBackupOnRemote(it) },
                     onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
                     onBack = { viewModel.closeSettings() }
                 )
