@@ -494,4 +494,9 @@
     <string name="server_channel_name">File Server</string>
     <string name="server_notification_title">LAN File Server Running</string>
     <string name="server_action_stop">Stop</string>
+    <string name="cd_previous_track">Previous track</string>
+    <string name="cd_next_track">Next track</string>
+    <string name="audio_mode_list">List playback</string>
+    <string name="audio_mode_repeat_one">Repeat one</string>
+    <string name="audio_mode_shuffle">Shuffle</string>
 </resources>

@@ -56,6 +56,9 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
@@ -104,7 +107,20 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
+import kotlin.random.Random
 import kotlin.time.Duration.Companion.milliseconds
+
+private enum class AudioPlaybackMode {
+    LIST,
+    REPEAT_ONE,
+    SHUFFLE;
+
+    fun next(): AudioPlaybackMode = when (this) {
+        LIST -> REPEAT_ONE
+        REPEAT_ONE -> SHUFFLE
+        SHUFFLE -> LIST
+    }
+}
 
 private data class AudioTrackInfo(
     val title: String,
@@ -129,6 +145,8 @@ private class AudioNotificationController(
     private val onPlayPause: () -> Unit,
     private val onPlay: () -> Unit,
     private val onPause: () -> Unit,
+    private val onPrevious: () -> Unit,
+    private val onNext: () -> Unit,
     private val onRewind: () -> Unit,
     private val onForward: () -> Unit,
     private val onSeekTo: (Long) -> Unit,
@@ -140,6 +158,8 @@ private class AudioNotificationController(
         private const val NOTIFICATION_ID = 4102
 
         private const val ACTION_PLAY_PAUSE = "dev.cubewhy.freefilemanager.viewer.AUDIO_PLAY_PAUSE"
+        private const val ACTION_PREVIOUS = "dev.cubewhy.freefilemanager.viewer.AUDIO_PREVIOUS"
+        private const val ACTION_NEXT = "dev.cubewhy.freefilemanager.viewer.AUDIO_NEXT"
         private const val ACTION_REWIND = "dev.cubewhy.freefilemanager.viewer.AUDIO_REWIND"
         private const val ACTION_FORWARD = "dev.cubewhy.freefilemanager.viewer.AUDIO_FORWARD"
         private const val ACTION_STOP = "dev.cubewhy.freefilemanager.viewer.AUDIO_STOP"
@@ -153,6 +173,8 @@ private class AudioNotificationController(
             object : MediaSession.Callback() {
                 override fun onPlay() = this@AudioNotificationController.onPlay()
                 override fun onPause() = this@AudioNotificationController.onPause()
+                override fun onSkipToPrevious() = this@AudioNotificationController.onPrevious()
+                override fun onSkipToNext() = this@AudioNotificationController.onNext()
                 override fun onRewind() = this@AudioNotificationController.onRewind()
                 override fun onFastForward() = this@AudioNotificationController.onForward()
                 override fun onSeekTo(pos: Long) = this@AudioNotificationController.onSeekTo(pos)
@@ -166,6 +188,8 @@ private class AudioNotificationController(
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 ACTION_PLAY_PAUSE -> onPlayPause()
+                ACTION_PREVIOUS -> onPrevious()
+                ACTION_NEXT -> onNext()
                 ACTION_REWIND -> onRewind()
                 ACTION_FORWARD -> onForward()
                 ACTION_STOP -> onStop()
@@ -176,6 +200,7 @@ private class AudioNotificationController(
     private var isReceiverRegistered = false
     private var currentInfo: AudioTrackInfo? = null
     private var currentDurationMs: Int = 0
+    private var hasMultipleTracks: Boolean = false
 
     init {
         ensureNotificationChannel()
@@ -201,6 +226,8 @@ private class AudioNotificationController(
     private fun registerActionReceiver() {
         val filter = IntentFilter().apply {
             addAction(ACTION_PLAY_PAUSE)
+            addAction(ACTION_PREVIOUS)
+            addAction(ACTION_NEXT)
             addAction(ACTION_REWIND)
             addAction(ACTION_FORWARD)
             addAction(ACTION_STOP)
@@ -220,10 +247,12 @@ private class AudioNotificationController(
         durationMs: Int,
         isPlaying: Boolean,
         positionMs: Int,
-        speed: Float
+        speed: Float,
+        hasMultipleTracks: Boolean
     ) {
         currentInfo = info
         currentDurationMs = durationMs
+        this.hasMultipleTracks = hasMultipleTracks
 
         val metadata = MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, info.title)
@@ -245,13 +274,18 @@ private class AudioNotificationController(
     fun updatePlaybackState(isPlaying: Boolean, positionMs: Int, speed: Float) {
         val info = currentInfo ?: return
         val stateCode = if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
-        val actions = PlaybackState.ACTION_PLAY or
+        var actions = PlaybackState.ACTION_PLAY or
                 PlaybackState.ACTION_PAUSE or
                 PlaybackState.ACTION_PLAY_PAUSE or
                 PlaybackState.ACTION_REWIND or
                 PlaybackState.ACTION_FAST_FORWARD or
                 PlaybackState.ACTION_SEEK_TO or
                 PlaybackState.ACTION_STOP
+        if (hasMultipleTracks) {
+            actions = actions or
+                    PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+                    PlaybackState.ACTION_SKIP_TO_NEXT
+        }
 
         val playbackState = PlaybackState.Builder()
             .setActions(actions)
@@ -288,24 +322,42 @@ private class AudioNotificationController(
             PendingIntent.getActivity(context, 100, it, pendingIntentFlags())
         }
 
-        val rewindAction = buildAction(
-            iconRes = android.R.drawable.ic_media_rew,
-            title = "Rewind 10s",
-            action = ACTION_REWIND,
-            requestCode = 101
-        )
+        val leftAction = if (hasMultipleTracks) {
+            buildAction(
+                iconRes = android.R.drawable.ic_media_previous,
+                title = "Previous",
+                action = ACTION_PREVIOUS,
+                requestCode = 105
+            )
+        } else {
+            buildAction(
+                iconRes = android.R.drawable.ic_media_rew,
+                title = "Rewind 10s",
+                action = ACTION_REWIND,
+                requestCode = 101
+            )
+        }
         val playPauseAction = buildAction(
             iconRes = if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
             title = if (isPlaying) "Pause" else "Play",
             action = ACTION_PLAY_PAUSE,
             requestCode = 102
         )
-        val forwardAction = buildAction(
-            iconRes = android.R.drawable.ic_media_ff,
-            title = "Forward 10s",
-            action = ACTION_FORWARD,
-            requestCode = 103
-        )
+        val rightAction = if (hasMultipleTracks) {
+            buildAction(
+                iconRes = android.R.drawable.ic_media_next,
+                title = "Next",
+                action = ACTION_NEXT,
+                requestCode = 106
+            )
+        } else {
+            buildAction(
+                iconRes = android.R.drawable.ic_media_ff,
+                title = "Forward 10s",
+                action = ACTION_FORWARD,
+                requestCode = 103
+            )
+        }
 
         val subtitle = listOfNotNull(
             info.artist ?: "Unknown Artist",
@@ -320,9 +372,9 @@ private class AudioNotificationController(
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setDeleteIntent(actionPendingIntent(ACTION_STOP, 104))
-            .addAction(rewindAction)
+            .addAction(leftAction)
             .addAction(playPauseAction)
-            .addAction(forwardAction)
+            .addAction(rightAction)
             .setStyle(
                 Notification.MediaStyle()
                     .setMediaSession(mediaSession.sessionToken)
@@ -378,6 +430,7 @@ private class AudioNotificationController(
 @Composable
 fun AudioPlayerScreen(
     node: VfsNode,
+    siblings: List<VfsNode> = emptyList(),
     vfsManager: VfsManager,
     onClose: () -> Unit,
     onMessage: (String) -> Unit
@@ -385,22 +438,42 @@ fun AudioPlayerScreen(
     val context = LocalContext.current
     val loadFailedText = stringResource(R.string.audio_load_failed)
 
-    var session by remember(node.uri) { mutableStateOf<PreparedAudioSession?>(null) }
-    var isLoading by remember(node.uri) { mutableStateOf(true) }
-    var errorMessage by remember(node.uri) { mutableStateOf<String?>(null) }
+    val playlist = remember(node.uri, siblings) {
+        if (siblings.any { it.uri == node.uri }) siblings else listOf(node)
+    }
+    var currentIndex by remember(playlist, node.uri) {
+        mutableIntStateOf(playlist.indexOfFirst { it.uri == node.uri }.coerceAtLeast(0))
+    }
+    val currentNode = playlist.getOrElse(currentIndex) { node }
+    val hasMultipleTracks = playlist.size > 1
 
-    var isPlaying by remember(node.uri) { mutableStateOf(false) }
-    var isLooping by remember(node.uri) { mutableStateOf(false) }
-    var speedIndex by remember(node.uri) { mutableIntStateOf(2) }
-    var positionMs by remember(node.uri) { mutableIntStateOf(0) }
-    var isSeeking by remember(node.uri) { mutableStateOf(false) }
-    var sliderDraft by remember(node.uri) { mutableFloatStateOf(0f) }
-    var showMetadataSheet by remember(node.uri) { mutableStateOf(false) }
+    var playbackMode by remember { mutableStateOf(AudioPlaybackMode.LIST) }
+    val shuffleHistory = remember(playlist) { mutableListOf<Int>() }
 
-    var notificationController by remember(node.uri) {
-        mutableStateOf<AudioNotificationController?>(
-            null
-        )
+    var session by remember { mutableStateOf<PreparedAudioSession?>(null) }
+    var isLoading by remember { mutableStateOf(true) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    var isPlaying by remember { mutableStateOf(false) }
+    var speedIndex by remember { mutableIntStateOf(2) }
+    var positionMs by remember { mutableIntStateOf(0) }
+    var isSeeking by remember { mutableStateOf(false) }
+    var sliderDraft by remember { mutableFloatStateOf(0f) }
+    var showMetadataSheet by remember { mutableStateOf(false) }
+
+    var notificationController by remember {
+        mutableStateOf<AudioNotificationController?>(null)
+    }
+
+    fun releaseSession(target: PreparedAudioSession?) {
+        if (target == null) return
+        runCatching {
+            if (target.player.isPlaying) {
+                target.player.stop()
+            }
+            target.player.release()
+        }
+        target.tempFile?.delete()
     }
 
     fun applySpeed(player: MediaPlayer, speed: Float) {
@@ -467,19 +540,103 @@ fun AudioPlayerScreen(
         seekToTarget(current + deltaMs)
     }
 
+    fun pickRandomIndex(exclude: Int): Int {
+        if (playlist.size <= 1) return 0
+        var next = Random.nextInt(playlist.size - 1)
+        if (next >= exclude) next++
+        return next
+    }
+
+    fun skipToNext() {
+        if (!hasMultipleTracks) {
+            seekToTarget(0)
+            if (!isPlaying) startPlayback()
+            return
+        }
+        val nextIndex = when (playbackMode) {
+            AudioPlaybackMode.SHUFFLE -> {
+                shuffleHistory.add(currentIndex)
+                if (shuffleHistory.size > 50) shuffleHistory.removeAt(0)
+                pickRandomIndex(currentIndex)
+            }
+            AudioPlaybackMode.LIST,
+            AudioPlaybackMode.REPEAT_ONE -> (currentIndex + 1) % playlist.size
+        }
+        currentIndex = nextIndex
+    }
+
+    fun skipToPrevious() {
+        if (!hasMultipleTracks) {
+            seekToTarget(0)
+            if (!isPlaying) startPlayback()
+            return
+        }
+        val prevIndex = if (playbackMode == AudioPlaybackMode.SHUFFLE && shuffleHistory.isNotEmpty()) {
+            shuffleHistory.removeAt(shuffleHistory.lastIndex)
+        } else {
+            (currentIndex - 1 + playlist.size) % playlist.size
+        }
+        currentIndex = prevIndex
+    }
+
+    fun handleTrackCompleted(completedSession: PreparedAudioSession) {
+        when (playbackMode) {
+            AudioPlaybackMode.REPEAT_ONE -> {
+                // Fallback in case MediaPlayer.isLooping did not restart playback
+                runCatching {
+                    completedSession.player.seekTo(0)
+                    completedSession.player.start()
+                }
+                positionMs = 0
+                isPlaying = true
+            }
+            AudioPlaybackMode.SHUFFLE -> {
+                if (hasMultipleTracks) {
+                    skipToNext()
+                } else {
+                    isPlaying = false
+                    positionMs = completedSession.durationMs
+                    notificationController?.updatePlaybackState(
+                        isPlaying = false,
+                        positionMs = completedSession.durationMs,
+                        speed = playbackSpeeds[speedIndex]
+                    )
+                }
+            }
+            AudioPlaybackMode.LIST -> {
+                if (hasMultipleTracks) {
+                    currentIndex = (currentIndex + 1) % playlist.size
+                } else {
+                    isPlaying = false
+                    positionMs = completedSession.durationMs
+                    notificationController?.updatePlaybackState(
+                        isPlaying = false,
+                        positionMs = completedSession.durationMs,
+                        speed = playbackSpeeds[speedIndex]
+                    )
+                }
+            }
+        }
+    }
+
     val latestTogglePlayPause by rememberUpdatedState(::togglePlayPause)
     val latestStartPlayback by rememberUpdatedState(::startPlayback)
     val latestPausePlayback by rememberUpdatedState(::pausePlayback)
+    val latestSkipToPrevious by rememberUpdatedState(::skipToPrevious)
+    val latestSkipToNext by rememberUpdatedState(::skipToNext)
     val latestSeekBy by rememberUpdatedState(::seekBy)
     val latestSeekToTarget by rememberUpdatedState(::seekToTarget)
+    val latestHandleTrackCompleted by rememberUpdatedState(::handleTrackCompleted)
     val latestOnClose by rememberUpdatedState(onClose)
 
-    DisposableEffect(node.uri) {
+    DisposableEffect(Unit) {
         val controller = AudioNotificationController(
             context = context.applicationContext,
             onPlayPause = { latestTogglePlayPause() },
             onPlay = { latestStartPlayback() },
             onPause = { latestPausePlayback() },
+            onPrevious = { latestSkipToPrevious() },
+            onNext = { latestSkipToNext() },
             onRewind = { latestSeekBy(-10_000) },
             onForward = { latestSeekBy(10_000) },
             onSeekTo = { pos -> latestSeekToTarget(pos.toInt()) },
@@ -493,38 +650,34 @@ fun AudioPlayerScreen(
         onDispose {
             controller.release()
             notificationController = null
-
-            val current = session
+            releaseSession(session)
             session = null
-            runCatching {
-                if (current?.player?.isPlaying == true) {
-                    current.player.stop()
-                }
-                current?.player?.release()
-            }
-            current?.tempFile?.delete()
         }
     }
 
-    LaunchedEffect(node.uri) {
+    LaunchedEffect(currentNode.uri) {
+        releaseSession(session)
+        session = null
         isLoading = true
+        isPlaying = false
+        positionMs = 0
+        sliderDraft = 0f
+        isSeeking = false
+        showMetadataSheet = false
         errorMessage = null
+
         val prepared = withContext(Dispatchers.IO) {
-            runCatching { prepareAudioSession(context.cacheDir, node, vfsManager) }
+            runCatching { prepareAudioSession(context.cacheDir, currentNode, vfsManager) }
         }
         prepared.onSuccess { s ->
+            s.player.isLooping = (playbackMode == AudioPlaybackMode.REPEAT_ONE)
             s.player.setOnCompletionListener {
                 if (!s.player.isLooping) {
-                    isPlaying = false
-                    positionMs = s.durationMs
-                    notificationController?.updatePlaybackState(
-                        isPlaying = false,
-                        positionMs = s.durationMs,
-                        speed = playbackSpeeds[speedIndex]
-                    )
+                    latestHandleTrackCompleted(s)
                 }
             }
             s.player.start()
+            applySpeed(s.player, playbackSpeeds[speedIndex])
             session = s
             isPlaying = true
             notificationController?.bindTrack(
@@ -532,7 +685,8 @@ fun AudioPlayerScreen(
                 durationMs = s.durationMs,
                 isPlaying = true,
                 positionMs = 0,
-                speed = playbackSpeeds[speedIndex]
+                speed = playbackSpeeds[speedIndex],
+                hasMultipleTracks = hasMultipleTracks
             )
         }.onFailure { err ->
             if (err is CancellationException) throw err
@@ -552,15 +706,31 @@ fun AudioPlayerScreen(
         }
     }
 
+    val modeLabel = when (playbackMode) {
+        AudioPlaybackMode.LIST -> stringResource(R.string.audio_mode_list)
+        AudioPlaybackMode.REPEAT_ONE -> stringResource(R.string.audio_mode_repeat_one)
+        AudioPlaybackMode.SHUFFLE -> stringResource(R.string.audio_mode_shuffle)
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
-                    Text(
-                        text = node.name,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Column {
+                        Text(
+                            text = currentNode.name,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (hasMultipleTracks) {
+                            Text(
+                                text = "${currentIndex + 1} / ${playlist.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 },
                 navigationIcon = {
                     IconButton(onClick = onClose) {
@@ -595,7 +765,7 @@ fun AudioPlayerScreen(
             val verticalPadding = if (isCompactHeight) 12.dp else 16.dp
 
             // Reserve vertical space for track info, slider, and controls so buttons never compress
-            val reservedVerticalSpace = if (isCompactHeight) 250.dp else 290.dp
+            val reservedVerticalSpace = if (isCompactHeight) 290.dp else 340.dp
             val albumArtSize = minOf(
                 maxWidth - horizontalPadding * 2,
                 maxWidth * 0.62f,
@@ -604,8 +774,8 @@ fun AudioPlayerScreen(
 
             val artCornerRadius = (albumArtSize * 0.1f).coerceIn(10.dp, 20.dp)
             val fallbackIconSize = (albumArtSize * 0.4f).coerceIn(32.dp, 84.dp)
-            val primarySpacer = if (isCompactHeight) 14.dp else 24.dp
-            val controlsSpacer = if (isCompactHeight) 10.dp else 16.dp
+            val primarySpacer = if (isCompactHeight) 12.dp else 22.dp
+            val controlsSpacer = if (isCompactHeight) 8.dp else 14.dp
             val playButtonSize = if (isCompactWidth) 52.dp else 60.dp
             val secondaryButtonSize = if (isCompactWidth) 40.dp else 48.dp
             val skipIconSize = if (isCompactWidth) 26.dp else 30.dp
@@ -738,36 +908,23 @@ fun AudioPlayerScreen(
 
                         Spacer(modifier = Modifier.height(controlsSpacer))
 
+                        // Primary controls: Previous / Play-Pause / Next
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            horizontalArrangement = Arrangement.spacedBy(
+                                24.dp,
+                                Alignment.CenterHorizontally
+                            ),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             IconButton(
-                                onClick = {
-                                    isLooping = !isLooping
-                                    active.player.isLooping = isLooping
-                                },
+                                onClick = { skipToPrevious() },
+                                enabled = hasMultipleTracks,
                                 modifier = Modifier.requiredSize(secondaryButtonSize)
                             ) {
                                 Icon(
-                                    imageVector = if (isLooping) Icons.Default.RepeatOne else Icons.Default.Repeat,
-                                    contentDescription = stringResource(R.string.cd_repeat),
-                                    tint = if (isLooping) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
-                                )
-                            }
-
-                            IconButton(
-                                onClick = { seekBy(-10_000) },
-                                modifier = Modifier.requiredSize(secondaryButtonSize)
-                            ) {
-                                Icon(
-                                    Icons.Default.Replay10,
-                                    contentDescription = stringResource(R.string.cd_rewind_10),
+                                    Icons.Default.SkipPrevious,
+                                    contentDescription = stringResource(R.string.cd_previous_track),
                                     modifier = Modifier.size(skipIconSize)
                                 )
                             }
@@ -784,13 +941,75 @@ fun AudioPlayerScreen(
                             }
 
                             IconButton(
+                                onClick = { skipToNext() },
+                                enabled = hasMultipleTracks,
+                                modifier = Modifier.requiredSize(secondaryButtonSize)
+                            ) {
+                                Icon(
+                                    Icons.Default.SkipNext,
+                                    contentDescription = stringResource(R.string.cd_next_track),
+                                    modifier = Modifier.size(skipIconSize)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        // Secondary controls: Playback Mode / Rewind 10s / Forward 10s / Speed
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    val nextMode = playbackMode.next()
+                                    playbackMode = nextMode
+                                    active.player.isLooping =
+                                        (nextMode == AudioPlaybackMode.REPEAT_ONE)
+                                    val msgRes = when (nextMode) {
+                                        AudioPlaybackMode.LIST -> R.string.audio_mode_list
+                                        AudioPlaybackMode.REPEAT_ONE -> R.string.audio_mode_repeat_one
+                                        AudioPlaybackMode.SHUFFLE -> R.string.audio_mode_shuffle
+                                    }
+                                    onMessage(context.getString(msgRes))
+                                },
+                                modifier = Modifier.requiredSize(secondaryButtonSize)
+                            ) {
+                                Icon(
+                                    imageVector = when (playbackMode) {
+                                        AudioPlaybackMode.LIST -> Icons.Default.Repeat
+                                        AudioPlaybackMode.REPEAT_ONE -> Icons.Default.RepeatOne
+                                        AudioPlaybackMode.SHUFFLE -> Icons.Default.Shuffle
+                                    },
+                                    contentDescription = modeLabel,
+                                    tint = if (playbackMode == AudioPlaybackMode.LIST) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    }
+                                )
+                            }
+
+                            IconButton(
+                                onClick = { seekBy(-10_000) },
+                                modifier = Modifier.requiredSize(secondaryButtonSize)
+                            ) {
+                                Icon(
+                                    Icons.Default.Replay10,
+                                    contentDescription = stringResource(R.string.cd_rewind_10),
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+
+                            IconButton(
                                 onClick = { seekBy(10_000) },
                                 modifier = Modifier.requiredSize(secondaryButtonSize)
                             ) {
                                 Icon(
                                     Icons.Default.Forward10,
                                     contentDescription = stringResource(R.string.cd_forward_10),
-                                    modifier = Modifier.size(skipIconSize)
+                                    modifier = Modifier.size(24.dp)
                                 )
                             }
 
@@ -1159,8 +1378,26 @@ object AudioPlayerOpener : ViewerOpener {
         onClose: () -> Unit,
         onMessage: (String) -> Unit
     ) {
+        Content(
+            node = node,
+            siblings = emptyList(),
+            vfsManager = vfsManager,
+            onClose = onClose,
+            onMessage = onMessage
+        )
+    }
+
+    @Composable
+    override fun Content(
+        node: VfsNode,
+        siblings: List<VfsNode>,
+        vfsManager: VfsManager,
+        onClose: () -> Unit,
+        onMessage: (String) -> Unit
+    ) {
         AudioPlayerScreen(
             node = node,
+            siblings = siblings,
             vfsManager = vfsManager,
             onClose = onClose,
             onMessage = onMessage

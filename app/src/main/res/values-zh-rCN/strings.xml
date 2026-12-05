@@ -494,4 +494,9 @@
     <string name="server_channel_name">局域网文件服务</string>
     <string name="server_notification_title">局域网文件服务运行中</string>
     <string name="server_action_stop">停止</string>
+    <string name="cd_previous_track">上一首</string>
+    <string name="cd_next_track">下一首</string>
+    <string name="audio_mode_list">列表播放</string>
+    <string name="audio_mode_repeat_one">单曲循环</string>
+    <string name="audio_mode_shuffle">随机播放</string>
 </resources>
