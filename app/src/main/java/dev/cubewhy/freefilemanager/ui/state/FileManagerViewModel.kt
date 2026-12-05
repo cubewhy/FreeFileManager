@@ -76,7 +76,6 @@ import dev.cubewhy.freefilemanager.vfs.remote.RemoteVfsProvider
 import dev.cubewhy.freefilemanager.vfs.remote.SshAuthCancelledException
 import dev.cubewhy.freefilemanager.vfs.remote.SshAuthInteractionManager
 import dev.cubewhy.freefilemanager.viewer.ThumbnailLoader
-import java.io.File
 
 enum class PaneSide {
     LEFT, RIGHT;
@@ -175,7 +174,8 @@ data class FileManagerUiState(
     val activePane: PaneSide = PaneSide.LEFT,
     val leftPane: PaneState,
     val rightPane: PaneState,
-    val homeUri: VfsUri,
+    val leftHomeUri: VfsUri,
+    val rightHomeUri: VfsUri,
     val sortMode: SortMode = SortMode.NAME_ASC,
     val showHidden: Boolean = false,
     val isMultiSelectMode: Boolean = false,
@@ -230,6 +230,9 @@ data class FileManagerUiState(
 
     fun paneState(side: PaneSide): PaneState = if (side == PaneSide.LEFT) leftPane else rightPane
     val activePaneState: PaneState get() = paneState(activePane)
+
+    fun homeUri(side: PaneSide): VfsUri = if (side == PaneSide.LEFT) leftHomeUri else rightHomeUri
+    val activeHomeUri: VfsUri get() = homeUri(activePane)
 
     fun displayedPaneState(side: PaneSide): PaneState {
         val raw = paneState(side)
@@ -330,15 +333,17 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         val downloadDir = Environment.getExternalStoragePublicDirectory(
             Environment.DIRECTORY_DOWNLOADS
         ).absolutePath
-        val savedHome = loadHomeUri(VfsUri.local(storageRoot))
+        val savedLeftHome = loadHomeUri(PaneSide.LEFT, VfsUri.local(storageRoot))
+        val savedRightHome = loadHomeUri(PaneSide.RIGHT, VfsUri.local(downloadDir))
 
         initDefaultBookmarks()
 
         _uiState = MutableStateFlow(
             FileManagerUiState(
-                leftPane = PaneState(uri = savedHome, instanceId = 0),
-                rightPane = PaneState(uri = VfsUri.local(downloadDir), instanceId = 1),
-                homeUri = savedHome,
+                leftPane = PaneState(uri = savedLeftHome, instanceId = 0),
+                rightPane = PaneState(uri = savedRightHome, instanceId = 1),
+                leftHomeUri = savedLeftHome,
+                rightHomeUri = savedRightHome,
                 backendMode = backendManager.currentMode,
                 bookmarks = loadBookmarks(),
                 mountedStorages = mountedStorageStore.load(),
@@ -830,23 +835,25 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             remoteVfsProvider.invalidateClient(config.id)
             val updated = remoteStorageStore.remove(config.id)
-            val home = _uiState.value.homeUri
             val leftRemoved = isUriUnderRemoteConfig(_uiState.value.leftPane.uri, config.id)
             val rightRemoved = isUriUnderRemoteConfig(_uiState.value.rightPane.uri, config.id)
 
             _uiState.update { state ->
+                val leftFallback = safeFallbackHome(state, PaneSide.LEFT) { isUriUnderRemoteConfig(it, config.id) }
+                val rightFallback = safeFallbackHome(state, PaneSide.RIGHT) { isUriUnderRemoteConfig(it, config.id) }
+
                 state.copy(
                     remoteStorages = updated,
                     leftPane = if (leftRemoved) {
                         state.leftPane.copy(
-                            uri = home,
+                            uri = leftFallback,
                             backStack = emptyList(),
                             forwardStack = emptyList()
                         )
                     } else state.leftPane,
                     rightPane = if (rightRemoved) {
                         state.rightPane.copy(
-                            uri = home,
+                            uri = rightFallback,
                             backStack = emptyList(),
                             forwardStack = emptyList()
                         )
@@ -871,10 +878,12 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             val alive = mountedStorageStore.pruneDeadMounts()
             val aliveUris = alive.map { it.treeUri }.toSet()
             _uiState.update { state ->
-                val home = state.homeUri
+                val leftFallback = safeFallbackHome(state, PaneSide.LEFT) { isUriUnderRemovedMount(it, aliveUris) }
+                val rightFallback = safeFallbackHome(state, PaneSide.RIGHT) { isUriUnderRemovedMount(it, aliveUris) }
+
                 val nextLeft = if (isUriUnderRemovedMount(state.leftPane.uri, aliveUris)) {
                     state.leftPane.copy(
-                        uri = home,
+                        uri = leftFallback,
                         backStack = emptyList(),
                         forwardStack = emptyList()
                     )
@@ -883,7 +892,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 }
                 val nextRight = if (isUriUnderRemovedMount(state.rightPane.uri, aliveUris)) {
                     state.rightPane.copy(
-                        uri = home,
+                        uri = rightFallback,
                         backStack = emptyList(),
                         forwardStack = emptyList()
                     )
@@ -917,23 +926,25 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val updated = mountedStorageStore.remove(storage.treeUri)
             val aliveUris = updated.map { it.treeUri }.toSet()
-            val home = _uiState.value.homeUri
             val leftRemoved = isUriUnderRemovedMount(_uiState.value.leftPane.uri, aliveUris)
             val rightRemoved = isUriUnderRemovedMount(_uiState.value.rightPane.uri, aliveUris)
 
             _uiState.update { state ->
+                val leftFallback = safeFallbackHome(state, PaneSide.LEFT) { isUriUnderRemovedMount(it, aliveUris) }
+                val rightFallback = safeFallbackHome(state, PaneSide.RIGHT) { isUriUnderRemovedMount(it, aliveUris) }
+
                 state.copy(
                     mountedStorages = updated,
                     leftPane = if (leftRemoved) {
                         state.leftPane.copy(
-                            uri = home,
+                            uri = leftFallback,
                             backStack = emptyList(),
                             forwardStack = emptyList()
                         )
                     } else state.leftPane,
                     rightPane = if (rightRemoved) {
                         state.rightPane.copy(
-                            uri = home,
+                            uri = rightFallback,
                             backStack = emptyList(),
                             forwardStack = emptyList()
                         )
@@ -1202,10 +1213,38 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    private fun loadHomeUri(fallback: VfsUri): VfsUri {
-        val raw = settingsPrefs.getString(KEY_HOME_URI, null)?.takeIf { it.isNotBlank() }
+    private fun homeKeyFor(side: PaneSide): String =
+        if (side == PaneSide.LEFT) KEY_LEFT_HOME_URI else KEY_RIGHT_HOME_URI
+
+    private fun loadHomeUri(side: PaneSide, fallback: VfsUri): VfsUri {
+        val raw = settingsPrefs.getString(homeKeyFor(side), null)?.takeIf { it.isNotBlank() }
             ?: return fallback
         return VfsUri.parse(raw)
+    }
+
+    private fun safeFallbackHome(
+        state: FileManagerUiState,
+        side: PaneSide,
+        isInvalid: (VfsUri) -> Boolean
+    ): VfsUri {
+        val candidate = state.homeUri(side)
+        return if (isInvalid(candidate)) {
+            VfsUri.local(Environment.getExternalStorageDirectory().absolutePath)
+        } else {
+            candidate
+        }
+    }
+
+    fun setCurrentAsHome() {
+        val state = _uiState.value
+        val side = state.activePane
+        val uri = state.paneState(side).uri
+        settingsPrefs.edit { putString(homeKeyFor(side), uri.toUriString()) }
+        _uiState.update { current ->
+            if (side == PaneSide.LEFT) current.copy(leftHomeUri = uri)
+            else current.copy(rightHomeUri = uri)
+        }
+        emitString(R.string.msg_home_updated)
     }
 
     fun openSettings() {
@@ -1266,19 +1305,21 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             val removedPaths = removed.map { it.path }
             val aliveSafUris = aliveSafMounts.map { it.treeUri }.toSet()
 
-            val home = _uiState.value.homeUri
             val leftLost = isUriUnderRemovedStorage(_uiState.value.leftPane.uri, aliveSafUris, removedPaths)
             val rightLost = isUriUnderRemovedStorage(_uiState.value.rightPane.uri, aliveSafUris, removedPaths)
 
             _uiState.update { state ->
+                val leftFallback = safeFallbackHome(state, PaneSide.LEFT) { isUriUnderRemovedStorage(it, aliveSafUris, removedPaths) }
+                val rightFallback = safeFallbackHome(state, PaneSide.RIGHT) { isUriUnderRemovedStorage(it, aliveSafUris, removedPaths) }
+
                 state.copy(
                     detectedExternalStorages = currentDetected,
                     mountedStorages = aliveSafMounts,
                     leftPane = if (leftLost) {
-                        state.leftPane.copy(uri = home, backStack = emptyList(), forwardStack = emptyList())
+                        state.leftPane.copy(uri = leftFallback, backStack = emptyList(), forwardStack = emptyList())
                     } else state.leftPane,
                     rightPane = if (rightLost) {
-                        state.rightPane.copy(uri = home, backStack = emptyList(), forwardStack = emptyList())
+                        state.rightPane.copy(uri = rightFallback, backStack = emptyList(), forwardStack = emptyList())
                     } else state.rightPane
                 )
             }
@@ -2488,13 +2529,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         addBookmark(VfsNode(uri = currentUri, name = name, isDirectory = true))
     }
 
-    fun setCurrentAsHome() {
-        val uri = _uiState.value.activePaneState.uri
-        settingsPrefs.edit { putString(KEY_HOME_URI, uri.toUriString()) }
-        _uiState.update { it.copy(homeUri = uri) }
-        emitString(R.string.msg_home_updated)
-    }
-
     fun selectAllAndEnterMultiSelect() {
         val side = _uiState.value.activePane
         val pane = _uiState.value.displayedPaneState(side)
@@ -2626,7 +2660,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     companion object {
         private const val KEY_BOOKMARKS = "custom_bookmarks"
-        private const val KEY_HOME_URI = "home_uri"
+        private const val KEY_LEFT_HOME_URI = "home_uri"
+        private const val KEY_RIGHT_HOME_URI = "right_home_uri"
         private const val KEY_NAV_HISTORY = "nav_history"
         private const val KEY_QUICK_SHEET_TAB = "quick_sheet_tab"
         private const val KEY_REMOTE_CHECKSUM = "calculate_checksum_remotely"

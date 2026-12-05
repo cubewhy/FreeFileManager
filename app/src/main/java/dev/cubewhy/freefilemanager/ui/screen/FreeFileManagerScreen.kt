@@ -553,7 +553,7 @@ fun FreeFileManagerScreen(
                                             Column {
                                                 Text(stringResource(R.string.bookmark_home))
                                                 Text(
-                                                    text = uiState.homeUri.displayPath(),
+                                                    text = uiState.activeHomeUri.displayPath(),
                                                     fontSize = 10.sp,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     maxLines = 1,
@@ -566,7 +566,7 @@ fun FreeFileManagerScreen(
                                             if (!isDrawerEditMode) {
                                                 viewModel.navigate(
                                                     uiState.activePane,
-                                                    uiState.homeUri
+                                                    uiState.activeHomeUri
                                                 )
                                                 scope.launch { drawerState.close() }
                                             }
