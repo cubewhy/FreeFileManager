@@ -68,6 +68,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -115,8 +116,10 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalLocale
 import dev.cubewhy.freefilemanager.archive.ArchivePasswordCancelledException
 import androidx.core.graphics.createBitmap
+import kotlinx.coroutines.delay
 import java.io.ByteArrayInputStream
 import kotlin.math.min
+import kotlin.time.Duration.Companion.milliseconds
 
 private data class ImageMetadata(
     val width: Int,
@@ -137,7 +140,9 @@ private data class ImageMetadata(
 private data class PreparedImageSource(
     val file: File,
     val tempFile: File?,
-    val metadata: ImageMetadata
+    val metadata: ImageMetadata,
+    val exifOrientation: Int = ExifInterface.ORIENTATION_NORMAL,
+    val svg: SVG? = null
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -410,6 +415,67 @@ private fun ImageViewerPage(
     val scaleAnim = remember(node.uri) { Animatable(1f) }
     val offsetXAnim = remember(node.uri) { Animatable(0f) }
     val offsetYAnim = remember(node.uri) { Animatable(0f) }
+
+    val regionRenderer = remember(prepared) {
+        val src = prepared ?: return@remember null
+        if (src.metadata.isAnimated) return@remember null
+        ImageRegionRenderer(
+            file = src.file,
+            displayWidth = src.metadata.width,
+            displayHeight = src.metadata.height,
+            exifOrientation = src.exifOrientation,
+            svg = src.svg
+        ).takeIf { it.isSupported }
+    }
+
+    var viewportTile by remember(node.uri) { mutableStateOf<RenderedViewportTile?>(null) }
+
+    DisposableEffect(regionRenderer) {
+        onDispose {
+            viewportTile = null
+            regionRenderer?.close()
+        }
+    }
+
+    LaunchedEffect(
+        regionRenderer,
+        containerSize,
+        scaleAnim.value,
+        offsetXAnim.value,
+        offsetYAnim.value,
+        isCurrentPage
+    ) {
+        val renderer = regionRenderer ?: return@LaunchedEffect
+        val curScale = scaleAnim.value
+        if (!isCurrentPage || containerSize.width <= 0 || containerSize.height <= 0) return@LaunchedEffect
+
+        val isSvg = prepared?.metadata?.isSvg == true
+        if (!isSvg && curScale <= 1.05f) {
+            viewportTile = null
+            return@LaunchedEffect
+        }
+
+        delay(80L.milliseconds)
+        val targetScale = scaleAnim.value
+        val targetOffsetX = offsetXAnim.value
+        val targetOffsetY = offsetYAnim.value
+
+        val rendered = withContext(Dispatchers.Default) {
+            runCatching {
+                renderer.renderViewport(
+                    containerWidth = containerSize.width,
+                    containerHeight = containerSize.height,
+                    scale = targetScale,
+                    offsetX = targetOffsetX,
+                    offsetY = targetOffsetY
+                )
+            }.getOrNull()
+        }
+
+        if (rendered != null) {
+            viewportTile = rendered
+        }
+    }
 
     LaunchedEffect(node.uri) {
         isLoading = true
@@ -795,6 +861,46 @@ private fun ImageViewerPage(
                             }
                     )
 
+                    val tile = viewportTile
+                    val tileCoversExactly = tile != null &&
+                            tile.scale > 0f &&
+                            abs(scaleAnim.value - tile.scale) < 0.01f &&
+                            abs(offsetXAnim.value - tile.offsetX) < 1f &&
+                            abs(offsetYAnim.value - tile.offsetY) < 1f
+
+                    Image(
+                        painter = painter,
+                        contentDescription = node.name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                alpha = if (tileCoversExactly) 0f else 1f
+                                val effectiveScale = scaleAnim.value * dismissScale
+                                scaleX = effectiveScale
+                                scaleY = effectiveScale
+                                translationX = offsetXAnim.value
+                                translationY = offsetYAnim.value + dismissY
+                            }
+                    )
+
+                    if (tile != null && tile.scale > 0f) {
+                        Image(
+                            bitmap = tile.bitmap.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.None,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    val relScale = (scaleAnim.value / tile.scale) * dismissScale
+                                    scaleX = relScale
+                                    scaleY = relScale
+                                    translationX = offsetXAnim.value - tile.offsetX * relScale
+                                    translationY = offsetYAnim.value - tile.offsetY * relScale + dismissY
+                                }
+                        )
+                    }
+
                     if (painterState is AsyncImagePainter.State.Loading) {
                         CircularProgressIndicator()
                     } else if (painterState is AsyncImagePainter.State.Error) {
@@ -937,8 +1043,14 @@ private suspend fun prepareImageSource(
     }
 
     val isSvg = node.name.lowercase(Locale.US).endsWith(".svg")
+    var parsedSvg: SVG? = null
+    var exifOrientation = ExifInterface.ORIENTATION_NORMAL
+
     val metadata = if (isSvg) {
-        val (w, h) = parseSvgDimensions(sourceFile)
+        parsedSvg = runCatching {
+            FileInputStream(sourceFile).use { SVG.getFromInputStream(it) }
+        }.getOrNull()
+        val (w, h) = extractSvgDimensions(parsedSvg)
         ImageMetadata(
             width = w,
             height = h,
@@ -958,14 +1070,14 @@ private suspend fun prepareImageSource(
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(sourceFile.absolutePath, boundsOpts)
         val exif = runCatching { ExifInterface(sourceFile) }.getOrNull()
-        val orientation = exif?.getAttributeInt(
+        exifOrientation = exif?.getAttributeInt(
             ExifInterface.TAG_ORIENTATION,
             ExifInterface.ORIENTATION_NORMAL
         ) ?: ExifInterface.ORIENTATION_NORMAL
-        val rotatedDims = orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
-                orientation == ExifInterface.ORIENTATION_ROTATE_270 ||
-                orientation == ExifInterface.ORIENTATION_TRANSPOSE ||
-                orientation == ExifInterface.ORIENTATION_TRANSVERSE
+        val rotatedDims = exifOrientation == ExifInterface.ORIENTATION_ROTATE_90 ||
+                exifOrientation == ExifInterface.ORIENTATION_ROTATE_270 ||
+                exifOrientation == ExifInterface.ORIENTATION_TRANSPOSE ||
+                exifOrientation == ExifInterface.ORIENTATION_TRANSVERSE
         val w = if (rotatedDims) boundsOpts.outHeight else boundsOpts.outWidth
         val h = if (rotatedDims) boundsOpts.outWidth else boundsOpts.outHeight
         val mime = boundsOpts.outMimeType
@@ -984,32 +1096,33 @@ private suspend fun prepareImageSource(
             camera = formatCamera(exif),
             lens = exif?.getAttribute(ExifInterface.TAG_LENS_MODEL)?.takeIf { it.isNotBlank() },
             exposure = formatExposure(exif),
-            orientationLabel = formatOrientation(orientation),
+            orientationLabel = formatOrientation(exifOrientation),
             gps = exif?.latLong?.let { "%.6f, %.6f".format(Locale.US, it[0], it[1]) }
         )
     }
 
-    return PreparedImageSource(file = sourceFile, tempFile = tempFile, metadata = metadata)
+    return PreparedImageSource(
+        file = sourceFile,
+        tempFile = tempFile,
+        metadata = metadata,
+        exifOrientation = exifOrientation,
+        svg = parsedSvg
+    )
 }
 
-private fun parseSvgDimensions(file: File): Pair<Int, Int> {
-    return runCatching {
-        FileInputStream(file).use { input ->
-            val svg = SVG.getFromInputStream(input)
-            val w = svg.documentWidth
-            val h = svg.documentHeight
-            if (w > 0f && h > 0f) {
-                w.roundToInt() to h.roundToInt()
-            } else {
-                val vb = svg.documentViewBox
-                if (vb != null && vb.width() > 0f && vb.height() > 0f) {
-                    vb.width().roundToInt() to vb.height().roundToInt()
-                } else {
-                    0 to 0
-                }
-            }
-        }
-    }.getOrDefault(0 to 0)
+private fun extractSvgDimensions(svg: SVG?): Pair<Int, Int> {
+    if (svg == null) return 0 to 0
+    val vb = svg.documentViewBox
+    if (vb != null && vb.width() > 0f && vb.height() > 0f) {
+        return vb.width().roundToInt() to vb.height().roundToInt()
+    }
+    val w = svg.documentWidth
+    val h = svg.documentHeight
+    if (w > 0f && h > 0f) {
+        svg.setDocumentViewBox(0f, 0f, w, h)
+        return w.roundToInt() to h.roundToInt()
+    }
+    return 1024 to 1024
 }
 
 private fun detectAnimatedImage(file: File, mimeType: String?): Boolean {
