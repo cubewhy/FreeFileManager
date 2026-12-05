@@ -82,7 +82,25 @@ fun FileNodeIcon(
 
     Box(modifier = modifier.size(size)) {
         val bitmap: Bitmap? = thumbnailBitmap
-        if (bitmap != null) {
+        if (node.isDirectory) {
+            Icon(
+                imageVector = fallbackIcon,
+                contentDescription = null,
+                tint = fallbackTint,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(size * 0.58f)
+                        .clip(RoundedCornerShape(4.dp))
+                )
+            }
+        } else if (bitmap != null) {
             Image(
                 bitmap = bitmap.asImageBitmap(),
                 contentDescription = null,
