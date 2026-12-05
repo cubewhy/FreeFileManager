@@ -100,6 +100,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -730,10 +731,13 @@ fun VideoPlayerScreen(
 
         // Unified gesture layer (disabled in PiP)
         if (!isInPipMode) {
+            val density = LocalDensity.current
+            val edgeExclusionPx = remember(density) { with(density) { 28.dp.toPx() } }
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(containerSize) {
+                    .pointerInput(containerSize, edgeExclusionPx) {
                         val touchSlop = viewConfiguration.touchSlop
                         var lastTapTime = 0L
                         var pendingSingleTapJob: Job? = null
@@ -741,6 +745,13 @@ fun VideoPlayerScreen(
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             val startPos = down.position
+
+                            // Ignore touches near screen edges so system back/bar gestures work reliably
+                            val isNearEdge = startPos.x < edgeExclusionPx ||
+                                    startPos.x > containerSize.width - edgeExclusionPx ||
+                                    startPos.y < edgeExclusionPx ||
+                                    startPos.y > containerSize.height - edgeExclusionPx
+                            if (isNearEdge) return@awaitEachGesture
                             var dragMode = DragGestureMode.NONE
                             var longPressTriggered = false
 
