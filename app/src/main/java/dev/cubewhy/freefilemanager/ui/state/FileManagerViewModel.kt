@@ -3,6 +3,7 @@ package dev.cubewhy.freefilemanager.ui.state
 import android.app.Application
 import android.content.Context
 import android.os.Environment
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.cubewhy.freefilemanager.R
@@ -25,11 +26,18 @@ import dev.cubewhy.freefilemanager.search.SearchHit
 import dev.cubewhy.freefilemanager.search.SearchProgressState
 import dev.cubewhy.freefilemanager.search.SearchRequest
 import dev.cubewhy.freefilemanager.search.VfsSearchEngine
+import dev.cubewhy.freefilemanager.server.FileServerManager
 import dev.cubewhy.freefilemanager.task.ActiveTaskState
 import dev.cubewhy.freefilemanager.task.FileTaskManager
 import dev.cubewhy.freefilemanager.ui.components.QuickSheetTab
+import dev.cubewhy.freefilemanager.util.ChecksumAlgorithm
+import dev.cubewhy.freefilemanager.util.ChecksumCalculator
+import dev.cubewhy.freefilemanager.util.ChecksumResult
+import dev.cubewhy.freefilemanager.util.GitHubRelease
 import dev.cubewhy.freefilemanager.util.SharedUriPathResolver
 import dev.cubewhy.freefilemanager.util.SystemFileActions
+import dev.cubewhy.freefilemanager.util.UpdateCheckResult
+import dev.cubewhy.freefilemanager.util.UpdateChecker
 import dev.cubewhy.freefilemanager.util.UriLocateResult
 import dev.cubewhy.freefilemanager.vfs.ArchiveVfsProvider
 import dev.cubewhy.freefilemanager.vfs.Bookmark
@@ -44,6 +52,12 @@ import dev.cubewhy.freefilemanager.vfs.SafVfsProvider
 import dev.cubewhy.freefilemanager.vfs.VfsManager
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import dev.cubewhy.freefilemanager.vfs.VfsUri
+import dev.cubewhy.freefilemanager.vfs.remote.RemoteProtocolRegistry
+import dev.cubewhy.freefilemanager.vfs.remote.RemoteStorageConfig
+import dev.cubewhy.freefilemanager.vfs.remote.RemoteStorageStore
+import dev.cubewhy.freefilemanager.vfs.remote.RemoteVfsProvider
+import dev.cubewhy.freefilemanager.vfs.remote.SshAuthCancelledException
+import dev.cubewhy.freefilemanager.vfs.remote.SshAuthInteractionManager
 import dev.cubewhy.freefilemanager.viewer.ApkViewerOpener
 import dev.cubewhy.freefilemanager.viewer.ArchiveOpener
 import dev.cubewhy.freefilemanager.viewer.AudioPlayerOpener
@@ -52,6 +66,8 @@ import dev.cubewhy.freefilemanager.viewer.FileOpenerRegistry
 import dev.cubewhy.freefilemanager.viewer.ImageViewerOpener
 import dev.cubewhy.freefilemanager.viewer.NavigationOpener
 import dev.cubewhy.freefilemanager.viewer.TextEditorFileOpener
+import dev.cubewhy.freefilemanager.viewer.ThumbnailLoader
+import dev.cubewhy.freefilemanager.viewer.VideoPlayerOpener
 import dev.cubewhy.freefilemanager.viewer.ViewerOpener
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,22 +77,6 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import androidx.core.content.edit
-import dev.cubewhy.freefilemanager.server.FileServerManager
-import dev.cubewhy.freefilemanager.util.ChecksumAlgorithm
-import dev.cubewhy.freefilemanager.util.ChecksumCalculator
-import dev.cubewhy.freefilemanager.util.ChecksumResult
-import dev.cubewhy.freefilemanager.util.GitHubRelease
-import dev.cubewhy.freefilemanager.util.UpdateCheckResult
-import dev.cubewhy.freefilemanager.util.UpdateChecker
-import dev.cubewhy.freefilemanager.vfs.remote.RemoteProtocolRegistry
-import dev.cubewhy.freefilemanager.vfs.remote.RemoteStorageConfig
-import dev.cubewhy.freefilemanager.vfs.remote.RemoteStorageStore
-import dev.cubewhy.freefilemanager.vfs.remote.RemoteVfsProvider
-import dev.cubewhy.freefilemanager.vfs.remote.SshAuthCancelledException
-import dev.cubewhy.freefilemanager.vfs.remote.SshAuthInteractionManager
-import dev.cubewhy.freefilemanager.viewer.ThumbnailLoader
-import dev.cubewhy.freefilemanager.viewer.VideoPlayerOpener
 
 enum class PaneSide {
     LEFT, RIGHT;
@@ -158,6 +158,7 @@ sealed interface FileDialogState {
         val initialTargetPath: String = "",
         val initialLinkName: String = ""
     ) : FileDialogState
+
     data class RemoteStorageEditor(val editing: RemoteStorageConfig? = null) : FileDialogState
     data class Checksum(val node: VfsNode) : FileDialogState
     data class ExtractArchive(
@@ -556,18 +557,22 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 locateSharedUri(dataUri)
                 return
             }
+
             componentClass.endsWith(".TextViewerAlias") -> {
                 openExternalFileWith(dataUri, TextEditorOpener)
                 return
             }
+
             componentClass.endsWith(".ImageViewerAlias") -> {
                 openExternalFileWith(dataUri, ImageViewerOpener)
                 return
             }
+
             componentClass.endsWith(".AudioPlayerAlias") -> {
                 openExternalFileWith(dataUri, AudioPlayerOpener)
                 return
             }
+
             componentClass.endsWith(".VideoPlayerAlias") -> {
                 openExternalFileWith(dataUri, VideoPlayerOpener)
                 return
@@ -624,7 +629,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     refreshPane(targetSide, showSpinner = false)
                 }
                 emitMessage(
-                    err.message ?: getApplication<Application>().getString(R.string.msg_external_archive_failed)
+                    err.message
+                        ?: getApplication<Application>().getString(R.string.msg_external_archive_failed)
                 )
             }
         }
@@ -664,6 +670,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     val preferredName = when (result) {
                         is UriLocateResult.AccessDenied ->
                             result.displayName ?: java.io.File(result.path).name
+
                         is UriLocateResult.VirtualStream -> result.displayName
                         is UriLocateResult.Unresolvable -> result.displayName
                     }
@@ -772,6 +779,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             trimmed == "~" -> VfsUri.local(storageRoot)
             RemoteVfsProvider.tryResolveDisplayPath(trimmed, currentUri) != null ->
                 RemoteVfsProvider.tryResolveDisplayPath(trimmed, currentUri)!!
+
             trimmed.startsWith("~/") -> VfsUri.local("$storageRoot/${trimmed.removePrefix("~/")}")
             trimmed.startsWith("/") -> {
                 val normalized = java.io.File(trimmed).absolutePath
@@ -784,11 +792,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
             else -> {
                 val segments = vfsManager.parseRelativeSegments(trimmed)
-                if (segments != null) {
-                    segments.fold(currentUri) { acc, seg -> vfsManager.resolve(acc, seg) }
-                } else {
-                    VfsUri.local(trimmed)
-                }
+                segments?.fold(currentUri) { acc, seg -> vfsManager.resolve(acc, seg) }
+                    ?: VfsUri.local(trimmed)
             }
         }
 
@@ -846,8 +851,14 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             val rightRemoved = isUriUnderRemoteConfig(_uiState.value.rightPane.uri, config.id)
 
             _uiState.update { state ->
-                val leftFallback = safeFallbackHome(state, PaneSide.LEFT) { isUriUnderRemoteConfig(it, config.id) }
-                val rightFallback = safeFallbackHome(state, PaneSide.RIGHT) { isUriUnderRemoteConfig(it, config.id) }
+                val leftFallback =
+                    safeFallbackHome(state, PaneSide.LEFT) { isUriUnderRemoteConfig(it, config.id) }
+                val rightFallback = safeFallbackHome(state, PaneSide.RIGHT) {
+                    isUriUnderRemoteConfig(
+                        it,
+                        config.id
+                    )
+                }
 
                 state.copy(
                     remoteStorages = updated,
@@ -885,8 +896,14 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             val alive = mountedStorageStore.pruneDeadMounts()
             val aliveUris = alive.map { it.treeUri }.toSet()
             _uiState.update { state ->
-                val leftFallback = safeFallbackHome(state, PaneSide.LEFT) { isUriUnderRemovedMount(it, aliveUris) }
-                val rightFallback = safeFallbackHome(state, PaneSide.RIGHT) { isUriUnderRemovedMount(it, aliveUris) }
+                val leftFallback =
+                    safeFallbackHome(state, PaneSide.LEFT) { isUriUnderRemovedMount(it, aliveUris) }
+                val rightFallback = safeFallbackHome(state, PaneSide.RIGHT) {
+                    isUriUnderRemovedMount(
+                        it,
+                        aliveUris
+                    )
+                }
 
                 val nextLeft = if (isUriUnderRemovedMount(state.leftPane.uri, aliveUris)) {
                     state.leftPane.copy(
@@ -937,8 +954,14 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             val rightRemoved = isUriUnderRemovedMount(_uiState.value.rightPane.uri, aliveUris)
 
             _uiState.update { state ->
-                val leftFallback = safeFallbackHome(state, PaneSide.LEFT) { isUriUnderRemovedMount(it, aliveUris) }
-                val rightFallback = safeFallbackHome(state, PaneSide.RIGHT) { isUriUnderRemovedMount(it, aliveUris) }
+                val leftFallback =
+                    safeFallbackHome(state, PaneSide.LEFT) { isUriUnderRemovedMount(it, aliveUris) }
+                val rightFallback = safeFallbackHome(state, PaneSide.RIGHT) {
+                    isUriUnderRemovedMount(
+                        it,
+                        aliveUris
+                    )
+                }
 
                 state.copy(
                     mountedStorages = updated,
@@ -1312,21 +1335,43 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             val removedPaths = removed.map { it.path }
             val aliveSafUris = aliveSafMounts.map { it.treeUri }.toSet()
 
-            val leftLost = isUriUnderRemovedStorage(_uiState.value.leftPane.uri, aliveSafUris, removedPaths)
-            val rightLost = isUriUnderRemovedStorage(_uiState.value.rightPane.uri, aliveSafUris, removedPaths)
+            val leftLost =
+                isUriUnderRemovedStorage(_uiState.value.leftPane.uri, aliveSafUris, removedPaths)
+            val rightLost =
+                isUriUnderRemovedStorage(_uiState.value.rightPane.uri, aliveSafUris, removedPaths)
 
             _uiState.update { state ->
-                val leftFallback = safeFallbackHome(state, PaneSide.LEFT) { isUriUnderRemovedStorage(it, aliveSafUris, removedPaths) }
-                val rightFallback = safeFallbackHome(state, PaneSide.RIGHT) { isUriUnderRemovedStorage(it, aliveSafUris, removedPaths) }
+                val leftFallback = safeFallbackHome(state, PaneSide.LEFT) {
+                    isUriUnderRemovedStorage(
+                        it,
+                        aliveSafUris,
+                        removedPaths
+                    )
+                }
+                val rightFallback = safeFallbackHome(state, PaneSide.RIGHT) {
+                    isUriUnderRemovedStorage(
+                        it,
+                        aliveSafUris,
+                        removedPaths
+                    )
+                }
 
                 state.copy(
                     detectedExternalStorages = currentDetected,
                     mountedStorages = aliveSafMounts,
                     leftPane = if (leftLost) {
-                        state.leftPane.copy(uri = leftFallback, backStack = emptyList(), forwardStack = emptyList())
+                        state.leftPane.copy(
+                            uri = leftFallback,
+                            backStack = emptyList(),
+                            forwardStack = emptyList()
+                        )
                     } else state.leftPane,
                     rightPane = if (rightLost) {
-                        state.rightPane.copy(uri = rightFallback, backStack = emptyList(), forwardStack = emptyList())
+                        state.rightPane.copy(
+                            uri = rightFallback,
+                            backStack = emptyList(),
+                            forwardStack = emptyList()
+                        )
                     } else state.rightPane
                 )
             }
@@ -1455,7 +1500,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     ) {
         val resolvedTab = tab ?: _uiState.value.lastQuickSheetTab
         if (tab != null) {
-            settingsPrefs.edit { putString(KEY_QUICK_SHEET_TAB, tab.name)}
+            settingsPrefs.edit { putString(KEY_QUICK_SHEET_TAB, tab.name) }
         }
         _uiState.update {
             it.copy(
@@ -1685,17 +1730,16 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             trimmed == "~" -> VfsUri.local(storageRoot)
             RemoteVfsProvider.tryResolveDisplayPath(trimmed, baseUri) != null ->
                 RemoteVfsProvider.tryResolveDisplayPath(trimmed, baseUri)!!
+
             trimmed.startsWith("~/") -> VfsUri.local("$storageRoot/${trimmed.removePrefix("~/")}")
             trimmed.startsWith("/") -> VfsUri.local(java.io.File(trimmed).absolutePath)
             baseUri.scheme == VfsUri.SCHEME_LOCAL ->
                 VfsUri.local(java.io.File(baseUri.path, trimmed).absolutePath)
+
             else -> {
                 val segments = vfsManager.parseRelativeSegments(trimmed)
-                if (segments != null) {
-                    segments.fold(baseUri) { acc, seg -> vfsManager.resolve(acc, seg) }
-                } else {
-                    VfsUri.local(trimmed)
-                }
+                segments?.fold(baseUri) { acc, seg -> vfsManager.resolve(acc, seg) }
+                    ?: VfsUri.local(trimmed)
             }
         }
     }
@@ -1712,11 +1756,12 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
         val baseUri = resolveOutermostArchiveParent(archiveRootUri)
             ?: _uiState.value.paneState(sourceSide.opposite()).uri
-        val destUri = if (pickedDestinationUri != null && pickedDestinationUri.displayPath() == trimmed) {
-            pickedDestinationUri
-        } else {
-            resolvePathInput(trimmed, baseUri)
-        }
+        val destUri =
+            if (pickedDestinationUri != null && pickedDestinationUri.displayPath() == trimmed) {
+                pickedDestinationUri
+            } else {
+                resolvePathInput(trimmed, baseUri)
+            }
 
         val app = getApplication<Application>()
         val highlightedDestUris = java.util.Collections.synchronizedSet(linkedSetOf<VfsUri>())
@@ -1926,7 +1971,12 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                         navigate(targetSide, targetUri, recordHistory = true)
                     } else {
                         val parentUri = vfsManager.parentOf(targetUri) ?: VfsUri.local("/")
-                        navigate(targetSide, parentUri, recordHistory = true, highlightUri = targetUri)
+                        navigate(
+                            targetSide,
+                            parentUri,
+                            recordHistory = true,
+                            highlightUri = targetUri
+                        )
                     }
                 }
 
@@ -1936,6 +1986,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     val preferredName = when (result) {
                         is UriLocateResult.AccessDenied ->
                             result.displayName ?: java.io.File(result.path).name
+
                         is UriLocateResult.VirtualStream -> result.displayName
                         is UriLocateResult.Unresolvable -> result.displayName
                     }
@@ -1949,7 +2000,12 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     }.onSuccess { tempFile ->
                         val tempFileUri = VfsUri.local(tempFile.absolutePath)
                         val tempDirUri = VfsUri.local(tempFile.parentFile!!.absolutePath)
-                        navigate(targetSide, tempDirUri, recordHistory = true, highlightUri = tempFileUri)
+                        navigate(
+                            targetSide,
+                            tempDirUri,
+                            recordHistory = true,
+                            highlightUri = tempFileUri
+                        )
                         emitString(R.string.msg_locate_copied_to_temp)
                     }.onFailure { err ->
                         updatePane(targetSide) {
@@ -1980,7 +2036,11 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             runCatching {
                 vfsManager.createNestedEntry(parentUri, trimmed, isDirectory)
             }.onSuccess { result ->
-                refreshPane(side, showSpinner = false, highlightUris = setOfNotNull(result.topLevelUri))
+                refreshPane(
+                    side,
+                    showSpinner = false,
+                    highlightUris = setOfNotNull(result.topLevelUri)
+                )
                 refreshPane(side.opposite(), showSpinner = false)
             }.onFailure {
                 emitMessage(it.message ?: "Error")
@@ -2163,6 +2223,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 }
                 navigate(side, opener.targetUri(node))
             }
+
             is TextEditorFileOpener -> textEditorSession.openFile(node)
             is ViewerOpener -> {
                 val paneEntries = _uiState.value.displayedPaneState(side).entries
@@ -2428,14 +2489,14 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         val expectedUris = targets.map { vfsManager.resolve(destUri, it.name) }.toSet()
 
         val result = linkedSetOf<VfsUri>()
-        for (entry in afterEntries) {
-            val prev = beforeSnapshot[entry.uri]
+        for ((uri, _, _, size, lastModified) in afterEntries) {
+            val prev = beforeSnapshot[uri]
             if (prev == null) {
-                result.add(entry.uri)
-            } else if (entry.uri in expectedUris &&
-                (entry.size != prev.first || entry.lastModified != prev.second)
+                result.add(uri)
+            } else if (uri in expectedUris &&
+                (size != prev.first || lastModified != prev.second)
             ) {
-                result.add(entry.uri)
+                result.add(uri)
             }
         }
         if (result.isEmpty() && destUri != sourceDir) {
@@ -2475,7 +2536,11 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             context = app,
             title = app.getString(R.string.task_compressing),
             onComplete = {
-                refreshPane(side, showSpinner = false, highlightUris = setOfNotNull(createdArchiveUri))
+                refreshPane(
+                    side,
+                    showSpinner = false,
+                    highlightUris = setOfNotNull(createdArchiveUri)
+                )
                 refreshPane(side.opposite(), showSpinner = false)
             },
             onError = {
