@@ -1,6 +1,8 @@
 package dev.cubewhy.freefilemanager.ui.components
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -83,6 +86,11 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.time.Duration.Companion.milliseconds
 
+private val EntranceEasing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f) // OutQuart-like curve
+private const val MAX_STAGGER_ITEMS = 12
+private const val STAGGER_STEP = 0.05f
+private const val ITEM_ANIM_WINDOW = 0.45f
+
 @Composable
 fun FilePane(
     modifier: Modifier = Modifier,
@@ -101,6 +109,7 @@ fun FilePane(
     onScrollPositionChanged: (uri: VfsUri, index: Int, offset: Int) -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
 
     val latestIsActive by rememberUpdatedState(isActive)
     val latestOnActivate by rememberUpdatedState(onActivate)
@@ -113,6 +122,26 @@ fun FilePane(
         LazyListState(
             firstVisibleItemIndex = targetIndex,
             firstVisibleItemScrollOffset = targetOffset
+        )
+    }
+
+    // Single progress driver per directory load to avoid per-item coroutine overhead
+    val entranceProgress = remember(state.instanceId, state.entriesUri) {
+        Animatable(0f)
+    }
+    val entranceAnchorIndex = remember(state.instanceId, state.entriesUri) {
+        listState.firstVisibleItemIndex
+    }
+    val entranceSlidePx = remember(density) { with(density) { 14.dp.toPx() } }
+
+    LaunchedEffect(state.instanceId, state.entriesUri) {
+        entranceProgress.snapTo(0f)
+        entranceProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(
+                durationMillis = 320,
+                easing = LinearEasing
+            )
         )
     }
 
@@ -273,7 +302,10 @@ fun FilePane(
                                 }
                             }
                     ) {
-                        items(state.entries, key = { it.uri.toUriString() }) { node ->
+                        itemsIndexed(
+                            items = state.entries,
+                            key = { _, node -> node.uri.toUriString() }
+                        ) { index, node ->
                             val itemHighlightAlpha = if (node.uri in activeHighlightUris) {
                                 highlightAlpha.value
                             } else {
@@ -281,6 +313,28 @@ fun FilePane(
                             }
 
                             FileRowItem(
+                                modifier = Modifier
+                                    .animateItem(
+                                        fadeInSpec = null,
+                                        fadeOutSpec = tween(durationMillis = 150),
+                                        placementSpec = spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                    )
+                                    .graphicsLayer {
+                                        val progress = entranceProgress.value
+                                        if (progress < 1f) {
+                                            val relativeIndex = index - entranceAnchorIndex
+                                            if (relativeIndex in 0 until MAX_STAGGER_ITEMS) {
+                                                val start = relativeIndex * STAGGER_STEP
+                                                val rawLocal = ((progress - start) / ITEM_ANIM_WINDOW).coerceIn(0f, 1f)
+                                                val eased = EntranceEasing.transform(rawLocal)
+                                                alpha = eased
+                                                translationY = (1f - eased) * entranceSlidePx
+                                            }
+                                        }
+                                    },
                                 node = node,
                                 openerRegistry = openerRegistry,
                                 isSelected = node.uri in state.selectedUris,
@@ -363,7 +417,8 @@ private fun FileRowItem(
     highlightAlpha: Float,
     onClick: () -> Unit,
     onContextMenu: () -> Unit,
-    onSwipeSelect: () -> Unit
+    onSwipeSelect: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
@@ -386,7 +441,7 @@ private fun FileRowItem(
     }
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clipToBounds()
             .pointerInput(node.uri, node.isParentEntry) {
