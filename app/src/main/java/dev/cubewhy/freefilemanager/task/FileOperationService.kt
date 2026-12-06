@@ -158,13 +158,7 @@ class FileOperationService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val contentText = buildString {
-            if (state.currentItem.isNotEmpty()) append(state.currentItem)
-            if (!state.isIndeterminate) {
-                if (isNotEmpty()) append(" · ")
-                append("${state.progressPercent}%")
-            }
-        }.ifEmpty { getString(R.string.task_running_in_bg) }
+        val contentText = state.currentItem.ifEmpty { getString(R.string.task_running_in_bg) }
 
         val behavior = if (showProgressBar) {
             NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE
@@ -185,7 +179,11 @@ class FileOperationService : Service() {
 
         if (showProgressBar) {
             builder.setProgress(100, state.progressPercent, state.isIndeterminate)
+        } else {
+            // Clear progress bar when not in detailed mode
+            builder.setProgress(0, 0, false)
         }
+
         return builder.build()
     }
 
