@@ -1284,7 +1284,13 @@ fun FreeFileManagerScreen(
                                 state = dismissState,
                                 backgroundContent = {},
                             ) {
-                                Snackbar(snackbarData = data)
+                                Snackbar(
+                                    snackbarData = data,
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                    actionColor = MaterialTheme.colorScheme.primary,
+                                    dismissActionContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
