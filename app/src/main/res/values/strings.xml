@@ -529,4 +529,5 @@
     <string name="settings_back_behavior_label">Back button behavior</string>
     <string name="settings_back_behavior_history">Previous folder in history</string>
     <string name="settings_back_behavior_parent">Parent directory</string>
+    <string name="action_switch_storage">Switch storage</string>
 </resources>

@@ -29,6 +29,7 @@ fun ExtractArchiveDialog(
     initialDestUri: VfsUri,
     showHidden: Boolean,
     vfsManager: VfsManager,
+    storageRoots: List<DirectoryPickerRoot> = emptyList(),
     onResolvePath: (String) -> VfsUri,
     onDismiss: () -> Unit,
     onConfirm: (rawPath: String, pickedUri: VfsUri?) -> Unit
@@ -52,6 +53,7 @@ fun ExtractArchiveDialog(
             initialDir = pickerInitialUri,
             showHidden = showHidden,
             vfsManager = vfsManager,
+            storageRoots = storageRoots,
             onDismiss = { showPicker = false },
             onSelect = { selected ->
                 pickedUri = selected

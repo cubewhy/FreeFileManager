@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import dev.cubewhy.freefilemanager.R
 import dev.cubewhy.freefilemanager.backend.BackendMode
 import dev.cubewhy.freefilemanager.ui.components.DirectoryPickerDialog
+import dev.cubewhy.freefilemanager.ui.components.DirectoryPickerRoot
 import dev.cubewhy.freefilemanager.ui.components.PredictiveBackContainer
 import dev.cubewhy.freefilemanager.ui.state.BackButtonBehavior
 import dev.cubewhy.freefilemanager.ui.state.PaneSide
@@ -71,6 +72,7 @@ fun SettingsScreen(
     autoBackupOnSave: Boolean,
     autoBackupOnRemote: Boolean,
     backButtonBehavior: BackButtonBehavior,
+    storageRoots: List<DirectoryPickerRoot> = emptyList(),
     onSelectMode: (BackendMode) -> Unit,
     onSetCustomSuPath: (String) -> Unit,
     onSetHomeUri: (PaneSide, VfsUri) -> Unit,
@@ -519,6 +521,7 @@ fun SettingsScreen(
                 showHidden = showHidden,
                 vfsManager = vfsManager,
                 requireWritable = false,
+                storageRoots = storageRoots,
                 onDismiss = { pickingHomeForPane = null },
                 onSelect = { selectedUri ->
                     pickingHomeForPane = null

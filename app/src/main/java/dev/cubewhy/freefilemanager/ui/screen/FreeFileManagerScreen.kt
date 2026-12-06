@@ -142,6 +142,7 @@ import dev.cubewhy.freefilemanager.ui.components.CompressDialog
 import dev.cubewhy.freefilemanager.ui.components.ConfirmDeleteDialog
 import dev.cubewhy.freefilemanager.ui.components.CreateEntryDialog
 import dev.cubewhy.freefilemanager.ui.components.CreateSymlinkDialog
+import dev.cubewhy.freefilemanager.ui.components.DirectoryPickerRoot
 import dev.cubewhy.freefilemanager.ui.components.ExtractArchiveDialog
 import dev.cubewhy.freefilemanager.ui.components.FileConflictDialog
 import dev.cubewhy.freefilemanager.ui.components.FileContextBottomSheet
@@ -427,6 +428,96 @@ fun FreeFileManagerScreen(
     val storageRoot = Environment.getExternalStorageDirectory().absolutePath
     val internalUri = remember(storageRoot) { VfsUri.local(storageRoot) }
     val rootUri = remember { VfsUri.local("/") }
+
+    val internalLabel = stringResource(R.string.bookmark_internal_storage)
+    val rootLabel = stringResource(R.string.bookmark_root)
+    val directoryPickerRoots = remember(
+        internalUri,
+        rootUri,
+        internalLabel,
+        rootLabel,
+        orderedExternalStorages,
+        uiState.mountedStorages,
+        uiState.remoteStorages
+    ) {
+        buildList {
+            add(
+                DirectoryPickerRoot(
+                    id = "internal",
+                    label = internalLabel,
+                    subtitle = internalUri.displayPath(),
+                    uri = internalUri,
+                    icon = Icons.Default.Folder
+                )
+            )
+            add(
+                DirectoryPickerRoot(
+                    id = "root",
+                    label = rootLabel,
+                    subtitle = rootUri.displayPath(),
+                    uri = rootUri,
+                    icon = Icons.Default.Folder
+                )
+            )
+            orderedExternalStorages.forEach { entry ->
+                when (entry) {
+                    is ExternalStorageEntry.Detected -> {
+                        val storage = entry.storage
+                        val boundSaf = uiState.mountedStorages.firstOrNull { mount ->
+                            dev.cubewhy.freefilemanager.vfs.ExternalStorageMonitor
+                                .isSafMountForVolumeRoot(storage, mount)
+                        }
+                        val targetUri = when {
+                            storage.canAccessDirectly -> storage.vfsUri
+                            boundSaf != null -> boundSaf.rootVfsUri
+                            else -> null
+                        }
+                        if (targetUri != null) {
+                            add(
+                                DirectoryPickerRoot(
+                                    id = entry.orderKey,
+                                    label = storage.label,
+                                    subtitle = storage.path,
+                                    uri = targetUri,
+                                    icon = if (storage.kind == dev.cubewhy.freefilemanager.vfs.ExternalStorageKind.USB) {
+                                        Icons.Default.Usb
+                                    } else {
+                                        Icons.Default.SdStorage
+                                    }
+                                )
+                            )
+                        }
+                    }
+
+                    is ExternalStorageEntry.ManualSaf -> {
+                        val storage = entry.storage
+                        add(
+                            DirectoryPickerRoot(
+                                id = entry.orderKey,
+                                label = storage.label,
+                                subtitle = storage.rootVfsUri.displayPath(),
+                                uri = storage.rootVfsUri,
+                                icon = Icons.Default.SdStorage
+                            )
+                        )
+                    }
+                }
+            }
+            uiState.remoteStorages.forEach { remote ->
+                add(
+                    DirectoryPickerRoot(
+                        id = "remote:${remote.id}",
+                        label = remote.displayName,
+                        subtitle = remote.subtitle,
+                        uri = remote.rootVfsUri,
+                        icon = viewModel.remoteProtocolRegistry
+                            .findById(remote.protocolId)?.icon
+                            ?: Icons.Default.CloudQueue
+                    )
+                )
+            }
+        }
+    }
 
     val pathScrollState = rememberScrollState()
     val statsScrollState = rememberScrollState()
@@ -1848,6 +1939,7 @@ fun FreeFileManagerScreen(
                     autoBackupOnSave = uiState.autoBackupOnSave,
                     autoBackupOnRemote = uiState.autoBackupOnRemote,
                     backButtonBehavior = uiState.backButtonBehavior,
+                    storageRoots = directoryPickerRoots,
                     onSelectMode = { viewModel.selectBackendMode(it) },
                     onSetCustomSuPath = { viewModel.setCustomSuPath(it) },
                     onSetHomeUri = { side, uri -> viewModel.setHomeUri(side, uri) },
@@ -1868,6 +1960,7 @@ fun FreeFileManagerScreen(
                     activePaneUri = uiState.activePaneState.uri,
                     vfsManager = viewModel.vfsManager,
                     showHidden = uiState.showHidden,
+                    storageRoots = directoryPickerRoots,
                     onMessage = { viewModel.emitMessage(it) },
                     onBack = { viewModel.closeServer() }
                 )
@@ -2132,6 +2225,7 @@ fun FreeFileManagerScreen(
             initialDestUri = dialog.initialDestUri,
             showHidden = uiState.showHidden,
             vfsManager = viewModel.vfsManager,
+            storageRoots = directoryPickerRoots,
             onResolvePath = { input ->
                 viewModel.resolvePathInput(input, dialog.initialDestUri)
             },

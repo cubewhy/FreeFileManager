@@ -53,6 +53,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.cubewhy.freefilemanager.R
 import dev.cubewhy.freefilemanager.ui.components.DirectoryPickerDialog
+import dev.cubewhy.freefilemanager.ui.components.DirectoryPickerRoot
 import dev.cubewhy.freefilemanager.vfs.VfsManager
 import dev.cubewhy.freefilemanager.vfs.VfsUri
 
@@ -62,6 +63,7 @@ fun FileServerScreen(
     activePaneUri: VfsUri,
     vfsManager: VfsManager,
     showHidden: Boolean,
+    storageRoots: List<DirectoryPickerRoot> = emptyList(),
     onMessage: (String) -> Unit,
     onBack: () -> Unit
 ) {
@@ -348,6 +350,7 @@ fun FileServerScreen(
                 showHidden = showHidden,
                 vfsManager = vfsManager,
                 requireWritable = false,
+                storageRoots = storageRoots,
                 onDismiss = { showDirPicker = false },
                 onSelect = { selectedUri ->
                     showDirPicker = false
