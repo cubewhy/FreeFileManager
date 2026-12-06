@@ -1,3 +1,3 @@
 <resources>
-    <string name="app_name">Debug FFM</string>
+    <string name="app_name" translatable="false">Debug FFM</string>
 </resources>
