@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name" translatable="false">Debug FFM</string>
+    <string name="drawer_title">FFM (dev)</string>
 </resources>
