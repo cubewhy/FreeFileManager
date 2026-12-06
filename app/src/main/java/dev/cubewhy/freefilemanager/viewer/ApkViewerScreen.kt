@@ -1,6 +1,7 @@
 package dev.cubewhy.freefilemanager.viewer
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
@@ -158,6 +159,7 @@ fun ApkViewerScreen(
     var isLoading by remember(node.uri) { mutableStateOf(true) }
     var busyMessage by remember(node.uri) { mutableStateOf<String?>(null) }
     var conflictDialog by remember(node.uri) { mutableStateOf<ApkConflictType?>(null) }
+    var showInstallSuccessDialog by remember(node.uri) { mutableStateOf(false) }
 
     val defaultBackend = remember(backendManager.currentMode, rootAvailable, shizukuAvailable) {
         when (backendManager.currentMode) {
@@ -219,7 +221,7 @@ fun ApkViewerScreen(
             when (result) {
                 ApkInstallResult.Success -> {
                     refreshInstalledComparison()
-                    onMessage(successMsg)
+                    showInstallSuccessDialog = true
                 }
                 ApkInstallResult.Cancelled -> onMessage(cancelledMsg)
                 is ApkInstallResult.DowngradeConflict -> {
@@ -298,7 +300,7 @@ fun ApkViewerScreen(
             when (installResult) {
                 ApkInstallResult.Success -> {
                     refreshInstalledComparison()
-                    onMessage(successMsg)
+                    showInstallSuccessDialog = true
                 }
                 ApkInstallResult.Cancelled -> onMessage(cancelledMsg)
                 is ApkInstallResult.DowngradeConflict -> onMessage(installResult.detail)
@@ -801,6 +803,42 @@ fun ApkViewerScreen(
                 }
             },
             dismissButton = null
+        )
+    }
+
+    if (showInstallSuccessDialog && currentInfo != null) {
+        val launchIntent = remember(currentInfo.packageName) {
+            context.packageManager.getLaunchIntentForPackage(currentInfo.packageName)
+        }
+
+        AlertDialog(
+            onDismissRequest = { showInstallSuccessDialog = false },
+            title = { Text(successMsg) },
+            text = {
+                Text(
+                    text = "${currentInfo.appLabel} (${currentInfo.versionName})",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showInstallSuccessDialog = false }) {
+                    Text(stringResource(R.string.action_done))
+                }
+            },
+            confirmButton = {
+                if (launchIntent != null) {
+                    Button(
+                        onClick = {
+                            showInstallSuccessDialog = false
+                            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            runCatching { context.startActivity(launchIntent) }
+                                .onFailure { onMessage(it.message ?: "Failed to launch app") }
+                        }
+                    ) {
+                        Text(stringResource(R.string.action_open))
+                    }
+                }
+            }
         )
     }
 }

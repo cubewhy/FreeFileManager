@@ -434,6 +434,7 @@
     <string name="settings_remote_checksum_title">Calculate checksum remotely if available</string>
     <string name="settings_remote_checksum_desc">Run remote checksum commands (e.g. sha256sum) over SSH to save bandwidth, falling back to local calculation if unavailable.</string>
     <string name="action_done">Done</string>
+    <string name="action_open">Open</string>
     <string name="action_edit_order">Edit order</string>
     <string name="drawer_edit_mode_title">Edit Order</string>
     <string name="cd_drag_to_reorder">Drag to reorder</string>

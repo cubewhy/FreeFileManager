@@ -434,6 +434,7 @@
     <string name="settings_remote_checksum_title">可用时在远端计算校验和</string>
     <string name="settings_remote_checksum_desc">在 SSH 连接中优先调用远端 coreutils（如 sha256sum）以节省流量，不可用时自动回退到本地计算。</string>
     <string name="action_done">完成</string>
+    <string name="action_open">打开</string>
     <string name="action_edit_order">编辑顺序</string>
     <string name="drawer_edit_mode_title">编辑顺序</string>
     <string name="cd_drag_to_reorder">拖动以排序</string>
