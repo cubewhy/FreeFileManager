@@ -316,7 +316,7 @@
     <string name="about_version">Version</string>
     <string name="about_github">GitHub</string>
     <string name="about_open_link_failed">Unable to open link</string>
-    <string name="archive_viewer_label">FreeFileManager Archive Viewer</string>
+    <string name="archive_viewer_label">FFM Archive Viewer</string>
     <string name="msg_opening_external_archive">Opening external archive…</string>
     <string name="msg_unsupported_archive">Unsupported archive format</string>
     <string name="msg_external_archive_failed">Failed to open archive</string>

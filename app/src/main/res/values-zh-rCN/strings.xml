@@ -316,7 +316,7 @@
     <string name="about_version">版本号</string>
     <string name="about_github">GitHub 仓库</string>
     <string name="about_open_link_failed">无法打开链接</string>
-    <string name="archive_viewer_label">FreeFileManager 压缩文件查看器</string>
+    <string name="archive_viewer_label">FFM 压缩文件查看器</string>
     <string name="msg_opening_external_archive">正在打开外部压缩包…</string>
     <string name="msg_unsupported_archive">不支持的压缩包格式</string>
     <string name="msg_external_archive_failed">无法打开压缩包</string>
