@@ -87,6 +87,7 @@ internal fun FileManagerBackHandlers(
                 !isDrawerOpen &&
                 !isMultiSelectMode &&
                 !isFilterVisible &&
+                !isPaneBusy &&
                 canHandleSystemBack
     ) { events ->
         try {
