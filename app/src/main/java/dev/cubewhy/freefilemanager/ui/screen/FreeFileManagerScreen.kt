@@ -6,11 +6,20 @@ import android.os.Environment
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -99,6 +108,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -107,6 +117,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -524,7 +535,7 @@ fun FreeFileManagerScreen(
         }
     }
 
-    val pathScrollState = rememberScrollState()
+    var activePathScrollState by remember { mutableStateOf<ScrollState?>(null) }
     val statsScrollState = rememberScrollState()
 
     val openGoToPathDialog = {
@@ -1333,7 +1344,14 @@ fun FreeFileManagerScreen(
                                     }
                                     Column(
                                         modifier = Modifier
+
                                             .weight(1f)
+                                            .animateContentSize(
+                                                animationSpec = spring(
+                                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                                    stiffness = Spring.StiffnessMediumLow
+                                                )
+                                            )
                                             .combinedClickable(
                                                 onClick = openGoToPathDialog,
                                                 onLongClick = {
@@ -1349,7 +1367,9 @@ fun FreeFileManagerScreen(
                                                     viewModel.emitStringMessage(R.string.msg_path_copied)
                                                 }
                                             )
-                                            .pointerInput(pathScrollState) {
+                                            .pointerInput(activePathScrollState) {
+                                                val targetScroll =
+                                                    activePathScrollState ?: return@pointerInput
                                                 awaitPointerEventScope {
                                                     while (true) {
                                                         val event = awaitPointerEvent()
@@ -1361,7 +1381,7 @@ fun FreeFileManagerScreen(
                                                                     if (delta.x != 0f) delta.x else delta.y
                                                                 if (offset != 0f) {
                                                                     scope.launch {
-                                                                        pathScrollState.scrollBy(
+                                                                        targetScroll.scrollBy(
                                                                             offset * 48f
                                                                         )
                                                                     }
@@ -1372,17 +1392,57 @@ fun FreeFileManagerScreen(
                                                 }
                                             }
                                     ) {
+                                        val pathScrollState = rememberScrollState()
+                                        val currentPath = activePaneState.uri.displayPath()
+                                        val pathDiffHolder = remember { PathDiffHolder(currentPath) }
+                                        pathDiffHolder.update(currentPath)
+                                        val pathDiff = pathDiffHolder.state
+
+                                        LaunchedEffect(currentPath) {
+                                            withFrameNanos { }
+                                            pathScrollState.animateScrollTo(pathScrollState.maxValue)
+                                        }
+
                                         Row(
                                             modifier = Modifier.horizontalScroll(pathScrollState),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(
-                                                text = activePaneState.uri.displayPath(),
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.Medium,
-                                                maxLines = 1
-                                            )
+                                            if (pathDiff.commonPrefix.isNotEmpty()) {
+                                                Text(
+                                                    text = pathDiff.commonPrefix,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                            AnimatedContent(
+                                                targetState = pathDiff,
+                                                contentKey = { it.fullPath },
+                                                transitionSpec = {
+                                                    (fadeIn(animationSpec = tween(durationMillis = 180)) togetherWith
+                                                            fadeOut(animationSpec = tween(durationMillis = 140)))
+                                                        .using(SizeTransform(clip = false))
+                                                },
+                                                label = "cwd_diff_fade"
+                                            ) { slotState ->
+                                                val segmentText = if (slotState.fullPath == pathDiff.fullPath) {
+                                                    pathDiff.newSuffix
+                                                } else {
+                                                    pathDiff.oldSuffix
+                                                }
+                                                if (segmentText.isNotEmpty()) {
+                                                    Text(
+                                                        text = segmentText,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.Medium,
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
+                                                }
+                                            }
                                         }
+
                                         val statsText = activePaneState.diskUsage?.let { disk ->
                                             stringResource(
                                                 R.string.topbar_stats_with_disk,
@@ -1397,16 +1457,25 @@ fun FreeFileManagerScreen(
                                             activePaneState.folderCount,
                                             activePaneState.fileCount
                                         )
-                                        Row(
-                                            modifier = Modifier.horizontalScroll(statsScrollState),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = statsText,
-                                                fontSize = 10.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1
-                                            )
+                                        AnimatedContent(
+                                            targetState = statsText,
+                                            transitionSpec = {
+                                                fadeIn(animationSpec = tween(durationMillis = 160)) togetherWith
+                                                        fadeOut(animationSpec = tween(durationMillis = 120))
+                                            },
+                                            label = "cwd_stats_fade"
+                                        ) { animatedStats ->
+                                            Row(
+                                                modifier = Modifier.horizontalScroll(statsScrollState),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = animatedStats,
+                                                    fontSize = 10.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1826,12 +1895,14 @@ fun FreeFileManagerScreen(
                                             viewModel.openQuickSheet()
                                         }
                                     ) { viewModel.openDialog(FileDialogState.Create(uiState.activePane)) }
-                                    val oppositePaneUri = uiState.paneState(uiState.activePane.opposite()).uri
-                                    val syncDirectionIcon = if (uiState.activePane == PaneSide.LEFT) {
-                                        Icons.AutoMirrored.Filled.ArrowBack
-                                    } else {
-                                        Icons.AutoMirrored.Filled.ArrowForward
-                                    }
+                                    val oppositePaneUri =
+                                        uiState.paneState(uiState.activePane.opposite()).uri
+                                    val syncDirectionIcon =
+                                        if (uiState.activePane == PaneSide.LEFT) {
+                                            Icons.AutoMirrored.Filled.ArrowBack
+                                        } else {
+                                            Icons.AutoMirrored.Filled.ArrowForward
+                                        }
                                     BottomActionItem(
                                         icon = Icons.Default.Sync,
                                         badgeIcon = syncDirectionIcon,
@@ -2500,4 +2571,60 @@ private fun DrawerReorderableRow(
             }
         }
     }
+}
+
+private data class PathDiffState(
+    val fullPath: String,
+    val commonPrefix: String,
+    val oldSuffix: String,
+    val newSuffix: String
+)
+
+private class PathDiffHolder(initialPath: String) {
+    var state by mutableStateOf(
+        PathDiffState(
+            fullPath = initialPath,
+            commonPrefix = initialPath,
+            oldSuffix = "",
+            newSuffix = ""
+        )
+    )
+        private set
+
+    fun update(newPath: String) {
+        val prevPath = state.fullPath
+        if (prevPath == newPath) return
+        val (prefix, oldSuffix, newSuffix) = splitPathCommonPrefix(prevPath, newPath)
+        state = PathDiffState(
+            fullPath = newPath,
+            commonPrefix = prefix,
+            oldSuffix = oldSuffix,
+            newSuffix = newSuffix
+        )
+    }
+}
+
+private fun splitPathCommonPrefix(oldPath: String, newPath: String): Triple<String, String, String> {
+    if (oldPath == newPath) {
+        return Triple(newPath, "", "")
+    }
+    val minLen = minOf(oldPath.length, newPath.length)
+    var i = 0
+    while (i < minLen && oldPath[i] == newPath[i]) {
+        i++
+    }
+    if (i == oldPath.length && (oldPath.endsWith('/') || newPath[i] == '/' || newPath[i] == '!')) {
+        return Triple(oldPath, "", newPath.substring(i))
+    }
+    if (i == newPath.length && (newPath.endsWith('/') || oldPath[i] == '/' || oldPath[i] == '!')) {
+        return Triple(newPath, oldPath.substring(i), "")
+    }
+    val commonRaw = oldPath.substring(0, i)
+    val lastSep = maxOf(commonRaw.lastIndexOf('/'), commonRaw.lastIndexOf('!'))
+    val splitIndex = if (lastSep >= 0) lastSep + 1 else 0
+    return Triple(
+        oldPath.substring(0, splitIndex),
+        oldPath.substring(splitIndex),
+        newPath.substring(splitIndex)
+    )
 }
