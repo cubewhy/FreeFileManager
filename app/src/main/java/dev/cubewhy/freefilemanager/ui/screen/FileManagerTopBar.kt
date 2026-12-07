@@ -99,7 +99,7 @@ internal fun FileManagerTopBar(
 
     var topMenuExpanded by remember { mutableStateOf(false) }
     val filterFocusRequester = remember { FocusRequester() }
-    var activePathScrollState by remember { mutableStateOf<ScrollState?>(null) }
+    val pathScrollState = rememberScrollState()
     val statsScrollState = rememberScrollState()
 
     LaunchedEffect(uiState.isFilterVisible) {
@@ -176,9 +176,7 @@ internal fun FileManagerTopBar(
                                     viewModel.emitStringMessage(R.string.msg_path_copied)
                                 }
                             )
-                            .pointerInput(activePathScrollState) {
-                                val targetScroll =
-                                    activePathScrollState ?: return@pointerInput
+                            .pointerInput(pathScrollState) {
                                 awaitPointerEventScope {
                                     while (true) {
                                         val event = awaitPointerEvent()
@@ -190,7 +188,7 @@ internal fun FileManagerTopBar(
                                                     if (delta.x != 0f) delta.x else delta.y
                                                 if (offset != 0f) {
                                                     scope.launch {
-                                                        targetScroll.scrollBy(
+                                                        pathScrollState.scrollBy(
                                                             offset * 48f
                                                         )
                                                     }
@@ -201,11 +199,9 @@ internal fun FileManagerTopBar(
                                 }
                             }
                     ) {
-                        val pathScrollState = rememberScrollState()
                         val currentPath = activePaneState.uri.displayPath()
                         val pathDiffHolder = remember { PathDiffHolder(currentPath) }
-                        pathDiffHolder.update(currentPath)
-                        val pathDiff = pathDiffHolder.state
+                        val pathDiff = pathDiffHolder.update(currentPath)
 
                         LaunchedEffect(currentPath) {
                             withFrameNanos { }
@@ -231,7 +227,7 @@ internal fun FileManagerTopBar(
                                 transitionSpec = {
                                     (fadeIn(animationSpec = tween(durationMillis = 180)) togetherWith
                                             fadeOut(animationSpec = tween(durationMillis = 140)))
-                                        .using(SizeTransform(clip = false))
+                                        .using(null)
                                 },
                                 label = "cwd_diff_fade"
                             ) { slotState ->
@@ -240,15 +236,13 @@ internal fun FileManagerTopBar(
                                 } else {
                                     pathDiff.oldSuffix
                                 }
-                                if (segmentText.isNotEmpty()) {
-                                    Text(
-                                        text = segmentText,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
+                                Text(
+                                    text = segmentText,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         }
 
@@ -572,26 +566,25 @@ private data class PathDiffState(
 )
 
 private class PathDiffHolder(initialPath: String) {
-    var state by mutableStateOf(
-        PathDiffState(
-            fullPath = initialPath,
-            commonPrefix = initialPath,
-            oldSuffix = "",
-            newSuffix = ""
-        )
+    private var state = PathDiffState(
+        fullPath = initialPath,
+        commonPrefix = initialPath,
+        oldSuffix = "",
+        newSuffix = ""
     )
-        private set
 
-    fun update(newPath: String) {
+    fun update(newPath: String): PathDiffState {
         val prevPath = state.fullPath
-        if (prevPath == newPath) return
-        val (prefix, oldSuffix, newSuffix) = splitPathCommonPrefix(prevPath, newPath)
-        state = PathDiffState(
-            fullPath = newPath,
-            commonPrefix = prefix,
-            oldSuffix = oldSuffix,
-            newSuffix = newSuffix
-        )
+        if (prevPath != newPath) {
+            val (prefix, oldSuffix, newSuffix) = splitPathCommonPrefix(prevPath, newPath)
+            state = PathDiffState(
+                fullPath = newPath,
+                commonPrefix = prefix,
+                oldSuffix = oldSuffix,
+                newSuffix = newSuffix
+            )
+        }
+        return state
     }
 }
 
