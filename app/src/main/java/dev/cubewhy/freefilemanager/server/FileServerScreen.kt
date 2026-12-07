@@ -261,7 +261,7 @@ fun FileServerScreen(
 
             HorizontalDivider()
 
-            // auth config
+            // Auth config
             Text(
                 text = stringResource(R.string.server_section_auth),
                 style = MaterialTheme.typography.titleSmall,
@@ -303,7 +303,7 @@ fun FileServerScreen(
 
             HorizontalDivider()
 
-            // permissions
+            // Permissions
             Text(
                 text = stringResource(R.string.server_section_permissions),
                 style = MaterialTheme.typography.titleSmall,
@@ -373,7 +373,10 @@ private fun ServerToggleCard(
     onToggle: (Boolean) -> Unit,
     onCopyUrl: (String) -> Unit
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        onClick = { onToggle(!running) },
+        modifier = Modifier.fillMaxWidth()
+    ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
