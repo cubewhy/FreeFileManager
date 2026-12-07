@@ -26,16 +26,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.Shortcut
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -46,7 +42,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,10 +81,11 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.time.Duration.Companion.milliseconds
 
-private val EntranceEasing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f) // OutQuart-like curve
+private val SlideEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
+private val AlphaEasing = CubicBezierEasing(0.0f, 0.0f, 0.2f, 1.0f)
 private const val MAX_STAGGER_ITEMS = 12
-private const val STAGGER_STEP = 0.05f
-private const val ITEM_ANIM_WINDOW = 0.45f
+private const val STAGGER_STEP = 0.035f
+private const val ITEM_ANIM_WINDOW = 0.60f
 
 @Composable
 fun FilePane(
@@ -118,7 +114,8 @@ fun FilePane(
     val listState = remember(state.instanceId, state.entriesUri) {
         val maxIndex = state.entries.lastIndex.coerceAtLeast(0)
         val targetIndex = state.initialScroll.index.coerceIn(0, maxIndex)
-        val targetOffset = if (targetIndex == state.initialScroll.index) state.initialScroll.offset else 0
+        val targetOffset =
+            if (targetIndex == state.initialScroll.index) state.initialScroll.offset else 0
         LazyListState(
             firstVisibleItemIndex = targetIndex,
             firstVisibleItemScrollOffset = targetOffset
@@ -326,13 +323,44 @@ fun FilePane(
                                         val progress = entranceProgress.value
                                         if (progress < 1f) {
                                             val relativeIndex = index - entranceAnchorIndex
-                                            if (relativeIndex in 0 until MAX_STAGGER_ITEMS) {
-                                                val start = relativeIndex * STAGGER_STEP
-                                                val rawLocal = ((progress - start) / ITEM_ANIM_WINDOW).coerceIn(0f, 1f)
-                                                val eased = EntranceEasing.transform(rawLocal)
-                                                alpha = eased
-                                                translationY = (1f - eased) * entranceSlidePx
+                                            when {
+                                                relativeIndex < 0 -> {
+                                                    alpha = 1f
+                                                    translationY = 0f
+                                                }
+
+                                                relativeIndex < MAX_STAGGER_ITEMS -> {
+                                                    val start = relativeIndex * STAGGER_STEP
+                                                    val rawLocal =
+                                                        ((progress - start) / ITEM_ANIM_WINDOW).coerceIn(
+                                                            0f,
+                                                            1f
+                                                        )
+
+                                                    val slideEased = SlideEasing.transform(rawLocal)
+                                                    val alphaEased = AlphaEasing.transform(rawLocal)
+
+                                                    alpha = alphaEased
+                                                    translationY =
+                                                        (1f - slideEased) * entranceSlidePx
+                                                }
+
+                                                else -> {
+                                                    val lastStart =
+                                                        (MAX_STAGGER_ITEMS - 1) * STAGGER_STEP
+                                                    val rawLocal =
+                                                        ((progress - lastStart) / ITEM_ANIM_WINDOW).coerceIn(
+                                                            0f,
+                                                            1f
+                                                        )
+                                                    alpha = AlphaEasing.transform(rawLocal)
+                                                    translationY =
+                                                        (1f - SlideEasing.transform(rawLocal)) * entranceSlidePx
+                                                }
                                             }
+                                        } else {
+                                            alpha = 1f
+                                            translationY = 0f
                                         }
                                     },
                                 node = node,
@@ -631,6 +659,7 @@ private fun FileRowItem(
         }
     }
 }
+
 @Composable
 private fun formatMeta(node: VfsNode): String {
     if (node.isParentEntry) return stringResource(R.string.parent_directory)
@@ -639,8 +668,10 @@ private fun formatMeta(node: VfsNode): String {
         return when {
             node.isBrokenSymlink && !target.isNullOrEmpty() ->
                 stringResource(R.string.meta_symlink_broken_target, target)
+
             node.isBrokenSymlink ->
                 stringResource(R.string.meta_symlink_broken)
+
             !target.isNullOrEmpty() -> "→ $target"
             else -> node.permissions
         }
