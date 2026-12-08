@@ -46,6 +46,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -1084,7 +1085,6 @@ fun AudioPlayerScreen(
     if (showMetadataSheet && activeSession != null) {
         AudioMetadataBottomSheet(
             info = activeSession.info,
-            onMessage = onMessage,
             onDismiss = { showMetadataSheet = false }
         )
     }
@@ -1189,7 +1189,6 @@ private fun AudioLyricsPanel(
 @Composable
 private fun AudioMetadataBottomSheet(
     info: AudioTrackInfo,
-    onMessage: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1197,12 +1196,11 @@ private fun AudioMetadataBottomSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState
+        sheetState = sheetState,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 32.dp)
         ) {
@@ -1216,39 +1214,29 @@ private fun AudioMetadataBottomSheet(
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold
                 )
-                IconButton(
-                    onClick = {
-                        val text = info.metadataEntries.joinToString("\n") { (label, value) ->
-                            "$label: $value"
-                        }
-                        val clipboard =
-                            context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        clipboard.setPrimaryClip(ClipData.newPlainText("Audio Metadata", text))
-                        onMessage("Copied to clipboard")
-                    }
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ContentCopy,
-                        contentDescription = "Copy all metadata"
-                    )
-                }
             }
 
             Spacer(modifier = Modifier.height(12.dp))
 
             SelectionContainer {
-                Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                ) {
                     info.metadataEntries.forEachIndexed { index, (label, value) ->
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 8.dp)
                         ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            DisableSelection {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = value,
@@ -1267,7 +1255,6 @@ private fun AudioMetadataBottomSheet(
         }
     }
 }
-
 private suspend fun prepareAudioSession(
     cacheDir: File,
     node: VfsNode,
