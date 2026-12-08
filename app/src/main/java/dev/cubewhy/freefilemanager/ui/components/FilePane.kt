@@ -43,6 +43,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -126,12 +127,27 @@ fun FilePane(
     val entranceProgress = remember(state.instanceId, state.entriesUri) {
         Animatable(0f)
     }
-    val entranceAnchorIndex = remember(state.instanceId, state.entriesUri) {
-        listState.firstVisibleItemIndex
+    var entranceAnchorIndex by remember(state.instanceId, state.entriesUri) {
+        mutableIntStateOf(listState.firstVisibleItemIndex)
     }
     val entranceSlidePx = remember(density) { with(density) { 14.dp.toPx() } }
 
-    LaunchedEffect(state.instanceId, state.entriesUri) {
+    var wasRefreshing by remember(state.instanceId, state.entriesUri) {
+        mutableStateOf(false)
+    }
+    var refreshAnimTrigger by remember(state.instanceId, state.entriesUri) {
+        mutableIntStateOf(0)
+    }
+
+    LaunchedEffect(state.isRefreshing) {
+        if (wasRefreshing && !state.isRefreshing && state.error == null) {
+            refreshAnimTrigger++
+        }
+        wasRefreshing = state.isRefreshing
+    }
+
+    LaunchedEffect(state.instanceId, state.entriesUri, refreshAnimTrigger) {
+        entranceAnchorIndex = listState.firstVisibleItemIndex
         entranceProgress.snapTo(0f)
         entranceProgress.animateTo(
             targetValue = 1f,
