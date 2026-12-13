@@ -94,13 +94,10 @@ class RemoteVfsProvider(
     override suspend fun list(uri: VfsUri): List<VfsNode> {
         val parsed = parse(uri)
         val entries = clientFor(parsed.configId).list(parsed.relativePath)
-        return entries.map { entry ->
-            val childRel = if (parsed.relativePath.isEmpty()) {
-                entry.name
-            } else {
-                "${parsed.relativePath}/${entry.name}"
-            }
-            entry.toVfsNode(VfsUri.remote(parsed.configId, childRel))
+        // Names are chosen by the server; anything that is not a single component is dropped here.
+        return entries.mapNotNull { entry ->
+            val name = FileName.ofOrNull(entry.name) ?: return@mapNotNull null
+            entry.toVfsNode(resolve(uri, name))
         }
     }
 
@@ -244,6 +241,8 @@ class RemoteVfsProvider(
             val succeeded = try {
                 client.searchRemote(parsed.relativePath, request) { match ->
                     scanned.incrementAndGet()
+                    // Hit paths are printed by a remote shell; reject anything that could escape.
+                    FileName.pathOrNull(match.relativePath) ?: return@searchRemote
                     val fullRel = if (parsed.relativePath.isEmpty()) {
                         match.relativePath
                     } else {

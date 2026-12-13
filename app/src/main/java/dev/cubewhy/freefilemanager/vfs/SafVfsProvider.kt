@@ -122,17 +122,18 @@ class SafVfsProvider(private val context: Context) : VfsProvider {
         )?.use { cursor ->
             while (cursor.moveToNext()) {
                 val docId = cursor.getString(0) ?: continue
-                val name = cursor.getString(1) ?: continue
+                // Display names come from arbitrary third-party providers.
+                val name = cursor.getString(1)?.let(FileName::ofOrNull) ?: continue
                 val mime = cursor.getString(2).orEmpty()
                 val size = if (cursor.isNull(3)) 0L else cursor.getLong(3)
                 val lastMod = if (cursor.isNull(4)) 0L else cursor.getLong(4)
                 val isDir = mime == DocumentsContract.Document.MIME_TYPE_DIR
-                val childRel = if (parsed.relativePath.isEmpty()) name else "${parsed.relativePath}/$name"
-                docIdCache[cacheKey(parsed.treeUriString, childRel)] = docId
+                val childUri = resolve(uri, name)
+                docIdCache[cacheKey(parsed.treeUriString, parse(childUri).relativePath)] = docId
                 nodes.add(
                     VfsNode(
-                        uri = VfsUri.saf(parsed.treeUriString, childRel),
-                        name = name,
+                        uri = childUri,
+                        name = name.value,
                         isDirectory = isDir,
                         size = if (isDir) 0L else size.coerceAtLeast(0L),
                         lastModified = lastMod.coerceAtLeast(0L)

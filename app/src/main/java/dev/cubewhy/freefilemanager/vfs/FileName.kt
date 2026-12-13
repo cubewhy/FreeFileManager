@@ -20,6 +20,10 @@ value class FileName private constructor(val value: String) {
         fun ofOrNull(raw: String): FileName? =
             if (isSingleComponent(raw)) FileName(raw) else null
 
+        /** Parses a '/'-separated relative path, or returns null unless every segment is a [FileName]. */
+        fun pathOrNull(raw: String): List<FileName>? =
+            raw.split('/').map { ofOrNull(it) ?: return null }
+
         private fun isSingleComponent(raw: String): Boolean =
             raw.isNotEmpty() &&
                     raw != "." &&

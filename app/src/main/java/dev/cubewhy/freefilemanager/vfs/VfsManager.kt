@@ -658,7 +658,7 @@ class VfsManager {
         if (trimmed.startsWith("/")) return null
         val withoutTrailing = trimmed.trimEnd('/')
         if (withoutTrailing.isEmpty()) return null
-        return withoutTrailing.split('/').map { FileName.ofOrNull(it) ?: return null }
+        return FileName.pathOrNull(withoutTrailing)
     }
 
     suspend fun validateCreatePath(parent: VfsUri, rawInput: String): CreatePathCheck {

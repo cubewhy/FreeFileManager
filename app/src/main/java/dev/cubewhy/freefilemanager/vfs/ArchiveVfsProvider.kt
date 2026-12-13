@@ -97,7 +97,7 @@ class ArchiveVfsProvider(
             val backend = requireBackend(hostUri, file)
             val entries = withArchivePassword(hostUri, archiveName) { password ->
                 backend.readEntries(file, archiveName, password)
-            }
+            }.filter { it.hasSafePath() }
             if (hostStat != null && hostStat.size > 0L) {
                 entryCache[hostUri] = CachedArchiveEntries(
                     size = hostStat.size,
@@ -290,6 +290,10 @@ class ArchiveVfsProvider(
             if (parsed.innerPath.isEmpty()) childName.value else "${parsed.innerPath}/${childName.value}"
         return VfsUri.archive(parsed.hostUri, childInner)
     }
+
+    /** Entry paths are attacker-controlled; anything that is not a chain of [FileName]s is hidden. */
+    private fun ArchiveEntryInfo.hasSafePath(): Boolean =
+        FileName.pathOrNull(path.trim('/')) != null
 
     private suspend fun <T> withArchivePassword(
         hostUri: VfsUri,
