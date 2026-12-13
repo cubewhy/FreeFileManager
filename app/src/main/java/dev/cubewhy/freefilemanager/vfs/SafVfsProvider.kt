@@ -145,6 +145,20 @@ class SafVfsProvider(private val context: Context) : VfsProvider {
         nodes
     }
 
+    /** Counts raw rows: children whose display names [list] rejects still occupy the directory. */
+    override suspend fun isDirectoryEmpty(uri: VfsUri): Boolean = withContext(Dispatchers.IO) {
+        val parsed = parse(uri)
+        val docId = resolveDocumentId(parsed) ?: return@withContext false
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(parsed.treeUri, docId)
+        resolver.query(
+            childrenUri,
+            arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID),
+            null,
+            null,
+            null
+        )?.use { cursor -> cursor.count == 0 } ?: false
+    }
+
     override suspend fun stat(uri: VfsUri): VfsNode? = withContext(Dispatchers.IO) {
         val parsed = parse(uri)
         val docId = resolveDocumentId(parsed) ?: return@withContext null
@@ -296,6 +310,20 @@ class SafVfsProvider(private val context: Context) : VfsProvider {
         }
         return null
     }
+
+    /**
+     * Maps external-storage documents to the local path they are backed by, so that two trees
+     * granting overlapping folders, or a tree and a `local://` path, compare equal.
+     */
+    override fun canonicalize(uri: VfsUri): VfsUri = runCatching {
+        val parsed = parse(uri)
+        val volumeRoot = resolvePhysicalPath(parsed.treeUri) ?: return uri
+        val treeSubPath = DocumentsContract.getTreeDocumentId(parsed.treeUri).substringAfter(':', "")
+        val physicalPath = listOf(volumeRoot, treeSubPath, parsed.relativePath)
+            .filter { it.isNotEmpty() }
+            .joinToString("/")
+        VfsUri.local(File(physicalPath).canonicalPath)
+    }.getOrDefault(uri)
 
     override fun parentOf(uri: VfsUri): VfsUri? {
         val parsed = parse(uri)

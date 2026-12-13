@@ -101,6 +101,12 @@ class RemoteVfsProvider(
         }
     }
 
+    /** Asks the server directly: entries [list] drops for unsafe names still occupy the directory. */
+    override suspend fun isDirectoryEmpty(uri: VfsUri): Boolean {
+        val parsed = parse(uri)
+        return clientFor(parsed.configId).list(parsed.relativePath).isEmpty()
+    }
+
     override suspend fun stat(uri: VfsUri): VfsNode? {
         val parsed = parse(uri)
         return clientFor(parsed.configId).stat(parsed.relativePath)?.toVfsNode(uri)

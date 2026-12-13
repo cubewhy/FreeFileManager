@@ -46,6 +46,13 @@ interface VfsProvider {
 
     fun supportsSymlinks(uri: VfsUri): Boolean = false
 
+    /**
+     * Whether the directory at [uri] has no entries at all. Providers whose [list] hides entries
+     * (unsafe names, filtered archive paths, ...) must answer from the unfiltered listing, since a
+     * move deletes the source directory recursively once this returns true.
+     */
+    suspend fun isDirectoryEmpty(uri: VfsUri): Boolean = list(uri).none { !it.isParentEntry }
+
     suspend fun readLink(uri: VfsUri): String? = null
 
     suspend fun createSymlink(parent: VfsUri, linkName: FileName, targetPath: String): VfsUri {
@@ -142,13 +149,50 @@ class VfsManager {
     private fun isSameEntry(a: VfsUri, b: VfsUri): Boolean =
         a == b || canonicalize(a) == canonicalize(b)
 
+    /** Whether canonical [uri] is [ancestor] itself or lies somewhere beneath it. */
+    private fun isAtOrBelow(uri: VfsUri, ancestor: VfsUri): Boolean =
+        generateSequence(uri, ::parentOf).any { it == ancestor }
+
+    /** Whether [a] and [b] name the same entry or one contains the other, after resolving aliases. */
+    fun overlaps(a: VfsUri, b: VfsUri): Boolean {
+        val canonicalA = canonicalize(a)
+        val canonicalB = canonicalize(b)
+        return isAtOrBelow(canonicalA, canonicalB) || isAtOrBelow(canonicalB, canonicalA)
+    }
+
     /** Copying or moving a directory into its own subtree would recurse until the disk is full. */
     private fun requireNotIntoItself(source: VfsNode, targetDir: VfsUri) {
         if (!source.isDirectory || source.isSymlink) return
-        val sourceUri = canonicalize(source.uri)
-        if (generateSequence(canonicalize(targetDir), ::parentOf).any { it == sourceUri }) {
+        if (isAtOrBelow(canonicalize(targetDir), canonicalize(source.uri))) {
             throw java.io.IOException("Cannot copy or move '${source.name}' into itself")
         }
+    }
+
+    /** Replacing an ancestor of the source would delete the source along with it. */
+    private fun requireTargetNotAncestor(source: VfsNode, targetUri: VfsUri) {
+        // Canonicalize the parent, not the source: a symlink source lives where the link is.
+        val sourceParent = parentOf(source.uri)?.let(::canonicalize) ?: return
+        if (isAtOrBelow(sourceParent, canonicalize(targetUri))) {
+            throw java.io.IOException("Cannot replace '${source.name}' with a directory that contains it")
+        }
+    }
+
+    /**
+     * The directory that [source]'s children should land in: [targetUri] itself when it already is
+     * a directory, otherwise a fresh one after removing any non-directory occupying the name.
+     */
+    private suspend fun prepareDestinationDirectory(
+        targetProvider: VfsProvider,
+        targetDir: VfsUri,
+        targetUri: VfsUri,
+        resolvedName: FileName,
+        targetExists: Boolean
+    ): VfsUri {
+        if (targetExists) {
+            if (stat(targetUri)?.isDirectory == true) return targetUri
+            targetProvider.delete(targetUri)
+        }
+        return targetProvider.createDirectory(targetDir, resolvedName)
     }
 
     suspend fun renameWithProgress(
@@ -219,13 +263,14 @@ class VfsManager {
         }
 
         if (source.isDirectory) {
+            // A non-directory target was already deleted above, so only a directory remains to merge into.
             val destDir =
-                if (targetExists) targetUri else provider.createDirectory(parentUri, resolvedName)
+                if (targetIsDir) targetUri else provider.createDirectory(parentUri, resolvedName)
             val children = list(source.uri).filterNot { it.isParentEntry }
             for (child in children) {
                 moveWithProgress(child, destDir, conflictSession, onProgress)
             }
-            if (list(source.uri).none { !it.isParentEntry }) {
+            if (providerFor(source.uri).isDirectoryEmpty(source.uri)) {
                 delete(source.uri)
             }
         } else {
@@ -355,6 +400,7 @@ class VfsManager {
             onProgress(source.name, source.size.coerceAtLeast(0L))
             return@withContext
         }
+        requireTargetNotAncestor(source, targetUri)
 
         if (source.isSymlink) {
             copySymlink(source, targetDir, targetProvider, resolvedName, onProgress)
@@ -373,9 +419,8 @@ class VfsManager {
         }
 
         if (source.isDirectory) {
-            val destDir = if (targetExists) targetUri else targetProvider.createDirectory(
-                targetDir,
-                resolvedName
+            val destDir = prepareDestinationDirectory(
+                targetProvider, targetDir, targetUri, resolvedName, targetExists
             )
             val children = list(source.uri).filterNot { it.isParentEntry }
             for (child in children) {
@@ -418,6 +463,7 @@ class VfsManager {
             onProgress(source.name, source.size.coerceAtLeast(0L))
             return@withContext
         }
+        requireTargetNotAncestor(source, targetUri)
 
         val targetExists = targetProvider.exists(targetUri)
         if (source.uri.scheme == targetDir.scheme && !((source.isDirectory && !source.isSymlink) && targetExists)) {
@@ -437,15 +483,15 @@ class VfsManager {
         }
 
         if (source.isDirectory) {
-            val destDir = if (targetExists) targetUri else targetProvider.createDirectory(
-                targetDir,
-                resolvedName
+            val destDir = prepareDestinationDirectory(
+                targetProvider, targetDir, targetUri, resolvedName, targetExists
             )
             val children = list(source.uri).filterNot { it.isParentEntry }
             for (child in children) {
                 moveWithProgress(child, destDir, conflictSession, onProgress)
             }
-            if (list(source.uri).none { !it.isParentEntry }) {
+            // Children the provider hides from list() were not moved; keep the source if any remain.
+            if (sourceProvider.isDirectoryEmpty(source.uri)) {
                 delete(source.uri)
             }
         } else {

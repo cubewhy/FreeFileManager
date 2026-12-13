@@ -2651,7 +2651,9 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     ): Set<VfsUri> {
         val afterEntries = runCatching { vfsManager.list(destUri) }.getOrDefault(emptyList())
         val afterByUri = afterEntries.associateBy { it.uri }
-        val expectedUris = targets.map { vfsManager.resolve(destUri, FileName.of(it.name)) }.toSet()
+        val expectedUris = targets.mapNotNull { target ->
+            FileName.ofOrNull(target.name)?.let { vfsManager.resolve(destUri, it) }
+        }.toSet()
 
         val result = linkedSetOf<VfsUri>()
         for ((uri, _, _, size, lastModified) in afterEntries) {

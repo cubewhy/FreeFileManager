@@ -6,6 +6,7 @@ import dev.cubewhy.freefilemanager.archive.ArchivePasswordCancelledException
 import dev.cubewhy.freefilemanager.archive.ArchivePasswordManager
 import dev.cubewhy.freefilemanager.archive.ArchivePasswordRequiredException
 import dev.cubewhy.freefilemanager.archive.ArchiveRegistry
+import dev.cubewhy.freefilemanager.archive.ArchiveUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -29,9 +30,14 @@ class ArchiveVfsProvider(
         val innerPath: String
     )
 
+    /**
+     * [entries] is what the VFS exposes; [rawEntries] also keeps the entries [hasSafePath] hides,
+     * so callers that must not mistake a directory for empty can still see them.
+     */
     data class CachedArchiveEntries(
         val size: Long,
         val lastModified: Long,
+        val rawEntries: List<ArchiveEntryInfo>,
         val entries: List<ArchiveEntryInfo>
     )
 
@@ -79,7 +85,10 @@ class ArchiveVfsProvider(
         }
     }
 
-    private suspend fun readAllEntries(hostUri: VfsUri): List<ArchiveEntryInfo> {
+    private suspend fun readAllEntries(hostUri: VfsUri): List<ArchiveEntryInfo> =
+        readEntries(hostUri).entries
+
+    private suspend fun readEntries(hostUri: VfsUri): CachedArchiveEntries {
         val hostStat = runCatching { vfsManager.stat(hostUri) }.getOrNull()
         val cached = entryCache[hostUri]
         if (cached != null &&
@@ -88,24 +97,26 @@ class ArchiveVfsProvider(
             cached.size == hostStat.size &&
             cached.lastModified == hostStat.lastModified
         ) {
-            return cached.entries
+            return cached
         }
 
         val archiveName = hostUri.displayPath().substringAfterLast('/')
         val (file, isTemp) = resolveHostFile(hostUri)
         return try {
             val backend = requireBackend(hostUri, file)
-            val entries = withArchivePassword(hostUri, archiveName) { password ->
+            val rawEntries = withArchivePassword(hostUri, archiveName) { password ->
                 backend.readEntries(file, archiveName, password)
-            }.filter { it.hasSafePath() }
-            if (hostStat != null && hostStat.size > 0L) {
-                entryCache[hostUri] = CachedArchiveEntries(
-                    size = hostStat.size,
-                    lastModified = hostStat.lastModified,
-                    entries = entries
-                )
             }
-            entries
+            val result = CachedArchiveEntries(
+                size = hostStat?.size ?: 0L,
+                lastModified = hostStat?.lastModified ?: 0L,
+                rawEntries = rawEntries,
+                entries = rawEntries.filter { it.hasSafePath() }
+            )
+            if (hostStat != null && hostStat.size > 0L) {
+                entryCache[hostUri] = result
+            }
+            result
         } finally {
             if (isTemp) file.delete()
         }
@@ -155,6 +166,16 @@ class ArchiveVfsProvider(
         }
 
         children.values.toList()
+    }
+
+    /** Consults unfiltered entries, so a directory holding only hidden (unsafe) paths is not empty. */
+    override suspend fun isDirectoryEmpty(uri: VfsUri): Boolean = withContext(Dispatchers.IO) {
+        val parsed = parse(uri)
+        val prefix = if (parsed.innerPath.isEmpty()) "" else "${parsed.innerPath}/"
+        readEntries(parsed.hostUri).rawEntries.none { entry ->
+            val clean = ArchiveUtils.normalizeEntryPath(entry.path) ?: return@none false
+            clean.startsWith(prefix)
+        }
     }
 
     override suspend fun stat(uri: VfsUri): VfsNode? = withContext(Dispatchers.IO) {

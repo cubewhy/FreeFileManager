@@ -33,8 +33,8 @@ sealed interface ResolvedConflict {
     data class Rename(val newName: FileName) : ResolvedConflict
 }
 
-class ConflictSession {
-    private var batchPolicy: ConflictAction? = null
+/** [batchPolicy] pre-answers every conflict as if "apply to all" had been chosen; null asks the user. */
+class ConflictSession(private var batchPolicy: ConflictAction? = null) {
 
     suspend fun resolve(
         source: VfsNode,
