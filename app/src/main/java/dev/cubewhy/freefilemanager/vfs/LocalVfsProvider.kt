@@ -46,6 +46,10 @@ class LocalVfsProvider(
         return backend.move(source.path, dst.path)
     }
 
+    /** Resolves `/sdcard`-style aliases and symlinks; unreadable paths fall back to [uri]. */
+    override fun canonicalize(uri: VfsUri): VfsUri =
+        runCatching { VfsUri.local(File(uri.path).canonicalPath) }.getOrDefault(uri)
+
     override fun parentOf(uri: VfsUri): VfsUri? {
         val parent = File(uri.path).parentFile ?: return null
         return VfsUri.local(parent.absolutePath)

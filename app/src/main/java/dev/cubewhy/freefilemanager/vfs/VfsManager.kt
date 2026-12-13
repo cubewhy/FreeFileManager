@@ -31,6 +31,13 @@ interface VfsProvider {
 
     fun parentOf(uri: VfsUri): VfsUri?
     fun resolve(parent: VfsUri, childName: FileName): VfsUri
+
+    /**
+     * The location [uri] really refers to, so that two URIs naming the same entry compare equal.
+     * Providers whose URIs cannot alias may keep the identity default.
+     */
+    fun canonicalize(uri: VfsUri): VfsUri = uri
+
     suspend fun listLight(uri: VfsUri): List<VfsNode> = list(uri)
     suspend fun diskUsage(uri: VfsUri): DiskUsage? = null
     fun searchFastPath(request: dev.cubewhy.freefilemanager.search.SearchRequest):
@@ -129,6 +136,20 @@ class VfsManager {
 
     fun resolve(parent: VfsUri, childName: FileName): VfsUri =
         providerFor(parent).resolve(parent, childName)
+
+    private fun canonicalize(uri: VfsUri): VfsUri = providerFor(uri).canonicalize(uri)
+
+    private fun isSameEntry(a: VfsUri, b: VfsUri): Boolean =
+        a == b || canonicalize(a) == canonicalize(b)
+
+    /** Copying or moving a directory into its own subtree would recurse until the disk is full. */
+    private fun requireNotIntoItself(source: VfsNode, targetDir: VfsUri) {
+        if (!source.isDirectory || source.isSymlink) return
+        val sourceUri = canonicalize(source.uri)
+        if (generateSequence(canonicalize(targetDir), ::parentOf).any { it == sourceUri }) {
+            throw java.io.IOException("Cannot copy or move '${source.name}' into itself")
+        }
+    }
 
     suspend fun renameWithProgress(
         source: VfsNode,
@@ -325,10 +346,15 @@ class VfsManager {
         if (!targetProvider.isWritable(targetDir)) {
             throw UnsupportedOperationException("Target filesystem is read-only")
         }
+        requireNotIntoItself(source, targetDir)
 
         val resolvedName =
             resolveTargetName(source, targetDir, conflictSession) ?: return@withContext
         val targetUri = targetProvider.resolve(targetDir, resolvedName)
+        if (isSameEntry(source.uri, targetUri)) {
+            onProgress(source.name, source.size.coerceAtLeast(0L))
+            return@withContext
+        }
 
         if (source.isSymlink) {
             copySymlink(source, targetDir, targetProvider, resolvedName, onProgress)
@@ -356,10 +382,6 @@ class VfsManager {
                 copyWithProgress(child, destDir, conflictSession, onProgress)
             }
         } else {
-            if (source.uri == targetUri) {
-                onProgress(source.name, source.size.coerceAtLeast(0L))
-                return@withContext
-            }
             val buffer = ByteArray(64 * 1024)
             openInputStream(source.uri).use { input ->
                 targetProvider.openOutputStream(targetUri).use { output ->
@@ -387,11 +409,12 @@ class VfsManager {
         if (!targetProvider.isWritable(targetDir) || !sourceProvider.isWritable(source.uri)) {
             throw UnsupportedOperationException("Filesystem is read-only")
         }
+        requireNotIntoItself(source, targetDir)
 
         val resolvedName =
             resolveTargetName(source, targetDir, conflictSession) ?: return@withContext
         val targetUri = targetProvider.resolve(targetDir, resolvedName)
-        if (source.uri == targetUri) {
+        if (isSameEntry(source.uri, targetUri)) {
             onProgress(source.name, source.size.coerceAtLeast(0L))
             return@withContext
         }
