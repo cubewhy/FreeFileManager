@@ -1,7 +1,10 @@
 package dev.cubewhy.freefilemanager.server
 
+import dev.cubewhy.freefilemanager.vfs.FileName
 import dev.cubewhy.freefilemanager.vfs.VfsManager
 import dev.cubewhy.freefilemanager.vfs.VfsNode
+import dev.cubewhy.freefilemanager.vfs.VfsUri
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -14,6 +17,8 @@ import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.BufferedReader
 import java.io.BufferedWriter
+import java.io.FileNotFoundException
+import java.io.IOException
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.InetAddress
@@ -481,49 +486,19 @@ class FtpServerEngine(
                             }
 
                             "RNTO" -> {
+                                val fromVirtual = renameFromVirtual
+                                renameFromVirtual = null
                                 if (!guard.permissions.canRenameMove) {
-                                    renameFromVirtual = null
                                     reply(550, "Permission denied")
                                     continue
                                 }
-                                val fromVirtual = renameFromVirtual
-                                renameFromVirtual = null
                                 if (fromVirtual == null) {
                                     reply(503, "Use RNFR first")
                                     continue
                                 }
-                                val toVirtual = guard.normalizeVirtualPath(cwd, arg)
-                                val srcUri = guard.toVfsUri(fromVirtual)
-                                val dstSplit = guard.splitParentAndName(toVirtual)
-                                if (srcUri == null || dstSplit == null) {
-                                    reply(550, "Invalid path")
-                                    continue
-                                }
-                                val moved = runCatching {
-                                    val provider = vfsManager.providerFor(srcUri)
-                                    if (provider.moveDirect(
-                                            srcUri,
-                                            dstSplit.first,
-                                            dstSplit.second
-                                        )
-                                    ) {
-                                        true
-                                    } else {
-                                        val srcNode =
-                                            vfsManager.stat(srcUri) ?: return@runCatching false
-                                        val dstUri =
-                                            vfsManager.resolve(dstSplit.first, dstSplit.second)
-                                        if (srcNode.isDirectory) return@runCatching false
-                                        vfsManager.openInputStream(srcUri).use { i ->
-                                            vfsManager.openOutputStream(dstUri)
-                                                .use { o -> i.copyTo(o) }
-                                        }
-                                        vfsManager.delete(srcUri)
-                                        true
-                                    }
-                                }.getOrDefault(false)
-                                if (moved) reply(250, "Rename successful")
-                                else reply(550, "Rename failed")
+                                val result =
+                                    renameVirtual(fromVirtual, guard.normalizeVirtualPath(cwd, arg))
+                                reply(result.code, result.message)
                             }
 
                             "SITE" -> {
@@ -572,16 +547,9 @@ class FtpServerEngine(
                                             reply(501, "Syntax error in parameters")
                                             continue
                                         }
-                                        val toVirtual = guard.normalizeVirtualPath(cwd, subArg)
-                                        if (toVirtual == fromVirtual || toVirtual.startsWith("$fromVirtual/")) {
-                                            reply(550, "Cannot copy into itself")
-                                            continue
-                                        }
-                                        val copied = runCatching {
-                                            copyVirtualRecursive(fromVirtual, toVirtual)
-                                        }.getOrDefault(false)
-                                        if (copied) reply(250, "Copy successful")
-                                        else reply(550, "Copy failed")
+                                        val result =
+                                            copyVirtual(fromVirtual, guard.normalizeVirtualPath(cwd, subArg))
+                                        reply(result.code, result.message)
                                     }
 
                                     else -> reply(502, "SITE command not implemented")
@@ -601,40 +569,198 @@ class FtpServerEngine(
         }
     }
 
-    private suspend fun copyVirtualRecursive(srcVirtual: String, dstVirtual: String): Boolean {
-        val srcUri = guard.toVfsUri(srcVirtual) ?: return false
-        val srcNode = vfsManager.stat(srcUri) ?: return false
-        val dstSplit = guard.splitParentAndName(dstVirtual) ?: return false
-        if (!vfsManager.isWritable(dstSplit.first)) return false
+    internal data class FtpReply(val code: Int, val message: String)
 
-        return if (srcNode.isDirectory) {
-            val dstUri = guard.toVfsUri(dstVirtual) ?: return false
-            val dstStat = runCatching { vfsManager.stat(dstUri) }.getOrNull()
-            if (dstStat != null) {
-                if (!dstStat.isDirectory) return false
+    /** Finishing the operation would replace something the client is not allowed to delete. */
+    private class OverwriteDeniedException(path: String) :
+        IOException("Overwriting $path requires delete permission")
+
+    /**
+     * Whether the two locations are the same entry or one contains the other, by virtual path and
+     * after resolving aliases (symlinks, overlapping mounts) that the virtual paths cannot see.
+     * Fails closed when the VFS cannot compare them.
+     */
+    private fun overlapping(
+        fromVirtual: String,
+        srcUri: VfsUri,
+        toVirtual: String,
+        dstUri: VfsUri
+    ): Boolean = guard.overlaps(fromVirtual, toVirtual) ||
+            runCatching { vfsManager.overlaps(srcUri, dstUri) }.getOrDefault(true)
+
+    /** Null when the lookup failed: guessing "absent" would bypass the delete permission. */
+    private suspend fun existsOrNull(uri: VfsUri): Boolean? = try {
+        vfsManager.exists(uri)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
+    /** `RNFR [fromVirtual]` + `RNTO [toVirtual]`, both already normalized. */
+    internal suspend fun renameVirtual(fromVirtual: String, toVirtual: String): FtpReply {
+        if (!guard.permissions.canRenameMove) return FtpReply(550, "Permission denied")
+        val srcUri = guard.toVfsUri(fromVirtual)
+        val dstSplit = guard.splitParentAndName(toVirtual)
+        if (fromVirtual == "/" || srcUri == null || dstSplit == null) {
+            return FtpReply(550, "Invalid path")
+        }
+        if (!vfsManager.isWritable(srcUri) || !vfsManager.isWritable(dstSplit.first)) {
+            return FtpReply(550, "Permission denied")
+        }
+        val dstUri = vfsManager.resolve(dstSplit.first, dstSplit.second)
+        // Replacing an ancestor of the source deletes the source with it, and moving a directory
+        // into its own subtree never finishes.
+        if (overlapping(fromVirtual, srcUri, toVirtual, dstUri)) {
+            return FtpReply(550, "Cannot rename onto itself or into its own subtree")
+        }
+        val srcNode = try {
+            vfsManager.stat(srcUri)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } ?: return FtpReply(550, "Source not found")
+        val dstExists = existsOrNull(dstUri) ?: return FtpReply(550, "Cannot check destination")
+        // Overwriting removes the destination, which is a delete in its own right.
+        if (dstExists && !guard.permissions.canDelete) return FtpReply(550, "Permission denied")
+        // On a case-insensitive filesystem "/a" and "/A" may be one entry: deleting the
+        // "destination" or copying onto it would destroy the source, so only a provider rename is safe.
+        val maybeSameEntry = dstExists && fromVirtual.equals(toVirtual, ignoreCase = true)
+        return try {
+            val provider = vfsManager.providerFor(srcUri)
+            if (maybeSameEntry) {
+                if (!provider.moveDirect(srcUri, dstSplit.first, dstSplit.second)) {
+                    return FtpReply(550, "Rename failed")
+                }
             } else {
-                vfsManager.createDirectory(dstSplit.first, dstSplit.second)
-            }
-            val children = guard.listChildren(srcVirtual)
-            if (children != null) {
-                for ((_, name) in children) {
-                    val childSrc = if (srcVirtual == "/") "/$name" else "$srcVirtual/$name"
-                    val childDst = if (dstVirtual == "/") "/$name" else "$dstVirtual/$name"
-                    if (!copyVirtualRecursive(childSrc, childDst)) return false
+                if (dstExists) vfsManager.delete(dstUri)
+                if (!provider.moveDirect(srcUri, dstSplit.first, dstSplit.second)) {
+                    moveByCopy(srcNode, dstSplit.first, dstSplit.second)
                 }
             }
-            true
-        } else {
-            val dstUri = vfsManager.resolve(dstSplit.first, dstSplit.second)
-            vfsManager.openInputStream(srcUri).use { input ->
-                vfsManager.openOutputStream(dstUri).use { output ->
-                    input.copyTo(output, 64 * 1024)
-                    output.flush()
-                }
-            }
-            true
+            FtpReply(250, "Rename successful")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            FtpReply(550, "Rename failed")
         }
     }
+
+    /** `SITE CPFR [fromVirtual]` + `SITE CPTO [toVirtual]`, both already normalized. */
+    internal suspend fun copyVirtual(fromVirtual: String, toVirtual: String): FtpReply {
+        if (!guard.permissions.canUpload) return FtpReply(550, "Permission denied")
+        val srcUri = guard.toVfsUri(fromVirtual)
+        val dstSplit = guard.splitParentAndName(toVirtual)
+        if (srcUri == null || dstSplit == null) return FtpReply(550, "Invalid path")
+        if (!vfsManager.isWritable(dstSplit.first)) return FtpReply(550, "Permission denied")
+        val dstUri = vfsManager.resolve(dstSplit.first, dstSplit.second)
+        // Copying a directory into its own subtree never finishes, and copying onto the source
+        // (or an ancestor of it) truncates or deletes the data being read.
+        if (overlapping(fromVirtual, srcUri, toVirtual, dstUri)) {
+            return FtpReply(550, "Cannot copy into itself")
+        }
+        val dstExists = existsOrNull(dstUri) ?: return FtpReply(550, "Cannot check destination")
+        if (dstExists && !guard.permissions.canDelete) return FtpReply(550, "Permission denied")
+        // See renameVirtual: on a case-insensitive filesystem this may be the source itself.
+        if (dstExists && fromVirtual.equals(toVirtual, ignoreCase = true)) {
+            return FtpReply(550, "Cannot copy into itself")
+        }
+        return try {
+            copyVirtualRecursive(fromVirtual, toVirtual)
+            FtpReply(250, "Copy successful")
+        } catch (_: OverwriteDeniedException) {
+            FtpReply(550, "Permission denied")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            FtpReply(550, "Copy failed")
+        }
+    }
+
+    /**
+     * Copies [srcVirtual] to exactly [dstVirtual], merging into a directory that already exists
+     * there. Throws instead of continuing on any failure; replacing an existing entry needs
+     * [ServerPermissions.canDelete].
+     */
+    private suspend fun copyVirtualRecursive(srcVirtual: String, dstVirtual: String) {
+        val srcUri = guard.toVfsUri(srcVirtual) ?: throw IOException("Invalid source: $srcVirtual")
+        val srcNode = vfsManager.stat(srcUri) ?: throw FileNotFoundException(srcVirtual)
+        if (srcNode.isDirectory && srcNode.isSymlink) {
+            // Following it could loop forever or copy data from outside the shared root.
+            throw IOException("Cannot copy directory symlink: $srcVirtual")
+        }
+        val dstSplit = guard.splitParentAndName(dstVirtual)
+            ?: throw IOException("Invalid destination: $dstVirtual")
+        if (!vfsManager.isWritable(dstSplit.first)) throw IOException("Read-only: $dstVirtual")
+        val dstUri = vfsManager.resolve(dstSplit.first, dstSplit.second)
+        if (overlapping(srcVirtual, srcUri, dstVirtual, dstUri)) {
+            throw IOException("Cannot copy $srcVirtual into itself")
+        }
+        // Lookup failures propagate: guessing "absent" would bypass the delete permission.
+        val dstNode = if (vfsManager.exists(dstUri)) {
+            vfsManager.stat(dstUri) ?: throw IOException("Cannot stat $dstVirtual")
+        } else {
+            null
+        }
+        val replaces = dstNode != null && !(srcNode.isDirectory && dstNode.isDirectory)
+        if (replaces && !guard.permissions.canDelete) throw OverwriteDeniedException(dstVirtual)
+
+        if (srcNode.isDirectory) {
+            if (dstNode == null || !dstNode.isDirectory) {
+                if (dstNode != null) vfsManager.delete(dstUri)
+                vfsManager.createDirectory(dstSplit.first, dstSplit.second)
+            }
+            for (child in guard.listChildren(srcVirtual).orEmpty()) {
+                val name = FileName.ofOrNull(child.name) ?: continue
+                val childSrc = childVirtual(srcVirtual, name)
+                // Dot entries are hidden from clients, so they are not theirs to copy either.
+                if (guard.isHiddenPath(childSrc)) continue
+                copyVirtualRecursive(childSrc, childVirtual(dstVirtual, name))
+            }
+        } else {
+            if (dstNode?.isDirectory == true) vfsManager.delete(dstUri)
+            copyFile(srcUri, dstUri)
+        }
+    }
+
+    /**
+     * Copy-then-delete fallback for providers that cannot rename in place. Each entry leaves the
+     * source only after it exists at the destination, and a source directory is kept if anything
+     * in it (including entries the provider does not list) was left behind.
+     */
+    private suspend fun moveByCopy(source: VfsNode, targetParent: VfsUri, targetName: FileName) {
+        if (source.isDirectory && source.isSymlink) {
+            // Following it could loop forever or pull in data from outside the shared root.
+            throw IOException("Cannot move directory symlink by copying: ${source.name}")
+        }
+        if (source.isDirectory) {
+            val destDir = vfsManager.createDirectory(targetParent, targetName)
+            for (child in vfsManager.list(source.uri).filterNot { it.isParentEntry }) {
+                val childName = FileName.ofOrNull(child.name)
+                    ?: throw IOException("Cannot move entry with unsupported name: ${child.name}")
+                moveByCopy(child, destDir, childName)
+            }
+            if (!vfsManager.providerFor(source.uri).isDirectoryEmpty(source.uri)) {
+                throw IOException("Some entries in ${source.name} could not be moved")
+            }
+        } else {
+            copyFile(source.uri, vfsManager.resolve(targetParent, targetName))
+        }
+        vfsManager.delete(source.uri)
+    }
+
+    private suspend fun copyFile(src: VfsUri, dst: VfsUri) {
+        vfsManager.openInputStream(src).use { input ->
+            vfsManager.openOutputStream(dst).use { output ->
+                input.copyTo(output, 64 * 1024)
+                output.flush()
+            }
+        }
+    }
+
+    private fun childVirtual(parentVirtual: String, name: FileName): String =
+        if (parentVirtual == "/") "/${name.value}" else "$parentVirtual/${name.value}"
 
     private fun resolvePasvIpv4(localAddress: InetAddress): String {
         val raw = localAddress.hostAddress?.substringBefore('%')
