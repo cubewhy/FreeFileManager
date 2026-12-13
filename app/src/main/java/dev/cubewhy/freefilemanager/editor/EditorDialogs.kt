@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.cubewhy.freefilemanager.R
 import dev.cubewhy.freefilemanager.util.ByteSizeFormatter
+import dev.cubewhy.freefilemanager.vfs.FileName
 import dev.cubewhy.freefilemanager.vfs.VfsManager
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import dev.cubewhy.freefilemanager.vfs.VfsUri
@@ -519,7 +520,7 @@ fun SaveAsScreen(
     vfsManager: VfsManager,
     openerRegistry: FileOpenerRegistry,
     onDismiss: () -> Unit,
-    onConfirm: (targetDir: VfsUri, fileName: String) -> Unit
+    onConfirm: (targetDir: VfsUri, fileName: FileName) -> Unit
 ) {
     var currentDir by remember(initialDir) { mutableStateOf(initialDir) }
     var fileName by remember(initialFileName) { mutableStateOf(initialFileName) }
@@ -625,9 +626,10 @@ fun SaveAsScreen(
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
+                    val parsedName = FileName.ofOrNull(fileName.trim())
                     Button(
-                        onClick = { onConfirm(currentDir, fileName) },
-                        enabled = fileName.isNotBlank() && vfsManager.isWritable(currentDir)
+                        onClick = { parsedName?.let { onConfirm(currentDir, it) } },
+                        enabled = parsedName != null && vfsManager.isWritable(currentDir)
                     ) {
                         Text(stringResource(R.string.editor_action_save))
                     }

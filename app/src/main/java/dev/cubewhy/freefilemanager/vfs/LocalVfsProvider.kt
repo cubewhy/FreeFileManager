@@ -27,13 +27,13 @@ class LocalVfsProvider(
     override suspend fun openOutputStream(uri: VfsUri): OutputStream =
         backend.openOutputStream(uri.path)
 
-    override suspend fun createFile(parent: VfsUri, name: String): VfsUri {
+    override suspend fun createFile(parent: VfsUri, name: FileName): VfsUri {
         val target = resolve(parent, name)
         backend.createFile(target.path)
         return target
     }
 
-    override suspend fun createDirectory(parent: VfsUri, name: String): VfsUri {
+    override suspend fun createDirectory(parent: VfsUri, name: FileName): VfsUri {
         val target = resolve(parent, name)
         backend.createDirectory(target.path)
         return target
@@ -41,7 +41,7 @@ class LocalVfsProvider(
 
     override suspend fun delete(uri: VfsUri) = backend.delete(uri.path)
 
-    override suspend fun moveDirect(source: VfsUri, targetParent: VfsUri, newName: String): Boolean {
+    override suspend fun moveDirect(source: VfsUri, targetParent: VfsUri, newName: FileName): Boolean {
         val dst = resolve(targetParent, newName)
         return backend.move(source.path, dst.path)
     }
@@ -51,8 +51,8 @@ class LocalVfsProvider(
         return VfsUri.local(parent.absolutePath)
     }
 
-    override fun resolve(parent: VfsUri, childName: String): VfsUri =
-        VfsUri.local(File(parent.path, childName).absolutePath)
+    override fun resolve(parent: VfsUri, childName: FileName): VfsUri =
+        VfsUri.local(File(parent.path, childName.value).absolutePath)
 
     override fun supportsChmod(uri: VfsUri): Boolean = true
 
@@ -128,7 +128,7 @@ class LocalVfsProvider(
 
     override suspend fun readLink(uri: VfsUri): String? = backend.readLink(uri.path)
 
-    override suspend fun createSymlink(parent: VfsUri, linkName: String, targetPath: String): VfsUri {
+    override suspend fun createSymlink(parent: VfsUri, linkName: FileName, targetPath: String): VfsUri {
         val linkUri = resolve(parent, linkName)
         backend.createSymlink(targetPath, linkUri.path)
         return linkUri

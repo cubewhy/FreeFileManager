@@ -50,6 +50,7 @@ import dev.cubewhy.freefilemanager.vfs.CreatePathCheck
 import dev.cubewhy.freefilemanager.vfs.DetectedExternalStorage
 import dev.cubewhy.freefilemanager.vfs.DiskUsage
 import dev.cubewhy.freefilemanager.vfs.ExternalStorageMonitor
+import dev.cubewhy.freefilemanager.vfs.FileName
 import dev.cubewhy.freefilemanager.vfs.LocalVfsProvider
 import dev.cubewhy.freefilemanager.vfs.MountedStorage
 import dev.cubewhy.freefilemanager.vfs.MountedStorageStore
@@ -2023,15 +2024,12 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             return
         }
 
-        val missingChain = ArrayDeque<Pair<VfsUri, String>>()
+        val missingChain = ArrayDeque<Pair<VfsUri, FileName>>()
         var cursor = targetDir
         while (true) {
             val parent = vfsManager.parentOf(cursor)
                 ?: throw java.io.IOException("Destination parent does not exist: ${targetDir.displayPath()}")
-            val name = cursor.displayPath().trimEnd('/').substringAfterLast('/')
-            if (name.isEmpty()) {
-                throw java.io.IOException("Invalid destination directory: ${targetDir.displayPath()}")
-            }
+            val name = FileName.of(cursor.displayPath().trimEnd('/').substringAfterLast('/'))
             missingChain.addFirst(parent to name)
             val parentStat = runCatching { vfsManager.stat(parent) }.getOrNull()
             if (parentStat != null) {
@@ -2286,7 +2284,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
         viewModelScope.launch {
             runCatching {
-                vfsManager.createSymlink(destUri, node.name, node.uri.path)
+                vfsManager.createSymlink(destUri, FileName.of(node.name), node.uri.path)
             }.onSuccess { createdUri ->
                 refreshPane(sourceSide, showSpinner = false)
                 if (_uiState.value.paneState(destSide).uri == destUri) {
@@ -2301,46 +2299,27 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    /** Splits a link path typed by the user into its parent directory and leaf [FileName]. */
+    private fun parseLinkLocation(side: PaneSide, rawLink: String): Pair<VfsUri, FileName>? {
+        if (rawLink.endsWith("/")) return null
+        if (rawLink.startsWith("/")) {
+            val file = java.io.File(rawLink).absoluteFile
+            val parentPath = file.parent?.takeIf { it.isNotEmpty() } ?: return null
+            return VfsUri.local(parentPath) to (FileName.ofOrNull(file.name) ?: return null)
+        }
+        val segments = vfsManager.parseRelativeSegments(rawLink) ?: return null
+        val parent = segments.dropLast(1).fold(_uiState.value.paneState(side).uri, vfsManager::resolve)
+        return parent to segments.last()
+    }
+
     fun createSymlink(side: PaneSide, rawLinkInput: String, targetPath: String) {
-        val trimmedLink = rawLinkInput.trim()
         val trimmedTarget = targetPath.trim()
-        if (trimmedLink.isEmpty() ||
-            trimmedLink == "." ||
-            trimmedLink == ".." ||
-            trimmedLink == "/" ||
-            trimmedLink.endsWith("/") ||
-            trimmedLink.contains('\\') ||
-            trimmedLink.contains('\u0000') ||
-            trimmedTarget.isEmpty() ||
-            trimmedTarget.contains('\u0000')
-        ) {
+        val location = parseLinkLocation(side, rawLinkInput.trim())
+        if (location == null || trimmedTarget.isEmpty() || trimmedTarget.contains('\u0000')) {
             emitString(R.string.msg_invalid_symlink_args)
             return
         }
-
-        val (parentUri, linkName) = if (trimmedLink.startsWith("/")) {
-            val file = java.io.File(trimmedLink).absoluteFile
-            val parentPath = file.parent
-            val name = file.name
-            if (parentPath.isNullOrEmpty() || name.isEmpty() || name == "." || name == "..") {
-                emitString(R.string.msg_invalid_symlink_args)
-                return
-            }
-            VfsUri.local(parentPath) to name
-        } else if (trimmedLink.contains('/')) {
-            val segments = vfsManager.parseRelativeSegments(trimmedLink)
-            if (segments == null) {
-                emitString(R.string.msg_invalid_symlink_args)
-                return
-            }
-            val baseUri = _uiState.value.paneState(side).uri
-            val resolvedParent = segments.dropLast(1).fold(baseUri) { acc, seg ->
-                vfsManager.resolve(acc, seg)
-            }
-            resolvedParent to segments.last()
-        } else {
-            _uiState.value.paneState(side).uri to trimmedLink
-        }
+        val (parentUri, linkName) = location
 
         dismissDialog()
         if (!vfsManager.isWritable(parentUri) || !vfsManager.supportsSymlinks(parentUri)) {
@@ -2669,7 +2648,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     ): Set<VfsUri> {
         val afterEntries = runCatching { vfsManager.list(destUri) }.getOrDefault(emptyList())
         val afterByUri = afterEntries.associateBy { it.uri }
-        val expectedUris = targets.map { vfsManager.resolve(destUri, it.name) }.toSet()
+        val expectedUris = targets.map { vfsManager.resolve(destUri, FileName.of(it.name)) }.toSet()
 
         val result = linkedSetOf<VfsUri>()
         for ((uri, _, _, size, lastModified) in afterEntries) {
@@ -2692,12 +2671,12 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         side: PaneSide,
         targets: List<VfsNode>,
         backend: ArchiveBackend,
-        name: String,
+        name: FileName,
         algorithm: CompressionAlgorithm,
         password: String?,
         splitSizeBytes: Long?
     ) {
-        if (targets.isEmpty() || name.isBlank() || !backend.capabilities.canCompress) return
+        if (targets.isEmpty() || !backend.capabilities.canCompress) return
         val targetDir = _uiState.value.paneState(side).uri
         dismissDialog()
         exitMultiSelect()
@@ -2709,7 +2688,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         val request = CompressionRequest(
             sources = targets,
             targetDir = targetDir,
-            baseName = name.trim(),
+            baseName = name,
             algorithm = algorithm,
             password = password,
             splitSizeBytes = splitSizeBytes

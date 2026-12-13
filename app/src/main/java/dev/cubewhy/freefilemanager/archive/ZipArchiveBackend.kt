@@ -166,14 +166,10 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         onProgress: (OperationProgress) -> Unit
     ): VfsUri = withContext(Dispatchers.IO) {
         val ext = resolveOutputExtension(request.algorithm)
-        val archiveName = if (request.baseName.lowercase().endsWith(".$ext")) {
-            request.baseName
-        } else {
-            "${request.baseName}.$ext"
-        }
+        val archiveName = request.archiveName(ext)
 
         val workDir = File(cacheDir, "zip_work_${System.currentTimeMillis()}").apply { mkdirs() }
-        val outZipFile = File(workDir, archiveName)
+        val outZipFile = File(workDir, archiveName.value)
 
         try {
             val (items, totalBytes) = ArchiveUtils.collectFiles(vfsManager, request.sources)

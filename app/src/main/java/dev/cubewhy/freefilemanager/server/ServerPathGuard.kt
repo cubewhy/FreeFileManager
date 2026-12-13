@@ -1,5 +1,6 @@
 package dev.cubewhy.freefilemanager.server
 
+import dev.cubewhy.freefilemanager.vfs.FileName
 import dev.cubewhy.freefilemanager.vfs.VfsManager
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import dev.cubewhy.freefilemanager.vfs.VfsUri
@@ -46,20 +47,18 @@ class ServerPathGuard(
         val segments = normalized.trimStart('/').split('/')
         var cursor = config.rootUri
         for (seg in segments) {
-            if (seg.isEmpty() || seg == "." || seg == ".." || seg.contains('\u0000')) return null
-            cursor = vfsManager.resolve(cursor, seg)
+            cursor = vfsManager.resolve(cursor, FileName.ofOrNull(seg) ?: return null)
         }
         return cursor
     }
 
-    fun splitParentAndName(virtualPath: String): Pair<VfsUri, String>? {
+    fun splitParentAndName(virtualPath: String): Pair<VfsUri, FileName>? {
         val normalized = normalizeVirtualPath("/", virtualPath)
         if (normalized == "/" || isHiddenPath(normalized)) return null
         val trimmed = normalized.trimEnd('/')
         val lastSlash = trimmed.lastIndexOf('/')
         val parentVirtual = if (lastSlash <= 0) "/" else trimmed.substring(0, lastSlash)
-        val name = trimmed.substring(lastSlash + 1)
-        if (name.isEmpty() || name == "." || name == "..") return null
+        val name = FileName.ofOrNull(trimmed.substring(lastSlash + 1)) ?: return null
         val parentUri = toVfsUri(parentVirtual) ?: return null
         return parentUri to name
     }

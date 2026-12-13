@@ -236,7 +236,7 @@ class ArchiveVfsProvider(
         }
     }
 
-    override suspend fun createFile(parent: VfsUri, name: String): VfsUri =
+    override suspend fun createFile(parent: VfsUri, name: FileName): VfsUri =
         withContext(Dispatchers.IO) {
             if (!isWritable(parent)) throw UnsupportedOperationException("Archive format is read-only")
             val target = resolve(parent, name)
@@ -248,7 +248,7 @@ class ArchiveVfsProvider(
             target
         }
 
-    override suspend fun createDirectory(parent: VfsUri, name: String): VfsUri =
+    override suspend fun createDirectory(parent: VfsUri, name: FileName): VfsUri =
         withContext(Dispatchers.IO) {
             if (!isWritable(parent)) throw UnsupportedOperationException("Archive format is read-only")
             val target = resolve(parent, name)
@@ -284,10 +284,10 @@ class ArchiveVfsProvider(
         return VfsUri.archive(parsed.hostUri, parentInner)
     }
 
-    override fun resolve(parent: VfsUri, childName: String): VfsUri {
+    override fun resolve(parent: VfsUri, childName: FileName): VfsUri {
         val parsed = parse(parent)
         val childInner =
-            if (parsed.innerPath.isEmpty()) childName else "${parsed.innerPath}/$childName"
+            if (parsed.innerPath.isEmpty()) childName.value else "${parsed.innerPath}/${childName.value}"
         return VfsUri.archive(parsed.hostUri, childInner)
     }
 

@@ -21,16 +21,16 @@ interface VfsProvider {
     suspend fun exists(uri: VfsUri): Boolean
     suspend fun openInputStream(uri: VfsUri): InputStream
     suspend fun openOutputStream(uri: VfsUri): OutputStream
-    suspend fun createFile(parent: VfsUri, name: String): VfsUri
-    suspend fun createDirectory(parent: VfsUri, name: String): VfsUri
+    suspend fun createFile(parent: VfsUri, name: FileName): VfsUri
+    suspend fun createDirectory(parent: VfsUri, name: FileName): VfsUri
     suspend fun delete(uri: VfsUri)
-    suspend fun moveDirect(source: VfsUri, targetParent: VfsUri, newName: String): Boolean = false
+    suspend fun moveDirect(source: VfsUri, targetParent: VfsUri, newName: FileName): Boolean = false
     suspend fun chmod(uri: VfsUri, mode: Int, recursive: Boolean) {
         throw UnsupportedOperationException("Changing permissions is not supported on this filesystem")
     }
 
     fun parentOf(uri: VfsUri): VfsUri?
-    fun resolve(parent: VfsUri, childName: String): VfsUri
+    fun resolve(parent: VfsUri, childName: FileName): VfsUri
     suspend fun listLight(uri: VfsUri): List<VfsNode> = list(uri)
     suspend fun diskUsage(uri: VfsUri): DiskUsage? = null
     fun searchFastPath(request: dev.cubewhy.freefilemanager.search.SearchRequest):
@@ -41,7 +41,7 @@ interface VfsProvider {
 
     suspend fun readLink(uri: VfsUri): String? = null
 
-    suspend fun createSymlink(parent: VfsUri, linkName: String, targetPath: String): VfsUri {
+    suspend fun createSymlink(parent: VfsUri, linkName: FileName, targetPath: String): VfsUri {
         throw UnsupportedOperationException("Symbolic links are not supported on this filesystem")
     }
 
@@ -53,7 +53,7 @@ interface VfsProvider {
     suspend fun copyDirect(
         source: VfsUri,
         targetParent: VfsUri,
-        newName: String,
+        newName: FileName,
         recursive: Boolean = false
     ): Boolean = false
 }
@@ -103,7 +103,7 @@ class VfsManager {
         val exists = runCatching { provider.exists(uri) }.getOrDefault(false)
         if (!exists) return@withContext
 
-        val backupName = "$fileName.bak"
+        val backupName = FileName.ofOrNull("$fileName.bak") ?: return@withContext
         val backupUri = provider.resolve(parent, backupName)
 
         runCatching {
@@ -117,17 +117,17 @@ class VfsManager {
         }
     }
 
-    suspend fun createFile(parent: VfsUri, name: String): VfsUri =
+    suspend fun createFile(parent: VfsUri, name: FileName): VfsUri =
         providerFor(parent).createFile(parent, name)
 
-    suspend fun createDirectory(parent: VfsUri, name: String): VfsUri =
+    suspend fun createDirectory(parent: VfsUri, name: FileName): VfsUri =
         providerFor(parent).createDirectory(parent, name)
 
     suspend fun delete(uri: VfsUri) = providerFor(uri).delete(uri)
 
     fun parentOf(uri: VfsUri): VfsUri? = providerFor(uri).parentOf(uri)
 
-    fun resolve(parent: VfsUri, childName: String): VfsUri =
+    fun resolve(parent: VfsUri, childName: FileName): VfsUri =
         providerFor(parent).resolve(parent, childName)
 
     suspend fun renameWithProgress(
@@ -137,17 +137,8 @@ class VfsManager {
         onProgress: (currentName: String, bytesDelta: Long) -> Unit
     ): VfsUri? = withContext(Dispatchers.IO) {
         currentCoroutineContext().ensureActive()
-        val trimmed = requestedName.trim()
-        if (trimmed.isEmpty() ||
-            trimmed == "." ||
-            trimmed == ".." ||
-            trimmed.contains('/') ||
-            trimmed.contains('\\') ||
-            trimmed.contains('\u0000')
-        ) {
-            throw IllegalArgumentException("Invalid file name: $requestedName")
-        }
-        if (trimmed == source.name) return@withContext source.uri
+        val newName = FileName.of(requestedName.trim())
+        if (newName.value == source.name) return@withContext source.uri
 
         val parentUri = parentOf(source.uri)
             ?: throw UnsupportedOperationException("Cannot rename root directory")
@@ -156,24 +147,24 @@ class VfsManager {
             throw UnsupportedOperationException("Filesystem is read-only")
         }
 
-        val isCaseOnlySelfRename = trimmed.equals(source.name, ignoreCase = true) &&
-                runCatching { listLight(parentUri).none { it.name == trimmed } }.getOrDefault(false)
+        val isCaseOnlySelfRename = newName.value.equals(source.name, ignoreCase = true) &&
+                runCatching { listLight(parentUri).none { it.name == newName.value } }.getOrDefault(false)
 
         if (isCaseOnlySelfRename) {
-            val targetUri = provider.resolve(parentUri, trimmed)
-            if (!provider.moveDirect(source.uri, parentUri, trimmed)) {
-                val tempName = ".ffm_case_${System.nanoTime()}"
+            val targetUri = provider.resolve(parentUri, newName)
+            if (!provider.moveDirect(source.uri, parentUri, newName)) {
+                val tempName = FileName.of(".ffm_case_${System.nanoTime()}")
                 if (provider.moveDirect(source.uri, parentUri, tempName)) {
                     val tempUri = provider.resolve(parentUri, tempName)
-                    if (!provider.moveDirect(tempUri, parentUri, trimmed)) {
-                        provider.moveDirect(tempUri, parentUri, source.name)
+                    if (!provider.moveDirect(tempUri, parentUri, newName)) {
+                        provider.moveDirect(tempUri, parentUri, FileName.of(source.name))
                         throw java.io.IOException("Failed to rename: ${source.name}")
                     }
                 } else {
                     throw java.io.IOException("Failed to rename: ${source.name}")
                 }
             }
-            onProgress(trimmed, source.size.coerceAtLeast(1L))
+            onProgress(newName.value, source.size.coerceAtLeast(1L))
             return@withContext targetUri
         }
 
@@ -181,7 +172,7 @@ class VfsManager {
             source = source,
             targetDir = parentUri,
             conflictSession = conflictSession,
-            initialName = trimmed
+            initialName = newName
         ) ?: return@withContext null
 
         val targetUri = provider.resolve(parentUri, resolvedName)
@@ -195,7 +186,7 @@ class VfsManager {
                 provider.delete(targetUri)
             }
             if (provider.moveDirect(source.uri, parentUri, resolvedName)) {
-                onProgress(resolvedName, source.size.coerceAtLeast(1L))
+                onProgress(resolvedName.value, source.size.coerceAtLeast(1L))
                 return@withContext targetUri
             }
         }
@@ -225,7 +216,7 @@ class VfsManager {
                         val read = input.read(buffer)
                         if (read == -1) break
                         output.write(buffer, 0, read)
-                        onProgress(resolvedName, read.toLong())
+                        onProgress(resolvedName.value, read.toLong())
                     }
                 }
             }
@@ -261,15 +252,16 @@ class VfsManager {
             throw UnsupportedOperationException("Target filesystem is read-only")
         }
 
+        val name = FileName.of(source.name)
         if (source.isSymlink) {
-            copySymlink(source, targetDir, targetProvider, source.name, onProgress)
+            copySymlink(source, targetDir, targetProvider, name, onProgress)
             return@withContext
         }
 
         if (source.uri.scheme == targetDir.scheme) {
-            val canServerCopy = !source.isDirectory || !targetProvider.exists(targetProvider.resolve(targetDir, source.name))
+            val canServerCopy = !source.isDirectory || !targetProvider.exists(targetProvider.resolve(targetDir, name))
             if (canServerCopy &&
-                targetProvider.copyDirect(source.uri, targetDir, source.name, source.isDirectory)
+                targetProvider.copyDirect(source.uri, targetDir, name, source.isDirectory)
             ) {
                 onProgress(source.name, source.size.coerceAtLeast(1L))
                 return@withContext
@@ -277,13 +269,13 @@ class VfsManager {
         }
 
         if (source.isDirectory) {
-            val destDir = targetProvider.createDirectory(targetDir, source.name)
+            val destDir = targetProvider.createDirectory(targetDir, name)
             val children = list(source.uri).filterNot { it.isParentEntry }
             for (child in children) {
                 copyWithProgress(child, destDir, onProgress)
             }
         } else {
-            val targetUri = targetProvider.resolve(targetDir, source.name)
+            val targetUri = targetProvider.resolve(targetDir, name)
             val buffer = ByteArray(64 * 1024)
             openInputStream(source.uri).use { input ->
                 targetProvider.openOutputStream(targetUri).use { output ->
@@ -312,7 +304,7 @@ class VfsManager {
         }
 
         if (source.uri.scheme == targetDir.scheme) {
-            if (sourceProvider.moveDirect(source.uri, targetDir, source.name)) {
+            if (sourceProvider.moveDirect(source.uri, targetDir, FileName.of(source.name))) {
                 onProgress(source.name, source.size.coerceAtLeast(1L))
                 return@withContext
             }
@@ -348,7 +340,7 @@ class VfsManager {
         var index = 1
         while (true) {
             val candidate = "$stem ($index)$ext"
-            if (!exists(resolve(parent, candidate))) {
+            if (!exists(resolve(parent, FileName.of(candidate)))) {
                 return candidate
             }
             index++
@@ -422,7 +414,7 @@ class VfsManager {
             if (canServerCopy &&
                 targetProvider.copyDirect(source.uri, targetDir, resolvedName, source.isDirectory)
             ) {
-                onProgress(resolvedName, source.size.coerceAtLeast(1L))
+                onProgress(resolvedName.value, source.size.coerceAtLeast(1L))
                 return@withContext
             }
         }
@@ -449,7 +441,7 @@ class VfsManager {
                         val read = input.read(buffer)
                         if (read == -1) break
                         output.write(buffer, 0, read)
-                        onProgress(resolvedName, read.toLong())
+                        onProgress(resolvedName.value, read.toLong())
                     }
                 }
             }
@@ -483,7 +475,7 @@ class VfsManager {
                 targetProvider.delete(targetUri)
             }
             if (sourceProvider.moveDirect(source.uri, targetDir, resolvedName)) {
-                onProgress(resolvedName, source.size.coerceAtLeast(1L))
+                onProgress(resolvedName.value, source.size.coerceAtLeast(1L))
                 return@withContext
             }
         }
@@ -515,7 +507,7 @@ class VfsManager {
                         val read = input.read(buffer)
                         if (read == -1) break
                         output.write(buffer, 0, read)
-                        onProgress(resolvedName, read.toLong())
+                        onProgress(resolvedName.value, read.toLong())
                     }
                 }
             }
@@ -527,12 +519,12 @@ class VfsManager {
         source: VfsNode,
         targetDir: VfsUri,
         targetProvider: VfsProvider,
-        resolvedName: String,
+        resolvedName: FileName,
         onProgress: (currentName: String, bytesDelta: Long) -> Unit
     ) {
         val targetUri = targetProvider.resolve(targetDir, resolvedName)
         if (source.uri == targetUri) {
-            onProgress(resolvedName, 1L)
+            onProgress(resolvedName.value, 1L)
             return
         }
         val linkTarget = source.symlinkTarget ?: readLink(source.uri)
@@ -542,7 +534,7 @@ class VfsManager {
             }
             try {
                 targetProvider.createSymlink(targetDir, resolvedName, linkTarget)
-                onProgress(resolvedName, 1L)
+                onProgress(resolvedName.value, 1L)
                 return
             } catch (e: java.io.IOException) {
                 if (source.isBrokenSymlink || source.isDirectory) {
@@ -564,7 +556,7 @@ class VfsManager {
                     val read = input.read(buffer)
                     if (read == -1) break
                     output.write(buffer, 0, read)
-                    onProgress(resolvedName, read.toLong())
+                    onProgress(resolvedName.value, read.toLong())
                 }
             }
         }
@@ -574,8 +566,8 @@ class VfsManager {
         source: VfsNode,
         targetDir: VfsUri,
         conflictSession: dev.cubewhy.freefilemanager.task.ConflictSession,
-        initialName: String = source.name
-    ): String? {
+        initialName: FileName = FileName.of(source.name)
+    ): FileName? {
         var candidateName = initialName
         while (true) {
             val candidateUri = resolve(targetDir, candidateName)
@@ -583,10 +575,10 @@ class VfsManager {
 
             val existingNode = stat(candidateUri) ?: VfsNode(
                 uri = candidateUri,
-                name = candidateName,
+                name = candidateName.value,
                 isDirectory = source.isDirectory
             )
-            val suggested = generateAutoRenameName(targetDir, candidateName, source.isDirectory)
+            val suggested = generateAutoRenameName(targetDir, candidateName.value, source.isDirectory)
             when (
                 val resolved = conflictSession.resolve(
                     source = source,
@@ -598,7 +590,7 @@ class VfsManager {
                 dev.cubewhy.freefilemanager.task.ResolvedConflict.Skip -> return null
                 dev.cubewhy.freefilemanager.task.ResolvedConflict.Overwrite -> return candidateName
                 is dev.cubewhy.freefilemanager.task.ResolvedConflict.Rename -> {
-                    candidateName = resolved.newName
+                    candidateName = FileName.of(resolved.newName)
                 }
             }
         }
@@ -608,7 +600,7 @@ class VfsManager {
 
     suspend fun readLink(uri: VfsUri): String? = providerFor(uri).readLink(uri)
 
-    suspend fun createSymlink(parent: VfsUri, linkName: String, targetPath: String): VfsUri =
+    suspend fun createSymlink(parent: VfsUri, linkName: FileName, targetPath: String): VfsUri =
         providerFor(parent).createSymlink(parent, linkName, targetPath)
 
     suspend fun resolveSymlinkTarget(node: VfsNode): VfsUri? {
@@ -661,19 +653,12 @@ class VfsManager {
             kotlinx.coroutines.flow.Flow<dev.cubewhy.freefilemanager.search.SearchProgressState>? =
         providerFor(request.rootUri).searchFastPath(request)
 
-    fun parseRelativeSegments(rawInput: String): List<String>? {
+    fun parseRelativeSegments(rawInput: String): List<FileName>? {
         val trimmed = rawInput.trim()
-        if (trimmed.isEmpty()) return null
-        if (trimmed.startsWith("/") || trimmed.contains('\\') || trimmed.contains('\u0000')) {
-            return null
-        }
+        if (trimmed.startsWith("/")) return null
         val withoutTrailing = trimmed.trimEnd('/')
         if (withoutTrailing.isEmpty()) return null
-        val segments = withoutTrailing.split('/')
-        if (segments.any { it.isEmpty() || it == "." || it == ".." }) {
-            return null
-        }
-        return segments
+        return withoutTrailing.split('/').map { FileName.ofOrNull(it) ?: return null }
     }
 
     suspend fun validateCreatePath(parent: VfsUri, rawInput: String): CreatePathCheck {
@@ -687,7 +672,7 @@ class VfsManager {
             val existing = stat(next)
             if (existing != null) {
                 if (!existing.isDirectory) {
-                    return CreatePathCheck.IntermediateIsFile(seg)
+                    return CreatePathCheck.IntermediateIsFile(seg.value)
                 }
             } else {
                 return CreatePathCheck.Available

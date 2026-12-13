@@ -2,6 +2,7 @@ package dev.cubewhy.freefilemanager.server
 
 import android.util.Base64
 import android.webkit.MimeTypeMap
+import dev.cubewhy.freefilemanager.vfs.FileName
 import dev.cubewhy.freefilemanager.vfs.VfsManager
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import kotlinx.coroutines.CoroutineScope
@@ -494,13 +495,13 @@ class WebDavServerEngine(
     private suspend fun copyNodeToExactTarget(
         source: VfsNode,
         targetParent: dev.cubewhy.freefilemanager.vfs.VfsUri,
-        targetName: String
+        targetName: FileName
     ) {
         if (source.isDirectory) {
             val destDir = vfsManager.createDirectory(targetParent, targetName)
             val children = vfsManager.list(source.uri).filterNot { it.isParentEntry }
             for (child in children) {
-                copyNodeToExactTarget(child, destDir, child.name)
+                copyNodeToExactTarget(child, destDir, FileName.of(child.name))
             }
         } else {
             val destUri = vfsManager.resolve(targetParent, targetName)

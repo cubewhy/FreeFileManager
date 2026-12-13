@@ -126,11 +126,7 @@ class TarArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         onProgress: (OperationProgress) -> Unit
     ): VfsUri = withContext(Dispatchers.IO) {
         val ext = resolveOutputExtension(request.algorithm)
-        val archiveName = if (request.baseName.lowercase().endsWith(".$ext")) {
-            request.baseName
-        } else {
-            "${request.baseName}.$ext"
-        }
+        val archiveName = request.archiveName(ext)
 
         val tempFile = File.createTempFile("compress_", ".$ext", cacheDir)
         try {

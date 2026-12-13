@@ -70,6 +70,7 @@ import dev.cubewhy.freefilemanager.task.ActiveTaskState
 import dev.cubewhy.freefilemanager.ui.state.SortMode
 import dev.cubewhy.freefilemanager.util.ByteSizeFormatter
 import dev.cubewhy.freefilemanager.vfs.CreatePathCheck
+import dev.cubewhy.freefilemanager.vfs.FileName
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import dev.cubewhy.freefilemanager.viewer.FileOpener
 import dev.cubewhy.freefilemanager.viewer.FileOpenerRegistry
@@ -289,7 +290,7 @@ fun CompressDialog(
     onDismiss: () -> Unit,
     onConfirm: (
         backend: ArchiveBackend,
-        name: String,
+        name: FileName,
         algorithm: CompressionAlgorithm,
         password: String?,
         splitSizeBytes: Long?
@@ -399,17 +400,19 @@ fun CompressDialog(
             }
         },
         confirmButton = {
+            val parsedName = FileName.ofOrNull(name.trim())
             TextButton(
                 onClick = {
+                    if (parsedName == null) return@TextButton
                     val pwd = if (caps.supportsPassword && password.isNotEmpty()) password else null
                     val splitBytes = if (caps.supportsSplit) {
                         splitSizeMb.toLongOrNull()?.takeIf { it > 0L }?.times(1024L * 1024L)
                     } else {
                         null
                     }
-                    onConfirm(selectedBackend, name, selectedAlgorithm, pwd, splitBytes)
+                    onConfirm(selectedBackend, parsedName, selectedAlgorithm, pwd, splitBytes)
                 },
-                enabled = name.isNotBlank()
+                enabled = parsedName != null
             ) {
                 Text(stringResource(R.string.action_compress))
             }

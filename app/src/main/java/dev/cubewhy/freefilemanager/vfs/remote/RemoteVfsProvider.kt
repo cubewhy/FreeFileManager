@@ -4,6 +4,7 @@ import dev.cubewhy.freefilemanager.search.SearchHit
 import dev.cubewhy.freefilemanager.search.SearchProgressState
 import dev.cubewhy.freefilemanager.search.SearchRequest
 import dev.cubewhy.freefilemanager.vfs.DiskUsage
+import dev.cubewhy.freefilemanager.vfs.FileName
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import dev.cubewhy.freefilemanager.vfs.VfsProvider
 import dev.cubewhy.freefilemanager.vfs.VfsUri
@@ -123,14 +124,14 @@ class RemoteVfsProvider(
         return clientFor(parsed.configId).openOutputStream(parsed.relativePath)
     }
 
-    override suspend fun createFile(parent: VfsUri, name: String): VfsUri {
+    override suspend fun createFile(parent: VfsUri, name: FileName): VfsUri {
         val target = resolve(parent, name)
         val parsed = parse(target)
         clientFor(parsed.configId).createFile(parsed.relativePath)
         return target
     }
 
-    override suspend fun createDirectory(parent: VfsUri, name: String): VfsUri {
+    override suspend fun createDirectory(parent: VfsUri, name: FileName): VfsUri {
         val target = resolve(parent, name)
         val parsed = parse(target)
         clientFor(parsed.configId).createDirectory(parsed.relativePath)
@@ -142,33 +143,23 @@ class RemoteVfsProvider(
         clientFor(parsed.configId).delete(parsed.relativePath)
     }
 
-    override suspend fun moveDirect(source: VfsUri, targetParent: VfsUri, newName: String): Boolean {
+    override suspend fun moveDirect(source: VfsUri, targetParent: VfsUri, newName: FileName): Boolean {
         val src = parse(source)
-        val dstParent = parse(targetParent)
-        if (src.configId != dstParent.configId) return false
-        val dstRel = if (dstParent.relativePath.isEmpty()) {
-            newName
-        } else {
-            "${dstParent.relativePath}/$newName"
-        }
-        return clientFor(src.configId).rename(src.relativePath, dstRel)
+        val dst = parse(resolve(targetParent, newName))
+        if (src.configId != dst.configId) return false
+        return clientFor(src.configId).rename(src.relativePath, dst.relativePath)
     }
 
     override suspend fun copyDirect(
         source: VfsUri,
         targetParent: VfsUri,
-        newName: String,
+        newName: FileName,
         recursive: Boolean
     ): Boolean {
         val src = parse(source)
-        val dstParent = parse(targetParent)
-        if (src.configId != dstParent.configId) return false
-        val dstRel = if (dstParent.relativePath.isEmpty()) {
-            newName
-        } else {
-            "${dstParent.relativePath}/$newName"
-        }
-        return clientFor(src.configId).copyServerSide(src.relativePath, dstRel, recursive)
+        val dst = parse(resolve(targetParent, newName))
+        if (src.configId != dst.configId) return false
+        return clientFor(src.configId).copyServerSide(src.relativePath, dst.relativePath, recursive)
     }
 
     override suspend fun chmod(uri: VfsUri, mode: Int, recursive: Boolean) {
@@ -181,7 +172,7 @@ class RemoteVfsProvider(
         return clientFor(parsed.configId).readLink(parsed.relativePath)
     }
 
-    override suspend fun createSymlink(parent: VfsUri, linkName: String, targetPath: String): VfsUri {
+    override suspend fun createSymlink(parent: VfsUri, linkName: FileName, targetPath: String): VfsUri {
         val target = resolve(parent, linkName)
         val parsed = parse(target)
         clientFor(parsed.configId).createSymlink(parsed.relativePath, targetPath)
@@ -201,12 +192,12 @@ class RemoteVfsProvider(
         return VfsUri.remote(parsed.configId, parentRel)
     }
 
-    override fun resolve(parent: VfsUri, childName: String): VfsUri {
+    override fun resolve(parent: VfsUri, childName: FileName): VfsUri {
         val parsed = parse(parent)
         val childRel = if (parsed.relativePath.isEmpty()) {
-            childName
+            childName.value
         } else {
-            "${parsed.relativePath}/$childName"
+            "${parsed.relativePath}/${childName.value}"
         }
         return VfsUri.remote(parsed.configId, childRel)
     }

@@ -1,5 +1,6 @@
 package dev.cubewhy.freefilemanager.archive
 
+import dev.cubewhy.freefilemanager.vfs.FileName
 import dev.cubewhy.freefilemanager.vfs.VfsManager
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import dev.cubewhy.freefilemanager.vfs.VfsUri
@@ -51,11 +52,16 @@ data class ArchiveCapabilities(
 data class CompressionRequest(
     val sources: List<VfsNode>,
     val targetDir: VfsUri,
-    val baseName: String,
+    val baseName: FileName,
     val algorithm: CompressionAlgorithm,
     val password: String? = null,
     val splitSizeBytes: Long? = null
-)
+) {
+    /** [baseName] with [extension] appended unless the user already typed it. */
+    fun archiveName(extension: String): FileName =
+        if (baseName.value.lowercase(Locale.US).endsWith(".$extension")) baseName
+        else FileName.of("${baseName.value}.$extension")
+}
 
 data class OperationProgress(
     val currentItem: String,
@@ -278,7 +284,7 @@ internal object ArchiveUtils {
     suspend fun writeFileToVfsWithOptionalSplit(
         sourceFile: File,
         targetDir: VfsUri,
-        archiveFileName: String,
+        archiveFileName: FileName,
         splitSizeBytes: Long?,
         vfsManager: VfsManager
     ): VfsUri {
@@ -302,7 +308,7 @@ internal object ArchiveUtils {
                 var remaining = sourceFile.length()
                 while (remaining > 0L) {
                     currentCoroutineContext().ensureActive()
-                    val partName = "$archiveFileName.%03d".format(partIndex++)
+                    val partName = FileName.of("${archiveFileName.value}.%03d".format(partIndex++))
                     val partUri = vfsManager.resolve(targetDir, partName)
                     if (firstPartUri == null) firstPartUri = partUri
                     var partWritten = 0L

@@ -156,11 +156,7 @@ class SevenZArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         vfsManager: VfsManager,
         onProgress: (OperationProgress) -> Unit
     ): VfsUri = withContext(Dispatchers.IO) {
-        val archiveName = if (request.baseName.lowercase().endsWith(".7z")) {
-            request.baseName
-        } else {
-            "${request.baseName}.7z"
-        }
+        val archiveName = request.archiveName("7z")
         val tempFile = File.createTempFile("compress_", ".7z", cacheDir)
         try {
             val (items, totalBytes) = ArchiveUtils.collectFiles(vfsManager, request.sources)

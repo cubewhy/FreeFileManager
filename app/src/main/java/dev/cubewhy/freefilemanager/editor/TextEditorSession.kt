@@ -1,6 +1,7 @@
 package dev.cubewhy.freefilemanager.editor
 
 import dev.cubewhy.freefilemanager.archive.ArchivePasswordCancelledException
+import dev.cubewhy.freefilemanager.vfs.FileName
 import dev.cubewhy.freefilemanager.vfs.VfsManager
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import dev.cubewhy.freefilemanager.vfs.VfsUri
@@ -184,7 +185,7 @@ class TextEditorSession(
 
     fun openScratchBuffer(defaultDir: VfsUri) {
         val scratchName = "untitled.txt"
-        val scratchUri = vfsManager.resolve(defaultDir, scratchName)
+        val scratchUri = vfsManager.resolve(defaultDir, FileName.of(scratchName))
         val buffer = EditorBuffer(
             uri = scratchUri,
             name = scratchName,
@@ -519,12 +520,10 @@ class TextEditorSession(
         }
     }
 
-    fun saveActiveAs(targetDir: VfsUri, fileName: String, savedMessage: String) {
+    fun saveActiveAs(targetDir: VfsUri, fileName: FileName, savedMessage: String) {
         val active = _state.value.activeBuffer ?: return
-        val trimmed = fileName.trim()
-        if (trimmed.isEmpty()) return
         dismissDialog()
-        val targetUri = vfsManager.resolve(targetDir, trimmed)
+        val targetUri = vfsManager.resolve(targetDir, fileName)
         scope.launch {
             runCatching {
                 TextEncodingDetector.saveDocument(
@@ -535,11 +534,11 @@ class TextEditorSession(
                     lineBreak = active.lineBreak
                 )
             }.onSuccess {
-                val nextSyntax = SyntaxRegistry.detectForFileName(trimmed).id
+                val nextSyntax = SyntaxRegistry.detectForFileName(fileName.value).id
                 updateBuffer(active.id) {
                     it.copy(
                         uri = targetUri,
-                        name = trimmed,
+                        name = fileName.value,
                         isLoaded = true,
                         isModified = false,
                         isUntitled = false,

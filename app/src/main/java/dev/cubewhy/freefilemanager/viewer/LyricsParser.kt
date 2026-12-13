@@ -1,5 +1,6 @@
 package dev.cubewhy.freefilemanager.viewer
 
+import dev.cubewhy.freefilemanager.vfs.FileName
 import dev.cubewhy.freefilemanager.vfs.VfsManager
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import java.io.File
@@ -69,7 +70,7 @@ object LyricsParser {
         val baseName = node.name.substringBeforeLast('.', node.name)
         if (baseName.isBlank()) return null
 
-        val lrcUri = vfsManager.resolve(parentUri, "$baseName.lrc")
+        val lrcUri = vfsManager.resolve(parentUri, FileName.ofOrNull("$baseName.lrc") ?: return null)
         val exists = runCatching { vfsManager.exists(lrcUri) }.getOrDefault(false)
         if (!exists) return null
 

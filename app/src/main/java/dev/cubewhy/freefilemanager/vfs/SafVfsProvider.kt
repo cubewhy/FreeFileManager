@@ -215,7 +215,7 @@ class SafVfsProvider(private val context: Context) : VfsProvider {
             ?: throw IOException("Cannot write: ${uri.displayPath()}")
     }
 
-    override suspend fun createFile(parent: VfsUri, name: String): VfsUri =
+    override suspend fun createFile(parent: VfsUri, name: FileName): VfsUri =
         withContext(Dispatchers.IO) {
             val target = resolve(parent, name)
             val parsedTarget = parse(target)
@@ -226,14 +226,14 @@ class SafVfsProvider(private val context: Context) : VfsProvider {
             val parentDocId = resolveDocumentId(parsedParent)
                 ?: throw FileNotFoundException("Parent not found")
             val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(parsedParent.treeUri, parentDocId)
-            val created = DocumentsContract.createDocument(resolver, parentDocUri, resolveMimeType(name), name)
+            val created = DocumentsContract.createDocument(resolver, parentDocUri, resolveMimeType(name.value), name.value)
                 ?: throw IOException("Failed to create file: $name")
             val createdDocId = DocumentsContract.getDocumentId(created)
             docIdCache[cacheKey(parsedTarget.treeUriString, parsedTarget.relativePath)] = createdDocId
             target
         }
 
-    override suspend fun createDirectory(parent: VfsUri, name: String): VfsUri =
+    override suspend fun createDirectory(parent: VfsUri, name: FileName): VfsUri =
         withContext(Dispatchers.IO) {
             val target = resolve(parent, name)
             val existing = stat(target)
@@ -249,7 +249,7 @@ class SafVfsProvider(private val context: Context) : VfsProvider {
                 resolver,
                 parentDocUri,
                 DocumentsContract.Document.MIME_TYPE_DIR,
-                name
+                name.value
             ) ?: throw IOException("Failed to create directory: $name")
             val parsedTarget = parse(target)
             docIdCache[cacheKey(parsedTarget.treeUriString, parsedTarget.relativePath)] =
@@ -304,9 +304,9 @@ class SafVfsProvider(private val context: Context) : VfsProvider {
         return VfsUri.saf(parsed.treeUriString, parentRel)
     }
 
-    override fun resolve(parent: VfsUri, childName: String): VfsUri {
+    override fun resolve(parent: VfsUri, childName: FileName): VfsUri {
         val parsed = parse(parent)
-        val childRel = if (parsed.relativePath.isEmpty()) childName else "${parsed.relativePath}/$childName"
+        val childRel = if (parsed.relativePath.isEmpty()) childName.value else "${parsed.relativePath}/${childName.value}"
         return VfsUri.saf(parsed.treeUriString, childRel)
     }
 
@@ -315,14 +315,14 @@ class SafVfsProvider(private val context: Context) : VfsProvider {
         return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
     }
 
-    override suspend fun moveDirect(source: VfsUri, targetParent: VfsUri, newName: String): Boolean =
+    override suspend fun moveDirect(source: VfsUri, targetParent: VfsUri, newName: FileName): Boolean =
         withContext(Dispatchers.IO) {
             if (parentOf(source) != targetParent) return@withContext false
             val parsed = parse(source)
             val docId = resolveDocumentId(parsed) ?: return@withContext false
             val docUri = DocumentsContract.buildDocumentUriUsingTree(parsed.treeUri, docId)
             val renamed = runCatching {
-                DocumentsContract.renameDocument(resolver, docUri, newName)
+                DocumentsContract.renameDocument(resolver, docUri, newName.value)
             }.getOrNull() ?: return@withContext false
 
             invalidateCache(parsed.treeUriString, parsed.relativePath)

@@ -104,12 +104,7 @@ class SingleStreamArchiveBackend(
             throw IllegalArgumentException("'$displayName' cannot compress a directory; use TAR instead")
         }
 
-        val archiveName =
-            if (request.baseName.lowercase(Locale.US).endsWith(".$primaryExtension")) {
-                request.baseName
-            } else {
-                "${request.baseName}.$primaryExtension"
-            }
+        val archiveName = request.archiveName(primaryExtension)
 
         val tempFile = File.createTempFile("compress_", ".$primaryExtension", workCacheDir)
         try {
