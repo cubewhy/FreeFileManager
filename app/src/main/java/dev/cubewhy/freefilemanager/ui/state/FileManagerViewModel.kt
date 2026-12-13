@@ -33,6 +33,7 @@ import dev.cubewhy.freefilemanager.search.VfsSearchEngine
 import dev.cubewhy.freefilemanager.server.FileServerManager
 import dev.cubewhy.freefilemanager.server.FileServerService
 import dev.cubewhy.freefilemanager.task.ActiveTaskState
+import dev.cubewhy.freefilemanager.task.ConflictSession
 import dev.cubewhy.freefilemanager.task.FileTaskManager
 import dev.cubewhy.freefilemanager.ui.components.QuickSheetTab
 import dev.cubewhy.freefilemanager.util.ChecksumAlgorithm
@@ -1722,7 +1723,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 emitString(R.string.task_cancelled)
             }
         ) { report ->
-            val conflictSession = dev.cubewhy.freefilemanager.task.ConflictSession()
+            val conflictSession = ConflictSession()
             val totalBytes = if (node.isDirectory) {
                 vfsManager.calculateTotalBytes(listOf(node))
             } else {
@@ -1990,7 +1991,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 vfsManager.list(destUri).associate { it.uri to (it.size to it.lastModified) }
             }.getOrDefault(emptyMap())
 
-            val conflictSession = dev.cubewhy.freefilemanager.task.ConflictSession()
+            val conflictSession = ConflictSession()
             val totalBytes = vfsManager.calculateTotalBytes(entries)
             var doneBytes = 0L
 
@@ -2560,8 +2561,9 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             }.getOrDefault(emptyMap())
             val totalBytes = vfsManager.calculateTotalBytes(targets)
             var doneBytes = 0L
+            val conflictSession = ConflictSession()
             for ((index, node) in targets.withIndex()) {
-                vfsManager.copyWithProgress(node, destUri) { name, delta ->
+                vfsManager.copyWithProgress(node, destUri, conflictSession) { name, delta ->
                     doneBytes += delta
                     report(
                         OperationProgress(
@@ -2620,8 +2622,9 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             }.getOrDefault(emptyMap())
             val totalBytes = vfsManager.calculateTotalBytes(targets)
             var doneBytes = 0L
+            val conflictSession = ConflictSession()
             for ((index, node) in targets.withIndex()) {
-                vfsManager.moveWithProgress(node, destUri) { name, delta ->
+                vfsManager.moveWithProgress(node, destUri, conflictSession) { name, delta ->
                     doneBytes += delta
                     report(
                         OperationProgress(
