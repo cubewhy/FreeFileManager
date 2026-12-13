@@ -308,7 +308,7 @@ internal object ArchiveUtils {
                 var remaining = sourceFile.length()
                 while (remaining > 0L) {
                     currentCoroutineContext().ensureActive()
-                    val partName = FileName.of("${archiveFileName.value}.%03d".format(partIndex++))
+                    val partName = FileName.of("${archiveFileName.value}." + "%03d".format(partIndex++))
                     val partUri = vfsManager.resolve(targetDir, partName)
                     if (firstPartUri == null) firstPartUri = partUri
                     var partWritten = 0L
