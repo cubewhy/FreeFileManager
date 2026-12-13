@@ -5,6 +5,7 @@ import android.webkit.MimeTypeMap
 import dev.cubewhy.freefilemanager.vfs.FileName
 import dev.cubewhy.freefilemanager.vfs.VfsManager
 import dev.cubewhy.freefilemanager.vfs.VfsNode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -457,22 +458,36 @@ class WebDavServerEngine(
 
         val srcUri = guard.toVfsUri(sourceVirtual)
         val dstSplit = guard.splitParentAndName(destVirtual)
-        // RFC 4918 §9.8.5: identical or nested source and destination is forbidden. Besides
-        // recursing forever, overwriting the destination would first delete the source.
-        if (srcUri == null || dstSplit == null ||
-            guard.overlaps(sourceVirtual, destVirtual) ||
-            !vfsManager.isWritable(dstSplit.first)
-        ) {
+        if (srcUri == null || dstSplit == null || !vfsManager.isWritable(dstSplit.first)) {
             sendSimpleResponse(output, 403, "Forbidden")
             return
         }
         val dstUri = vfsManager.resolve(dstSplit.first, dstSplit.second)
+        // RFC 4918 §9.8.5 answers 403 when source and destination are the same resource. Nested
+        // ones are refused too: copying a collection into its own subtree (§9.8.3) never ends, and
+        // overwriting an ancestor of the source deletes the source before it is copied. The VFS
+        // check also catches aliases (symlinks, overlapping mounts) the virtual paths cannot see,
+        // and fails closed if the locations cannot be compared.
+        if (guard.overlaps(sourceVirtual, destVirtual) ||
+            runCatching { vfsManager.overlaps(srcUri, dstUri) }.getOrDefault(true)
+        ) {
+            sendSimpleResponse(output, 403, "Forbidden")
+            return
+        }
         val srcNode = runCatching { vfsManager.stat(srcUri) }.getOrNull()
         if (srcNode == null) {
             sendSimpleResponse(output, 404, "Not Found")
             return
         }
-        val dstExists = runCatching { vfsManager.exists(dstUri) }.getOrDefault(false)
+        // Guessing "absent" on a failed lookup would bypass both Overwrite: F and canDelete.
+        val dstExists = try {
+            vfsManager.exists(dstUri)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            sendSimpleResponse(output, 500, "Internal Server Error")
+            return
+        }
         if (dstExists && !overwrite) {
             sendSimpleResponse(output, 412, "Precondition Failed")
             return
@@ -507,11 +522,16 @@ class WebDavServerEngine(
         targetParent: dev.cubewhy.freefilemanager.vfs.VfsUri,
         targetName: FileName
     ) {
+        if (source.isDirectory && source.isSymlink) {
+            // Following it could loop forever or copy data from outside the shared root.
+            throw java.io.IOException("Cannot copy directory symlink: ${source.name}")
+        }
         if (source.isDirectory) {
             val destDir = vfsManager.createDirectory(targetParent, targetName)
             val children = vfsManager.list(source.uri).filterNot { it.isParentEntry }
             for (child in children) {
-                copyNodeToExactTarget(child, destDir, FileName.of(child.name))
+                val childName = FileName.ofOrNull(child.name) ?: continue
+                copyNodeToExactTarget(child, destDir, childName)
             }
         } else {
             val destUri = vfsManager.resolve(targetParent, targetName)
