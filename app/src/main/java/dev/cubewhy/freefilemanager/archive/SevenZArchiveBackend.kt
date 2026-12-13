@@ -74,10 +74,11 @@ class SevenZArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         openSevenZFile(archiveFile, password).use { sevenZ ->
             for (e in sevenZ.entries) {
                 currentCoroutineContext().ensureActive()
+                val normalized = e.name?.let(ArchiveUtils::normalizeEntryPath) ?: continue
                 val time = if (e.hasLastModifiedDate) e.lastModifiedDate.time else 0L
                 list.add(
                     ArchiveEntryInfo(
-                        path = e.name,
+                        path = if (e.isDirectory) "$normalized/" else normalized,
                         isDirectory = e.isDirectory,
                         size = e.size.coerceAtLeast(0L),
                         lastModified = time
@@ -93,11 +94,13 @@ class SevenZArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         innerPath: String,
         password: String?
     ): InputStream {
+        val normalizedTarget = ArchiveUtils.normalizeEntryPath(innerPath)
+            ?: throw FileNotFoundException(innerPath)
         val sevenZ = openSevenZFile(archiveFile, password)
         try {
             var e = sevenZ.nextEntry
             while (e != null) {
-                if (e.name.trim('/') == innerPath) {
+                if (e.name?.let(ArchiveUtils::normalizeEntryPath) == normalizedTarget) {
                     val isEncrypted = e.contentMethods?.any {
                         it.method == SevenZMethod.AES256SHA256
                     } == true

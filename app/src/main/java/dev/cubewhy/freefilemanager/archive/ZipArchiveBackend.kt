@@ -68,14 +68,15 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
                 if (entry == 0L) break
 
                 val rawName = decodeEntryPath(entry) ?: continue
-                val isDir =
-                    ArchiveEntry.filetype(entry) == OsConstants.S_IFDIR || rawName.endsWith("/")
+                val normalized = ArchiveUtils.normalizeEntryPath(rawName) ?: continue
+                val isDir = ArchiveEntry.filetype(entry) == OsConstants.S_IFDIR ||
+                        rawName.endsWith("/") || rawName.endsWith("\\")
                 val size = if (isDir) 0L else ArchiveEntry.size(entry).coerceAtLeast(0L)
                 val lastModified = (ArchiveEntry.mtime(entry) * 1000L).coerceAtLeast(0L)
 
                 list.add(
                     ArchiveEntryInfo(
-                        path = rawName,
+                        path = if (isDir) "$normalized/" else normalized,
                         isDirectory = isDir,
                         size = size,
                         lastModified = lastModified
@@ -91,6 +92,8 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         innerPath: String,
         password: String?
     ): InputStream {
+        val normalizedTarget = ArchiveUtils.normalizeEntryPath(innerPath)
+            ?: throw FileNotFoundException(innerPath)
         val pfd = ParcelFileDescriptor.open(archiveFile, ParcelFileDescriptor.MODE_READ_ONLY)
         val archive = Archive.readNew()
         try {
@@ -105,8 +108,8 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
             while (true) {
                 val entry = Archive.readNextHeader(archive)
                 if (entry == 0L) break
-                val normalized = decodeEntryPath(entry)?.replace('\\', '/')?.trim('/')
-                if (normalized == innerPath) {
+                val normalized = decodeEntryPath(entry)?.let(ArchiveUtils::normalizeEntryPath)
+                if (normalized == normalizedTarget) {
                     targetEntry = entry
                     break
                 }

@@ -68,7 +68,7 @@ class TarArchiveBackend(private val cacheDir: File) : ArchiveBackend {
             var e = tar.nextEntry
             while (e != null) {
                 currentCoroutineContext().ensureActive()
-                val normalized = normalizeEntryPath(e.name)
+                val normalized = ArchiveUtils.normalizeEntryPath(e.name)
                 if (normalized != null) {
                     list.add(
                         ArchiveEntryInfo(
@@ -90,14 +90,14 @@ class TarArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         innerPath: String,
         password: String?
     ): InputStream {
-        val normalizedTarget = normalizeEntryPath(innerPath)
+        val normalizedTarget = ArchiveUtils.normalizeEntryPath(innerPath)
             ?: throw FileNotFoundException(innerPath)
 
         val tar = openTarStream(archiveFile)
         try {
             var e = tar.nextEntry
             while (e != null) {
-                if (normalizeEntryPath(e.name) == normalizedTarget) {
+                if (ArchiveUtils.normalizeEntryPath(e.name) == normalizedTarget) {
                     return tar
                 }
                 e = tar.nextEntry
@@ -190,15 +190,6 @@ class TarArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         } finally {
             tempFile.delete()
         }
-    }
-
-    private fun normalizeEntryPath(rawPath: String): String? {
-        val segments = rawPath
-            .replace('\\', '/')
-            .split('/')
-            .filter { it.isNotEmpty() && it != "." }
-        if (segments.isEmpty()) return null
-        return segments.joinToString("/")
     }
 
     private fun openTarStream(archiveFile: File): TarArchiveInputStream {

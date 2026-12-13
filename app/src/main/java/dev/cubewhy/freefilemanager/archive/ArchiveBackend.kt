@@ -308,7 +308,7 @@ internal object ArchiveUtils {
                 var remaining = sourceFile.length()
                 while (remaining > 0L) {
                     currentCoroutineContext().ensureActive()
-                    val partName = FileName.of("${archiveFileName.value}." + "%03d".format(partIndex++))
+                    val partName = splitPartName(archiveFileName, partIndex++)
                     val partUri = vfsManager.resolve(targetDir, partName)
                     if (firstPartUri == null) firstPartUri = partUri
                     var partWritten = 0L
@@ -331,6 +331,24 @@ internal object ArchiveUtils {
             }
         }
         return firstPartUri ?: vfsManager.resolve(targetDir, archiveFileName)
+    }
+
+    /** `name.001`, `name.002`, ...; ASCII digits regardless of the default locale. */
+    fun splitPartName(archiveFileName: FileName, partIndex: Int): FileName =
+        FileName.of("${archiveFileName.value}." + String.format(Locale.ROOT, "%03d", partIndex))
+
+    /**
+     * Canonical form of an archive entry path: `\` becomes `/` and empty or `.` segments are
+     * dropped, so `./a//b` and `a\b` address `a/b`. `..` is deliberately kept so that unsafe
+     * entries still fail [FileName.pathOrNull]. Returns null when nothing remains.
+     */
+    fun normalizeEntryPath(rawPath: String): String? {
+        val segments = rawPath
+            .replace('\\', '/')
+            .split('/')
+            .filter { it.isNotEmpty() && it != "." }
+        if (segments.isEmpty()) return null
+        return segments.joinToString("/")
     }
 
     suspend fun copyStreamCancellable(
