@@ -39,6 +39,7 @@ import dev.cubewhy.freefilemanager.R
 import dev.cubewhy.freefilemanager.task.ConflictAction
 import dev.cubewhy.freefilemanager.task.ConflictDecision
 import dev.cubewhy.freefilemanager.task.ConflictPrompt
+import dev.cubewhy.freefilemanager.vfs.FileName
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -111,11 +112,15 @@ fun FileConflictDialog(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val trimmedCustomName = customName.trim()
+                    val parsedCustomName = FileName.ofOrNull(trimmedCustomName)
+                    val isInvalidCustomName = trimmedCustomName.isNotEmpty() && parsedCustomName == null
                     OutlinedTextField(
                         value = customName,
                         onValueChange = { customName = it },
                         label = { Text(stringResource(R.string.conflict_rename_label)) },
                         singleLine = true,
+                        isError = isInvalidCustomName,
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -129,7 +134,7 @@ fun FileConflictDialog(
                                 )
                             )
                         },
-                        enabled = customName.isNotBlank() && customName.trim() != prompt.destination.name
+                        enabled = parsedCustomName != null && parsedCustomName.value != prompt.destination.name
                     ) {
                         Text(stringResource(R.string.conflict_custom_rename))
                     }

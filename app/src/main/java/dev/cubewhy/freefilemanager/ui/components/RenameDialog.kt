@@ -21,6 +21,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import dev.cubewhy.freefilemanager.R
+import dev.cubewhy.freefilemanager.vfs.FileName
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 
 @Composable
@@ -49,14 +50,9 @@ fun RenameDialog(
     }
 
     val trimmed = fieldValue.text.trim()
-    val isInvalid = trimmed.isNotEmpty() && (
-            trimmed == "." ||
-                    trimmed == ".." ||
-                    trimmed.contains('/') ||
-                    trimmed.contains('\\') ||
-                    trimmed.contains('\u0000')
-            )
-    val canConfirm = trimmed.isNotEmpty() && !isInvalid && trimmed != node.name
+    val parsed = FileName.ofOrNull(trimmed)
+    val isInvalid = trimmed.isNotEmpty() && parsed == null
+    val canConfirm = parsed != null && parsed.value != node.name
 
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()

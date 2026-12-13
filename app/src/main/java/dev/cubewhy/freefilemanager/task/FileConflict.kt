@@ -1,5 +1,6 @@
 package dev.cubewhy.freefilemanager.task
 
+import dev.cubewhy.freefilemanager.vfs.FileName
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import kotlinx.coroutines.CompletableDeferred
 
@@ -29,7 +30,7 @@ data class ConflictPrompt(
 sealed interface ResolvedConflict {
     data object Skip : ResolvedConflict
     data object Overwrite : ResolvedConflict
-    data class Rename(val newName: String) : ResolvedConflict
+    data class Rename(val newName: FileName) : ResolvedConflict
 }
 
 class ConflictSession {
@@ -63,11 +64,11 @@ class ConflictSession {
             when (decision.action) {
                 ConflictAction.OVERWRITE -> return ResolvedConflict.Overwrite
                 ConflictAction.SKIP -> return ResolvedConflict.Skip
-                ConflictAction.AUTO_RENAME -> return ResolvedConflict.Rename(suggestedAutoRename)
+                ConflictAction.AUTO_RENAME -> return ResolvedConflict.Rename(FileName.of(suggestedAutoRename))
                 ConflictAction.CUSTOM_RENAME -> {
-                    val trimmed = decision.customName?.trim().orEmpty()
-                    if (trimmed.isNotEmpty()) {
-                        return ResolvedConflict.Rename(trimmed)
+                    val parsed = decision.customName?.trim()?.let(FileName::ofOrNull)
+                    if (parsed != null) {
+                        return ResolvedConflict.Rename(parsed)
                     }
                     pendingPolicy = null
                 }

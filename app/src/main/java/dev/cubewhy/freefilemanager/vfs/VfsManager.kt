@@ -197,7 +197,7 @@ class VfsManager {
         ) ?: return@withContext null
 
         val targetUri = provider.resolve(parentUri, resolvedName)
-        if (targetUri == source.uri) return@withContext source.uri
+        if (isSameEntry(source.uri, targetUri)) return@withContext source.uri
 
         val targetExists = provider.exists(targetUri)
         val targetIsDir = targetExists && (stat(targetUri)?.isDirectory == true)
@@ -473,7 +473,7 @@ class VfsManager {
         onProgress: (currentName: String, bytesDelta: Long) -> Unit
     ) {
         val targetUri = targetProvider.resolve(targetDir, resolvedName)
-        if (source.uri == targetUri) {
+        if (isSameEntry(source.uri, targetUri)) {
             onProgress(resolvedName.value, 1L)
             return
         }
@@ -540,7 +540,7 @@ class VfsManager {
                 dev.cubewhy.freefilemanager.task.ResolvedConflict.Skip -> return null
                 dev.cubewhy.freefilemanager.task.ResolvedConflict.Overwrite -> return candidateName
                 is dev.cubewhy.freefilemanager.task.ResolvedConflict.Rename -> {
-                    candidateName = FileName.of(resolved.newName)
+                    candidateName = resolved.newName
                 }
             }
         }
