@@ -36,6 +36,12 @@ class ServerPathGuard(
         return if (stack.isEmpty()) "/" else "/" + stack.joinToString("/")
     }
 
+    /** Whether one normalized virtual path is the other or lies beneath it. */
+    fun overlaps(a: String, b: String): Boolean = a.isWithin(b) || b.isWithin(a)
+
+    private fun String.isWithin(ancestor: String): Boolean =
+        this == ancestor || ancestor == "/" || startsWith("$ancestor/")
+
     fun isHiddenPath(virtualPath: String): Boolean {
         return virtualPath.split('/').any { it.startsWith(".") && it.length > 1 }
     }

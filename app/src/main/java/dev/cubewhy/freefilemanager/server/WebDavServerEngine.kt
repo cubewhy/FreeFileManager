@@ -456,12 +456,17 @@ class WebDavServerEngine(
         val overwrite = !headers["overwrite"].equals("F", ignoreCase = true)
 
         val srcUri = guard.toVfsUri(sourceVirtual)
-        val dstUri = guard.toVfsUri(destVirtual)
         val dstSplit = guard.splitParentAndName(destVirtual)
-        if (srcUri == null || dstUri == null || dstSplit == null) {
+        // RFC 4918 §9.8.5: identical or nested source and destination is forbidden. Besides
+        // recursing forever, overwriting the destination would first delete the source.
+        if (srcUri == null || dstSplit == null ||
+            guard.overlaps(sourceVirtual, destVirtual) ||
+            !vfsManager.isWritable(dstSplit.first)
+        ) {
             sendSimpleResponse(output, 403, "Forbidden")
             return
         }
+        val dstUri = vfsManager.resolve(dstSplit.first, dstSplit.second)
         val srcNode = runCatching { vfsManager.stat(srcUri) }.getOrNull()
         if (srcNode == null) {
             sendSimpleResponse(output, 404, "Not Found")
@@ -470,6 +475,11 @@ class WebDavServerEngine(
         val dstExists = runCatching { vfsManager.exists(dstUri) }.getOrDefault(false)
         if (dstExists && !overwrite) {
             sendSimpleResponse(output, 412, "Precondition Failed")
+            return
+        }
+        // Overwriting removes the destination tree, which is a delete in its own right.
+        if (dstExists && !guard.permissions.canDelete) {
+            sendSimpleResponse(output, 403, "Forbidden")
             return
         }
 
