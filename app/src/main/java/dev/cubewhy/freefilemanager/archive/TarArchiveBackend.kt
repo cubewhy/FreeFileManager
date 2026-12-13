@@ -124,7 +124,7 @@ class TarArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         request: CompressionRequest,
         vfsManager: VfsManager,
         onProgress: (OperationProgress) -> Unit
-    ): VfsUri = withContext(Dispatchers.IO) {
+    ): VfsUri? = withContext(Dispatchers.IO) {
         val ext = resolveOutputExtension(request.algorithm)
         val archiveName = request.archiveName(ext)
 
@@ -185,7 +185,8 @@ class TarArchiveBackend(private val cacheDir: File) : ArchiveBackend {
                 targetDir = request.targetDir,
                 archiveFileName = archiveName,
                 splitSizeBytes = request.splitSizeBytes,
-                vfsManager = vfsManager
+                vfsManager = vfsManager,
+                conflictSession = request.conflictSession
             )
         } finally {
             tempFile.delete()

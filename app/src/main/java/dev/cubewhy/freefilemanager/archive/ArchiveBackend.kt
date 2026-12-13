@@ -1,5 +1,7 @@
 package dev.cubewhy.freefilemanager.archive
 
+import dev.cubewhy.freefilemanager.task.ConflictSession
+import dev.cubewhy.freefilemanager.task.ResolvedConflict
 import dev.cubewhy.freefilemanager.vfs.FileName
 import dev.cubewhy.freefilemanager.vfs.VfsManager
 import dev.cubewhy.freefilemanager.vfs.VfsNode
@@ -10,6 +12,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.Locale
@@ -55,7 +58,9 @@ data class CompressionRequest(
     val baseName: FileName,
     val algorithm: CompressionAlgorithm,
     val password: String? = null,
-    val splitSizeBytes: Long? = null
+    val splitSizeBytes: Long? = null,
+    /** Asks what to do when the archive already exists; null overwrites it. */
+    val conflictSession: ConflictSession? = null
 ) {
     /** [baseName] with [extension] appended unless the user already typed it. */
     fun archiveName(extension: String): FileName =
@@ -113,7 +118,7 @@ interface ArchiveBackend {
         request: CompressionRequest,
         vfsManager: VfsManager,
         onProgress: (OperationProgress) -> Unit
-    ): VfsUri {
+    ): VfsUri? {
         throw UnsupportedOperationException("Archive backend '$id' does not support compression")
     }
 
@@ -281,15 +286,45 @@ internal object ArchiveUtils {
         return result to totalBytes
     }
 
+    /**
+     * Writes [sourceFile] to [targetDir] as [archiveFileName], or as `name.001`, `name.002`, ...
+     * when it is larger than [splitSizeBytes].
+     *
+     * The archive counts as already present when the plain file or any of its split parts exists,
+     * because writing one form next to the other leaves a mixed set behind. [conflictSession]
+     * decides what happens then; without one the existing archive is overwritten. Either way,
+     * once the new archive is written, the parts and plain file of the replaced archive that were
+     * not rewritten are deleted, so a re-split into fewer parts leaves no stale `.00N` files.
+     *
+     * Returns the written file (the first part when split), or null if the user skipped.
+     */
     suspend fun writeFileToVfsWithOptionalSplit(
         sourceFile: File,
         targetDir: VfsUri,
         archiveFileName: FileName,
         splitSizeBytes: Long?,
-        vfsManager: VfsManager
-    ): VfsUri {
-        if (splitSizeBytes == null || splitSizeBytes <= 0L || sourceFile.length() <= splitSizeBytes) {
-            val targetUri = vfsManager.resolve(targetDir, archiveFileName)
+        vfsManager: VfsManager,
+        conflictSession: ConflictSession? = null
+    ): VfsUri? {
+        val sourceLength = sourceFile.length()
+        val split = splitSizeBytes != null && splitSizeBytes > 0L && sourceLength > splitSizeBytes
+        val target = resolveArchiveOutput(
+            sourceFile = sourceFile,
+            targetDir = targetDir,
+            archiveFileName = archiveFileName,
+            split = split,
+            vfsManager = vfsManager,
+            conflictSession = conflictSession
+        ) ?: return null
+        val outputName = target.name
+        target.replaced.firstOrNull { it.isDirectory }?.let {
+            throw IOException("Cannot replace directory '${it.name}' with an archive")
+        }
+
+        val written = mutableSetOf<String>()
+        val resultUri: VfsUri
+        if (!split) {
+            val targetUri = vfsManager.resolve(targetDir, outputName)
             withContext(Dispatchers.IO) {
                 FileInputStream(sourceFile).use { input ->
                     vfsManager.openOutputStream(targetUri).use { output ->
@@ -297,40 +332,213 @@ internal object ArchiveUtils {
                     }
                 }
             }
-            return targetUri
-        }
-
-        val buffer = ByteArray(64 * 1024)
-        var partIndex = 1
-        var firstPartUri: VfsUri? = null
-        withContext(Dispatchers.IO) {
-            FileInputStream(sourceFile).use { input ->
-                var remaining = sourceFile.length()
-                while (remaining > 0L) {
-                    currentCoroutineContext().ensureActive()
-                    val partName = splitPartName(archiveFileName, partIndex++)
-                    val partUri = vfsManager.resolve(targetDir, partName)
-                    if (firstPartUri == null) firstPartUri = partUri
-                    var partWritten = 0L
-                    vfsManager.openOutputStream(partUri).use { out ->
-                        while (partWritten < splitSizeBytes && remaining > 0L) {
-                            currentCoroutineContext().ensureActive()
-                            val toRead =
-                                minOf(buffer.size.toLong(), splitSizeBytes - partWritten).toInt()
-                            val read = input.read(buffer, 0, toRead)
-                            if (read == -1) {
-                                remaining = 0L
-                                break
+            written += outputName.value
+            resultUri = targetUri
+        } else {
+            val partSize = splitSizeBytes
+            val buffer = ByteArray(64 * 1024)
+            var partIndex = 1
+            var firstPartUri: VfsUri? = null
+            withContext(Dispatchers.IO) {
+                FileInputStream(sourceFile).use { input ->
+                    var remaining = sourceLength
+                    while (remaining > 0L) {
+                        currentCoroutineContext().ensureActive()
+                        val partName = splitPartName(outputName, partIndex++)
+                        val partUri = vfsManager.resolve(targetDir, partName)
+                        if (firstPartUri == null) firstPartUri = partUri
+                        var partWritten = 0L
+                        vfsManager.openOutputStream(partUri).use { out ->
+                            while (partWritten < partSize && remaining > 0L) {
+                                currentCoroutineContext().ensureActive()
+                                val toRead =
+                                    minOf(buffer.size.toLong(), partSize - partWritten).toInt()
+                                val read = input.read(buffer, 0, toRead)
+                                if (read == -1) {
+                                    remaining = 0L
+                                    break
+                                }
+                                out.write(buffer, 0, read)
+                                partWritten += read
+                                remaining -= read
                             }
-                            out.write(buffer, 0, read)
-                            partWritten += read
-                            remaining -= read
                         }
+                        written += partName.value
                     }
                 }
             }
+            resultUri = firstPartUri ?: vfsManager.resolve(targetDir, outputName)
         }
-        return firstPartUri ?: vfsManager.resolve(targetDir, archiveFileName)
+
+        // Only what existed before the write is removed, so files created concurrently survive.
+        for (stale in target.replaced) {
+            if (stale.name in written) continue
+            currentCoroutineContext().ensureActive()
+            if (vfsManager.exists(stale.uri)) vfsManager.delete(stale.uri)
+        }
+        return resultUri
+    }
+
+    private class ArchiveOutput(val name: FileName, val replaced: List<VfsNode>)
+
+    /**
+     * Picks the name to write under, asking [conflictSession] while the candidate is taken, the
+     * same way [VfsManager] resolves copy targets. Returns null when the user skips.
+     */
+    private suspend fun resolveArchiveOutput(
+        sourceFile: File,
+        targetDir: VfsUri,
+        archiveFileName: FileName,
+        split: Boolean,
+        vfsManager: VfsManager,
+        conflictSession: ConflictSession?
+    ): ArchiveOutput? {
+        var candidate = archiveFileName
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val siblings = listNames(vfsManager, targetDir)
+            val existing = existingArchiveOutputs(vfsManager, targetDir, candidate, siblings)
+            if (existing.isEmpty() || conflictSession == null) {
+                return ArchiveOutput(candidate, existing)
+            }
+
+            val destination = existing.first()
+            val source = VfsNode(
+                uri = VfsUri.local(sourceFile.absolutePath),
+                name = candidate.value,
+                isDirectory = false,
+                size = sourceFile.length(),
+                lastModified = sourceFile.lastModified()
+            )
+            val suggested = generateArchiveAutoRename(vfsManager, targetDir, candidate, siblings)
+            val resolved = conflictSession.resolve(
+                source = source,
+                destination = destination,
+                suggestedAutoRename = suggested,
+                isIdentical = {
+                    // Only a plain archive replaced by a plain archive can be compared byte-wise.
+                    !split && existing.size == 1 && destination.name == candidate.value &&
+                        !destination.isDirectory &&
+                        isSameContent(sourceFile, destination, vfsManager)
+                }
+            )
+            when (resolved) {
+                ResolvedConflict.Skip -> return null
+                ResolvedConflict.Overwrite -> return ArchiveOutput(candidate, existing)
+                is ResolvedConflict.Rename -> candidate = resolved.newName
+            }
+        }
+    }
+
+    /**
+     * The plain file [name] and every `name.NNN` split part in [targetDir], plain file first.
+     * `name` and `name.001` are also probed directly so case-insensitive filesystems and names
+     * a provider hides from listings are still caught.
+     */
+    private suspend fun existingArchiveOutputs(
+        vfsManager: VfsManager,
+        targetDir: VfsUri,
+        name: FileName,
+        siblings: Map<String, VfsNode>
+    ): List<VfsNode> {
+        val result = linkedMapOf<String, VfsNode>()
+        suspend fun probe(probeName: FileName) {
+            val uri = vfsManager.resolve(targetDir, probeName)
+            val node = siblings[probeName.value]
+                ?: if (vfsManager.exists(uri)) {
+                    vfsManager.stat(uri) ?: VfsNode(uri = uri, name = probeName.value, isDirectory = false)
+                } else {
+                    null
+                }
+            if (node != null) result[node.name] = node
+        }
+        probe(name)
+        probe(splitPartName(name, 1))
+        siblings.values
+            .filter { splitPartIndex(name, it.name) != null }
+            .sortedBy { splitPartIndex(name, it.name) }
+            .forEach { result.putIfAbsent(it.name, it) }
+        return result.values.toList()
+    }
+
+    private suspend fun listNames(vfsManager: VfsManager, dir: VfsUri): Map<String, VfsNode> =
+        vfsManager.list(dir).filterNot { it.isParentEntry }.associateBy { it.name }
+
+    /** Like [VfsManager.generateAutoRenameName], but a candidate is only free if no split part uses it either. */
+    private suspend fun generateArchiveAutoRename(
+        vfsManager: VfsManager,
+        targetDir: VfsUri,
+        name: FileName,
+        siblings: Map<String, VfsNode>
+    ): String {
+        val original = name.value
+        val dot = original.lastIndexOf('.')
+        val (stem, ext) = if (dot > 0) original.substring(0, dot) to original.substring(dot) else original to ""
+        var index = 1
+        while (true) {
+            val candidate = FileName.of("$stem ($index)$ext")
+            if (existingArchiveOutputs(vfsManager, targetDir, candidate, siblings).isEmpty()) {
+                return candidate.value
+            }
+            index++
+        }
+    }
+
+    /**
+     * Index of [candidate] as a split part of [archiveFileName], or null. Only names exactly as
+     * [splitPartName] produces them count, so unrelated files like `name.0001` are never touched.
+     */
+    fun splitPartIndex(archiveFileName: FileName, candidate: String): Int? {
+        val prefix = "${archiveFileName.value}."
+        if (!candidate.startsWith(prefix)) return null
+        val suffix = candidate.substring(prefix.length)
+        if (suffix.length < 3 || suffix.any { it !in '0'..'9' }) return null
+        val index = suffix.toIntOrNull()?.takeIf { it >= 1 } ?: return null
+        return index.takeIf { splitPartName(archiveFileName, it).value == candidate }
+    }
+
+    private suspend fun isSameContent(
+        file: File,
+        node: VfsNode,
+        vfsManager: VfsManager
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (node.size != file.length()) return@withContext false
+        FileInputStream(file).use { a ->
+            vfsManager.openInputStream(node.uri).use { b ->
+                val bufA = ByteArray(64 * 1024)
+                val bufB = ByteArray(64 * 1024)
+                var same = true
+                while (same) {
+                    currentCoroutineContext().ensureActive()
+                    val readA = readFully(a, bufA)
+                    val readB = readFully(b, bufB)
+                    if (readA != readB) {
+                        same = false
+                    } else if (readA == 0) {
+                        break
+                    } else {
+                        for (i in 0 until readA) {
+                            if (bufA[i] != bufB[i]) {
+                                same = false
+                                break
+                            }
+                        }
+                    }
+                }
+                same
+            }
+        }
+    }
+
+    /** Fills [buffer] unless the stream ends first; returns the byte count (0 at end of stream). */
+    private fun readFully(input: InputStream, buffer: ByteArray): Int {
+        var total = 0
+        while (total < buffer.size) {
+            val read = input.read(buffer, total, buffer.size - total)
+            if (read == -1) break
+            total += read
+        }
+        return total
     }
 
     /** `name.001`, `name.002`, ...; ASCII digits regardless of the default locale. */

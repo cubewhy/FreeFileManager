@@ -14,7 +14,6 @@ import me.zhanghai.android.libarchive.ArchiveException
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
 import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
@@ -167,7 +166,7 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         request: CompressionRequest,
         vfsManager: VfsManager,
         onProgress: (OperationProgress) -> Unit
-    ): VfsUri = withContext(Dispatchers.IO) {
+    ): VfsUri? = withContext(Dispatchers.IO) {
         val ext = resolveOutputExtension(request.algorithm)
         val archiveName = request.archiveName(ext)
 
@@ -275,13 +274,16 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
                 runCatching { pfd.close() }
             }
 
-            val destUri = vfsManager.resolve(request.targetDir, archiveName)
-            FileInputStream(outZipFile).use { input ->
-                vfsManager.openOutputStream(destUri).use { output ->
-                    ArchiveUtils.copyStreamCancellable(input, output)
-                }
-            }
-            destUri
+            // ZIP output is never split, but it goes through the same conflict handling and
+            // stale-part cleanup as every other format.
+            ArchiveUtils.writeFileToVfsWithOptionalSplit(
+                sourceFile = outZipFile,
+                targetDir = request.targetDir,
+                archiveFileName = archiveName,
+                splitSizeBytes = null,
+                vfsManager = vfsManager,
+                conflictSession = request.conflictSession
+            )
         } finally {
             workDir.deleteRecursively()
         }

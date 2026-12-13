@@ -158,7 +158,7 @@ class SevenZArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         request: CompressionRequest,
         vfsManager: VfsManager,
         onProgress: (OperationProgress) -> Unit
-    ): VfsUri = withContext(Dispatchers.IO) {
+    ): VfsUri? = withContext(Dispatchers.IO) {
         val archiveName = request.archiveName("7z")
         val tempFile = File.createTempFile("compress_", ".7z", cacheDir)
         try {
@@ -215,7 +215,8 @@ class SevenZArchiveBackend(private val cacheDir: File) : ArchiveBackend {
                 targetDir = request.targetDir,
                 archiveFileName = archiveName,
                 splitSizeBytes = request.splitSizeBytes,
-                vfsManager = vfsManager
+                vfsManager = vfsManager,
+                conflictSession = request.conflictSession
             )
         } finally {
             tempFile.delete()

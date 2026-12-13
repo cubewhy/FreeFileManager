@@ -2696,8 +2696,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             baseName = name,
             algorithm = algorithm,
             password = password,
-            splitSizeBytes = splitSizeBytes
+            splitSizeBytes = splitSizeBytes,
+            conflictSession = ConflictSession()
         )
+        // Stays null when the user skips an existing archive; nothing is highlighted then.
         var createdArchiveUri: VfsUri? = null
         FileTaskManager.launchTask(
             context = app,
