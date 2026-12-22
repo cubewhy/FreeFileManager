@@ -256,6 +256,37 @@ fun TextEditorScreen(
         imm?.hideSoftInputFromWindow(view.windowToken, 0)
     }
 
+    val targetSyntaxId = activeBuffer?.syntaxId ?: SyntaxRegistry.PLAIN_ID
+    var readyGrammarKey by remember { mutableStateOf<String?>(null) }
+    val isInitialGrammarReady = targetSyntaxId == SyntaxRegistry.PLAIN_ID ||
+            readyGrammarKey == targetSyntaxId ||
+            TextMateManager.isGrammarLoaded(targetSyntaxId)
+
+    LaunchedEffect(activeBuffer?.id, targetSyntaxId, activeBuffer?.isLoading) {
+        val buf = activeBuffer ?: return@LaunchedEffect
+        if (buf.isLoading) return@LaunchedEffect
+        if (targetSyntaxId == SyntaxRegistry.PLAIN_ID) {
+            readyGrammarKey = SyntaxRegistry.PLAIN_ID
+            return@LaunchedEffect
+        }
+        if (!TextMateManager.isGrammarLoaded(targetSyntaxId)) {
+            withContext(Dispatchers.IO) {
+                TextMateManager.ensureInitialized(context)
+                TextMateManager.preloadGrammar(targetSyntaxId)
+            }
+        }
+        readyGrammarKey = targetSyntaxId
+    }
+
+    // Only create CodeEditor after the first buffer finishes loading and its grammar is loaded.
+    // Once created (editorRef != null), keep the same CodeEditor instance across buffer switches.
+    val canCreateEditor = editorRef != null || (
+            activeBuffer != null &&
+                    !activeBuffer.isLoading &&
+                    activeBuffer.error == null &&
+                    isInitialGrammarReady
+            )
+
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         snapshotCurrentEditorToSession()
         session.persistNow()
@@ -967,53 +998,57 @@ fun TextEditorScreen(
                     .fillMaxSize()
                     .padding(padding)
             ) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { ctx ->
-                        CodeEditor(ctx).apply {
-                            typefaceText = Typeface.MONOSPACE
-                            typefaceLineNumber = Typeface.MONOSPACE
-                            setTextSize(13f)
-                            TextMateManager.attachColorScheme(
-                                editor = this,
-                                scheme = soraColorScheme,
-                                isDarkTheme = activeThemeIsDark,
-                                backgroundOverrides = activeBackgroundColors
-                            )
-
-                            subscribeAlways(ContentChangeEvent::class.java) {
-                                if (isBindingContent.value) return@subscribeAlways
-                                val buf = latestActiveBuffer ?: return@subscribeAlways
-                                if (buf.isLoading) return@subscribeAlways
-                                session.onContentModified(buf.id, canUndo(), canRedo())
-                            }
-
-                            subscribeAlways(SelectionChangeEvent::class.java) {
-                                if (isBindingContent.value) return@subscribeAlways
-                                val buf = latestActiveBuffer ?: return@subscribeAlways
-                                if (buf.isLoading) return@subscribeAlways
-                                val cur = cursor
-                                session.updateCursorAndScroll(
-                                    bufferId = buf.id,
-                                    line = cur.rightLine,
-                                    column = cur.rightColumn,
-                                    leftLine = cur.leftLine,
-                                    leftColumn = cur.leftColumn,
-                                    rightLine = cur.rightLine,
-                                    rightColumn = cur.rightColumn,
-                                    selectedChars = (cur.right - cur.left).coerceAtLeast(0),
-                                    scrollX = offsetX,
-                                    scrollY = offsetY,
-                                    recordJumpIfFar = true
+                if (canCreateEditor) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            CodeEditor(ctx).apply {
+                                typefaceText = Typeface.MONOSPACE
+                                typefaceLineNumber = Typeface.MONOSPACE
+                                setTextSize(13f)
+                                TextMateManager.attachColorScheme(
+                                    editor = this,
+                                    scheme = soraColorScheme,
+                                    isDarkTheme = activeThemeIsDark,
+                                    backgroundOverrides = activeBackgroundColors
                                 )
+
+                                subscribeAlways(ContentChangeEvent::class.java) {
+                                    if (isBindingContent.value) return@subscribeAlways
+                                    val buf = latestActiveBuffer ?: return@subscribeAlways
+                                    if (buf.isLoading) return@subscribeAlways
+                                    session.onContentModified(buf.id, canUndo(), canRedo())
+                                }
+
+                                subscribeAlways(SelectionChangeEvent::class.java) {
+                                    if (isBindingContent.value) return@subscribeAlways
+                                    val buf = latestActiveBuffer ?: return@subscribeAlways
+                                    if (buf.isLoading) return@subscribeAlways
+                                    val cur = cursor
+                                    session.updateCursorAndScroll(
+                                        bufferId = buf.id,
+                                        line = cur.rightLine,
+                                        column = cur.rightColumn,
+                                        leftLine = cur.leftLine,
+                                        leftColumn = cur.leftColumn,
+                                        rightLine = cur.rightLine,
+                                        rightColumn = cur.rightColumn,
+                                        selectedChars = (cur.right - cur.left).coerceAtLeast(0),
+                                        scrollX = offsetX,
+                                        scrollY = offsetY,
+                                        recordJumpIfFar = true
+                                    )
+                                }
+
+                                editorRef = this
                             }
-
-                            editorRef = this
                         }
-                    }
-                )
+                    )
+                }
 
-                if (activeBuffer?.isLoading == true) {
+                if (activeBuffer?.isLoading == true ||
+                    (activeBuffer != null && activeBuffer.error == null && !canCreateEditor)
+                ) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()

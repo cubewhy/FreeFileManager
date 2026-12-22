@@ -336,6 +336,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     private val mountedStorageStore = container.mountedStorageStore
     val fileOpenerRegistry = FileOpenerRegistry()
     val textEditorSession = TextEditorSession(
+        context = application,
         vfsManager = vfsManager,
         scope = viewModelScope,
         onMessage = { emitMessage(it) },

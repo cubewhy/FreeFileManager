@@ -1,5 +1,6 @@
 package dev.cubewhy.freefilemanager.editor
 
+import android.content.Context
 import dev.cubewhy.freefilemanager.archive.ArchivePasswordCancelledException
 import dev.cubewhy.freefilemanager.vfs.VfsManager
 import dev.cubewhy.freefilemanager.vfs.VfsNode
@@ -16,16 +17,22 @@ import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 class TextEditorSession(
+    context: Context,
     private val vfsManager: VfsManager,
     private val store: EditorSessionStore,
     private val scope: CoroutineScope,
     private val onMessage: (String) -> Unit,
     private val onFilesChanged: () -> Unit
 ) {
+    private val appContext = context.applicationContext
     private val _state = MutableStateFlow(TextEditorUiState())
     val state: StateFlow<TextEditorUiState> = _state.asStateFlow()
 
     init {
+        // Pre-warm catalogs on IO so opening the first file doesn't block on JSON parsing.
+        scope.launch(Dispatchers.IO) {
+            TextMateManager.ensureInitialized(appContext)
+        }
         restorePersistedBuffers()
     }
 
@@ -143,6 +150,8 @@ class TextEditorSession(
     }
 
     fun openFile(node: VfsNode) {
+
+        TextMateManager.ensureInitialized(appContext)
         val existing = _state.value.buffers.firstOrNull { it.uri == node.uri }
         if (existing != null) {
             _state.update {
@@ -651,6 +660,7 @@ class TextEditorSession(
         updateBuffer(bufferId) { it.copy(isLoading = true, error = null) }
         scope.launch {
             runCatching {
+                TextMateManager.ensureInitialized(appContext)
                 val loaded = TextEncodingDetector.loadDocument(vfsManager, uri, forcedCharset)
                 val initialSyntaxId = _state.value.buffers.firstOrNull { it.id == bufferId }?.syntaxId
                     ?: SyntaxRegistry.PLAIN_ID
