@@ -1087,19 +1087,17 @@ private fun CompressionThreadsControl(
                 }
             }
             Slider(
-                state = rememberSliderState(
-                    value = clampedThreads.toFloat(),
-                    steps = (maxThreads - 3).coerceAtLeast(0),
-                    trackRange = 2f..maxThreads.toFloat()
-                ),
+                value = clampedThreads.toFloat(),
                 onValueChange = { raw ->
-                                val nextThreads = raw.roundToInt().coerceIn(2, maxThreads)
-                                if (nextThreads != clampedThreads) {
-                                    haptic.performTickHapticFeedback()
-                                    onSetThreads(nextThreads)
-                                }
-                            },
-                modifier = Modifier.fillMaxWidth(),
+                    val nextThreads = raw.roundToInt().coerceIn(2, maxThreads)
+                    if (nextThreads != clampedThreads) {
+                        haptic.performTickHapticFeedback()
+                        onSetThreads(nextThreads)
+                    }
+                },
+                valueRange = 2f..maxThreads.toFloat(),
+                steps = (maxThreads - 3).coerceAtLeast(0),
+                modifier = Modifier.fillMaxWidth()
             )
         }
     }

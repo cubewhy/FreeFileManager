@@ -672,19 +672,17 @@ private fun CompressAdvancedOptions(
                     }
                 }
                 Slider(
-                    state = rememberSliderState(
-                        value = clampedLevel.toFloat(),
-                        steps = levelSpec.steps,
-                        trackRange = levelSpec.min.toFloat()..levelSpec.max.toFloat()
-                    ),
+                    value = clampedLevel.toFloat(),
                     onValueChange = { raw ->
-                                        val nextLevel = raw.roundToInt().coerceIn(levelSpec.min, levelSpec.max)
-                                        if (nextLevel != clampedLevel) {
-                                            haptic.performTickHapticFeedback()
-                                            onCompressionLevelChange(nextLevel)
-                                        }
-                                    },
-                    modifier = Modifier.fillMaxWidth(),
+                        val nextLevel = raw.roundToInt().coerceIn(levelSpec.min, levelSpec.max)
+                        if (nextLevel != clampedLevel) {
+                            haptic.performTickHapticFeedback()
+                            onCompressionLevelChange(nextLevel)
+                        }
+                    },
+                    valueRange = levelSpec.min.toFloat()..levelSpec.max.toFloat(),
+                    steps = levelSpec.steps,
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
             Spacer(modifier = Modifier.height(10.dp))
