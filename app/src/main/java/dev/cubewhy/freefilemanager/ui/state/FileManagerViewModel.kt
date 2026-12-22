@@ -1697,6 +1697,9 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             }
             val updated = mountedStorageStore.load()
             _uiState.update { it.copy(mountedStorages = updated) }
+            if (_uiState.value.trashEnabled) {
+                refreshTrash()
+            }
             emitString(R.string.msg_external_mounted)
             navigate(_uiState.value.activePane, mounted.rootVfsUri)
         }
@@ -1711,6 +1714,9 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 isInvalid = { isUriUnderRemovedMount(it, aliveUris) }
             )
             refreshResetPanes(resetIds)
+            if (_uiState.value.trashEnabled) {
+                refreshTrash()
+            }
             emitString(R.string.msg_external_unmounted)
         }
     }
@@ -2150,6 +2156,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             )
             refreshResetPanes(resetIds)
             refreshDrawerDiskUsages()
+
+            if ((added.isNotEmpty() || removed.isNotEmpty()) && _uiState.value.trashEnabled) {
+                refreshTrash()
+            }
 
             if (notifyChanges) {
                 val app = getApplication<Application>()
