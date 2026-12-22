@@ -631,4 +631,6 @@
     <string name="editor_picker_search_hint">搜索…</string>
     <string name="editor_theme_dark_tag">深色</string>
     <string name="editor_theme_light_tag">浅色</string>
+    <string name="settings_editor_follow_app_bg_title">跟随应用背景</string>
+    <string name="settings_editor_follow_app_bg_desc">强制使用应用主题的背景、行号栏和当前行配色覆盖 TextMate 主题背景。</string>
 </resources>

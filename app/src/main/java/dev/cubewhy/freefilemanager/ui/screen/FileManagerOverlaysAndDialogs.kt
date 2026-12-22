@@ -200,6 +200,7 @@ internal fun FileManagerOverlays(
                 onSetEditorLightTheme = { viewModel.setEditorLightTheme(it) },
                 onSetEditorDarkTheme = { viewModel.setEditorDarkTheme(it) },
                 onSetEditorFixedTheme = { viewModel.setEditorFixedTheme(it) },
+                onSetEditorFollowAppBackground = { viewModel.setEditorFollowAppBackground(it) },
                 onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
                 onBack = { viewModel.closeSettings() }
             )

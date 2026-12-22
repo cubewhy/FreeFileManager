@@ -506,7 +506,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             mode = mode,
             lightThemeId = settingsPrefs.getString(KEY_EDITOR_THEME_LIGHT, "").orEmpty(),
             darkThemeId = settingsPrefs.getString(KEY_EDITOR_THEME_DARK, "").orEmpty(),
-            fixedThemeId = settingsPrefs.getString(KEY_EDITOR_THEME_FIXED, "").orEmpty()
+            fixedThemeId = settingsPrefs.getString(KEY_EDITOR_THEME_FIXED, "").orEmpty(),
+            followAppBackground = settingsPrefs.getBoolean(KEY_EDITOR_THEME_FOLLOW_APP_BG, false)
         )
     }
 
@@ -517,9 +518,13 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             putString(KEY_EDITOR_THEME_LIGHT, updated.lightThemeId)
             putString(KEY_EDITOR_THEME_DARK, updated.darkThemeId)
             putString(KEY_EDITOR_THEME_FIXED, updated.fixedThemeId)
+            putBoolean(KEY_EDITOR_THEME_FOLLOW_APP_BG, updated.followAppBackground)
         }
         _uiState.update { it.copy(editorThemeSettings = updated) }
     }
+
+    fun setEditorFollowAppBackground(enabled: Boolean) =
+        updateEditorThemeSettings { it.copy(followAppBackground = enabled) }
 
     fun setEditorThemeMode(mode: EditorThemeMode) =
         updateEditorThemeSettings { it.copy(mode = mode) }
@@ -3754,5 +3759,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         private const val KEY_EDITOR_THEME_LIGHT = "editor_theme_light"
         private const val KEY_EDITOR_THEME_DARK = "editor_theme_dark"
         private const val KEY_EDITOR_THEME_FIXED = "editor_theme_fixed"
+        private const val KEY_EDITOR_THEME_FOLLOW_APP_BG = "editor_theme_follow_app_bg"
     }
 }

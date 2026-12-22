@@ -142,6 +142,19 @@ fun TextEditorScreen(
 
     val context = LocalContext.current
     val isDark = isSystemInDarkTheme()
+    val colorSchemeColors = MaterialTheme.colorScheme
+    val appBackgroundColors = remember(colorSchemeColors) {
+        EditorBackgroundColors(
+            background = colorSchemeColors.surface.toArgb(),
+            gutterBackground = colorSchemeColors.surfaceContainer.toArgb(),
+            divider = colorSchemeColors.outlineVariant.toArgb()
+        )
+    }
+    val activeBackgroundColors = if (themeSettings.followAppBackground) appBackgroundColors else null
+    val activeThemeIsDark = remember(context, isDark, themeSettings) {
+        TextMateManager.ensureInitialized(context)
+        TextMateManager.resolveTheme(isDark, themeSettings)?.isDark ?: isDark
+    }
     val soraColorScheme = remember(context, isDark, themeSettings) {
         TextMateManager.ensureInitialized(context)
         TextMateManager.createColorScheme(
@@ -324,8 +337,14 @@ fun TextEditorScreen(
         editor.lineSeparator = buf.lineBreak.soraSeparator
     }
 
-    LaunchedEffect(editorRef, soraColorScheme) {
-        editorRef?.let { TextMateManager.attachColorScheme(it, soraColorScheme) }
+    LaunchedEffect(editorRef, soraColorScheme, activeThemeIsDark, activeBackgroundColors) {
+        val editor = editorRef ?: return@LaunchedEffect
+        TextMateManager.attachColorScheme(
+            editor = editor,
+            scheme = soraColorScheme,
+            isDarkTheme = activeThemeIsDark,
+            backgroundOverrides = activeBackgroundColors
+        )
     }
 
     DisposableEffect(Unit) {
@@ -913,7 +932,12 @@ fun TextEditorScreen(
                             typefaceText = Typeface.MONOSPACE
                             typefaceLineNumber = Typeface.MONOSPACE
                             setTextSize(13f)
-                            TextMateManager.attachColorScheme(this, soraColorScheme)
+                            TextMateManager.attachColorScheme(
+                                editor = this,
+                                scheme = soraColorScheme,
+                                isDarkTheme = activeThemeIsDark,
+                                backgroundOverrides = activeBackgroundColors
+                            )
 
                             subscribeAlways(ContentChangeEvent::class.java) {
                                 if (isBindingContent.value) return@subscribeAlways

@@ -171,6 +171,7 @@ fun SettingsScreen(
     onSetEditorLightTheme: (String) -> Unit,
     onSetEditorDarkTheme: (String) -> Unit,
     onSetEditorFixedTheme: (String) -> Unit,
+    onSetEditorFollowAppBackground: (Boolean) -> Unit,
     onCheckForUpdates: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -225,6 +226,7 @@ fun SettingsScreen(
         onToggleTrash = onToggleTrash,
         onSetCompressionThreads = onSetCompressionThreads,
         onOpenKnownSshHosts = { showKnownSshHosts = true },
+        onSetEditorFollowAppBackground = onSetEditorFollowAppBackground,
         onToggleAutoCheckUpdates = onToggleAutoCheckUpdates,
         onCheckForUpdates = onCheckForUpdates,
         onOpenAbout = { showAbout = true }
@@ -353,6 +355,7 @@ private fun buildSettingsSections(
     onToggleTrash: (Boolean) -> Unit,
     onSetCompressionThreads: (Int) -> Unit,
     onOpenKnownSshHosts: () -> Unit,
+    onSetEditorFollowAppBackground: (Boolean) -> Unit,
     onToggleAutoCheckUpdates: (Boolean) -> Unit,
     onCheckForUpdates: () -> Unit,
     onOpenAbout: () -> Unit
@@ -408,6 +411,8 @@ private fun buildSettingsSections(
     val editorLightThemeTitle = stringResource(R.string.settings_editor_theme_light)
     val editorDarkThemeTitle = stringResource(R.string.settings_editor_theme_dark)
     val editorFixedThemeTitle = stringResource(R.string.settings_editor_theme_fixed)
+    val editorFollowAppBgTitle = stringResource(R.string.settings_editor_follow_app_bg_title)
+    val editorFollowAppBgDesc = stringResource(R.string.settings_editor_follow_app_bg_desc)
 
     val securitySectionTitle = stringResource(R.string.settings_security_section)
     val knownHostsTitle = stringResource(R.string.ssh_known_hosts_title)
@@ -761,6 +766,22 @@ private fun buildSettingsSections(
                         )
                     )
                 }
+                add(
+                    SettingItemSpec(
+                        id = "editor_theme_follow_app_bg",
+                        title = editorFollowAppBgTitle,
+                        subtitle = editorFollowAppBgDesc,
+                        keywords = listOf("editor", "theme", "background", "material", "surface"),
+                        content = {
+                            SettingsSwitchRow(
+                                title = editorFollowAppBgTitle,
+                                description = editorFollowAppBgDesc,
+                                checked = editorThemeSettings.followAppBackground,
+                                onCheckedChange = onSetEditorFollowAppBackground
+                            )
+                        }
+                    )
+                )
             }
         ),
         SettingSectionSpec(

@@ -34,7 +34,14 @@ data class EditorThemeSettings(
     val mode: EditorThemeMode = EditorThemeMode.FOLLOW_SYSTEM,
     val lightThemeId: String = "",
     val darkThemeId: String = "",
-    val fixedThemeId: String = ""
+    val fixedThemeId: String = "",
+    val followAppBackground: Boolean = false
+)
+
+data class EditorBackgroundColors(
+    val background: Int,
+    val gutterBackground: Int,
+    val divider: Int
 )
 
 object TextMateManager {
@@ -144,7 +151,7 @@ object TextMateManager {
 
     fun createColorScheme(isSystemDark: Boolean, settings: EditorThemeSettings): EditorColorScheme {
         val targetTheme = resolveTheme(isSystemDark, settings) ?: return EditorColorScheme()
-        val scheme = synchronized(this) {
+        return synchronized(this) {
             if (!ensureThemeLoadedLocked(targetTheme)) {
                 return@synchronized EditorColorScheme()
             }
@@ -157,14 +164,39 @@ object TextMateManager {
                 EditorColorScheme()
             }
         }
-        // Keep search match highlight visible if a theme omits editor.findMatchHighlightBackground
-        if ((scheme.getColor(EditorColorScheme.MATCHED_TEXT_BACKGROUND) ushr 24) == 0) {
-            scheme.setColor(
+    }
+
+    fun attachColorScheme(
+        editor: CodeEditor,
+        scheme: EditorColorScheme,
+        isDarkTheme: Boolean,
+        backgroundOverrides: EditorBackgroundColors? = null
+    ) {
+        if (editor.colorScheme !== scheme) {
+            try {
+                editor.colorScheme = scheme
+            } catch (err: IllegalArgumentException) {
+                Log.e(TAG, "Theme contains unsupported color; falling back to default scheme", err)
+                detachScheme(scheme)
+                editor.colorScheme = EditorColorScheme()
+            }
+        }
+
+        // Apply after attachEditor() so applyVSCTheme() cannot overwrite these values.
+        val active = editor.colorScheme
+        if ((active.getColor(EditorColorScheme.MATCHED_TEXT_BACKGROUND) ushr 24) == 0) {
+            active.setColor(
                 EditorColorScheme.MATCHED_TEXT_BACKGROUND,
-                if (targetTheme.isDark) 0x55FFB300 else 0x55FFD54F
+                if (isDarkTheme) 0x55FFB300 else 0x55FFD54F
             )
         }
-        return scheme
+        if (backgroundOverrides != null) {
+            active.setColor(EditorColorScheme.WHOLE_BACKGROUND, backgroundOverrides.background)
+            active.setColor(EditorColorScheme.LINE_NUMBER_BACKGROUND, backgroundOverrides.gutterBackground)
+            active.setColor(EditorColorScheme.LINE_NUMBER_PANEL, backgroundOverrides.gutterBackground)
+            active.setColor(EditorColorScheme.CURRENT_LINE, backgroundOverrides.gutterBackground)
+            active.setColor(EditorColorScheme.LINE_DIVIDER, backgroundOverrides.divider)
+        }
     }
 
     fun detachScheme(scheme: EditorColorScheme) {
