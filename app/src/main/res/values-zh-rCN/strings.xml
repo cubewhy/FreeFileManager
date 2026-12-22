@@ -621,4 +621,14 @@
     <string name="trash_task_restoring">正在恢复</string>
     <string name="trash_msg_moved">已移至回收站</string>
     <string name="trash_msg_restored">已恢复</string>
+    <string name="settings_editor_section">文本编辑器</string>
+    <string name="settings_editor_theme_mode_label">主题模式</string>
+    <string name="settings_editor_theme_mode_system">跟随系统</string>
+    <string name="settings_editor_theme_mode_fixed">固定主题</string>
+    <string name="settings_editor_theme_light">浅色主题</string>
+    <string name="settings_editor_theme_dark">深色主题</string>
+    <string name="settings_editor_theme_fixed">编辑器主题</string>
+    <string name="editor_picker_search_hint">搜索…</string>
+    <string name="editor_theme_dark_tag">深色</string>
+    <string name="editor_theme_light_tag">浅色</string>
 </resources>

@@ -178,6 +178,7 @@ internal fun FileManagerOverlays(
                 knownSshHosts = knownSshHosts,
                 layoutMode = uiState.layoutMode,
                 trashEnabled = uiState.trashEnabled,
+                editorThemeSettings = uiState.editorThemeSettings,
 
                 onRemoveKnownSshHost = { viewModel.removeKnownSshHost(it) },
                 onClearKnownSshHosts = { viewModel.clearKnownSshHosts() },
@@ -195,6 +196,10 @@ internal fun FileManagerOverlays(
                 onSetCompressionThreads = { viewModel.setCompressionThreads(it) },
                 onSelectBackButtonBehavior = { viewModel.setBackButtonBehavior(it) },
                 onSelectLayoutMode = { viewModel.setWorkspaceLayoutMode(it) },
+                onSetEditorThemeMode = { viewModel.setEditorThemeMode(it) },
+                onSetEditorLightTheme = { viewModel.setEditorLightTheme(it) },
+                onSetEditorDarkTheme = { viewModel.setEditorDarkTheme(it) },
+                onSetEditorFixedTheme = { viewModel.setEditorFixedTheme(it) },
                 onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
                 onBack = { viewModel.closeSettings() }
             )
@@ -258,6 +263,7 @@ internal fun FileManagerOverlays(
     if (editorState.isVisible) {
         TextEditorScreen(
             session = viewModel.textEditorSession,
+            themeSettings = uiState.editorThemeSettings,
             vfsManager = viewModel.vfsManager,
             openerRegistry = viewModel.fileOpenerRegistry,
             thumbnailLoader = viewModel.thumbnailLoader,

@@ -66,3 +66,8 @@
 -dontwarn org.ietf.jgss.**
 -dontwarn okhttp3.**
 -dontwarn okio.**
+
+# Sora Editor TextMate / TM4E
+-keep class io.github.rosemoe.sora.langs.textmate.** { *; }
+-dontwarn org.eclipse.jdt.annotation.**
+-dontwarn javax.annotation.**

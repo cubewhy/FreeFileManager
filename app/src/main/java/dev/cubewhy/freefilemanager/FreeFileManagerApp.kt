@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import dev.cubewhy.freefilemanager.archive.ArchiveRegistry
 import dev.cubewhy.freefilemanager.backend.BackendManager
+import dev.cubewhy.freefilemanager.editor.TextMateManager
 import dev.cubewhy.freefilemanager.server.FileServerManager
 import dev.cubewhy.freefilemanager.vfs.ArchiveVfsProvider
 import dev.cubewhy.freefilemanager.vfs.AutoBackupPolicy
@@ -44,6 +45,7 @@ class AppContainer(appContext: Context) {
     }
 
     init {
+        TextMateManager.ensureInitialized(appContext)
         SshKnownHostsStore.attach(sshKnownHostsStore)
         FileServerManager.attachVfs(vfsManager)
     }

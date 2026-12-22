@@ -11,8 +11,6 @@ object TextEditorOpener : TextEditorFileOpener {
     override val labelRes: Int = R.string.viewer_text
     override val icon = Icons.Default.Description
     override val fileIcon = Icons.AutoMirrored.Filled.InsertDriveFile
-    override val supportedExtensions: Set<String> =
-        SyntaxRegistry.ALL
-            .flatMapTo(linkedSetOf()) { it.extensions }
-            .apply { addAll(setOf("gitignore", "mk", "cmake")) }
+    override val supportedExtensions: Set<String>
+        get() = SyntaxRegistry.supportedExtensions
 }

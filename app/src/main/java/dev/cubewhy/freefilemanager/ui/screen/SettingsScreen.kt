@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Update
@@ -51,6 +54,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -59,7 +63,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -80,6 +83,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.cubewhy.freefilemanager.R
 import dev.cubewhy.freefilemanager.backend.BackendMode
+import dev.cubewhy.freefilemanager.editor.EditorThemeInfo
+import dev.cubewhy.freefilemanager.editor.EditorThemeMode
+import dev.cubewhy.freefilemanager.editor.EditorThemeSettings
+import dev.cubewhy.freefilemanager.editor.TextMateManager
 import dev.cubewhy.freefilemanager.ui.components.DirectoryPickerDialog
 import dev.cubewhy.freefilemanager.ui.components.DirectoryPickerRoot
 import dev.cubewhy.freefilemanager.ui.components.PredictiveBackContainer
@@ -142,6 +149,7 @@ fun SettingsScreen(
     knownSshHosts: List<KnownSshHost>,
     layoutMode: WorkspaceLayoutMode,
     trashEnabled: Boolean,
+    editorThemeSettings: EditorThemeSettings,
 
     onRemoveKnownSshHost: (String) -> Unit,
     onClearKnownSshHosts: () -> Unit,
@@ -159,6 +167,10 @@ fun SettingsScreen(
     onSetCompressionThreads: (Int) -> Unit,
     onSelectBackButtonBehavior: (BackButtonBehavior) -> Unit,
     onSelectLayoutMode: (WorkspaceLayoutMode) -> Unit,
+    onSetEditorThemeMode: (EditorThemeMode) -> Unit,
+    onSetEditorLightTheme: (String) -> Unit,
+    onSetEditorDarkTheme: (String) -> Unit,
+    onSetEditorFixedTheme: (String) -> Unit,
     onCheckForUpdates: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -169,6 +181,8 @@ fun SettingsScreen(
     var pickingHomeForPane by remember { mutableStateOf<PaneSide?>(null) }
     var showSuPathDialog by remember { mutableStateOf(false) }
     var showKnownSshHosts by remember { mutableStateOf(false) }
+
+    var pickingEditorThemeSlot by remember { mutableStateOf<EditorThemePickerSlot?>(null) }
 
     BackHandler(enabled = isSearchActive) {
         isSearchActive = false
@@ -194,6 +208,7 @@ fun SettingsScreen(
         knownSshHostsCount = knownSshHosts.size,
         layoutMode = layoutMode,
         trashEnabled = trashEnabled,
+        editorThemeSettings = editorThemeSettings,
 
         onSelectMode = onSelectMode,
         onSelectLayoutMode = onSelectLayoutMode,
@@ -202,6 +217,8 @@ fun SettingsScreen(
         onSelectBackButtonBehavior = onSelectBackButtonBehavior,
         onToggleAutoBackupOnSave = onToggleAutoBackupOnSave,
         onToggleAutoBackupOnRemote = onToggleAutoBackupOnRemote,
+        onSetEditorThemeMode = onSetEditorThemeMode,
+        onPickEditorThemeSlot = { pickingEditorThemeSlot = it },
         onToggleRemoteChecksum = onToggleRemoteChecksum,
         onToggleRemoteSearch = onToggleRemoteSearch,
         onToggleMultithreadedCompression = onToggleMultithreadedCompression,
@@ -288,7 +305,13 @@ fun SettingsScreen(
             showSuPathDialog = showSuPathDialog,
             onDismissSuPathDialog = { showSuPathDialog = false },
             customSuPath = customSuPath,
-            onSetCustomSuPath = onSetCustomSuPath
+            onSetCustomSuPath = onSetCustomSuPath,
+            pickingEditorThemeSlot = pickingEditorThemeSlot,
+            onDismissEditorThemePicker = { pickingEditorThemeSlot = null },
+            editorThemeSettings = editorThemeSettings,
+            onSetEditorLightTheme = onSetEditorLightTheme,
+            onSetEditorDarkTheme = onSetEditorDarkTheme,
+            onSetEditorFixedTheme = onSetEditorFixedTheme
         )
     }
 }
@@ -313,6 +336,7 @@ private fun buildSettingsSections(
     knownSshHostsCount: Int,
     layoutMode: WorkspaceLayoutMode,
     trashEnabled: Boolean,
+    editorThemeSettings: EditorThemeSettings,
 
     onSelectMode: (BackendMode) -> Unit,
     onSelectLayoutMode: (WorkspaceLayoutMode) -> Unit,
@@ -321,6 +345,8 @@ private fun buildSettingsSections(
     onSelectBackButtonBehavior: (BackButtonBehavior) -> Unit,
     onToggleAutoBackupOnSave: (Boolean) -> Unit,
     onToggleAutoBackupOnRemote: (Boolean) -> Unit,
+    onSetEditorThemeMode: (EditorThemeMode) -> Unit,
+    onPickEditorThemeSlot: (EditorThemePickerSlot) -> Unit,
     onToggleRemoteChecksum: (Boolean) -> Unit,
     onToggleRemoteSearch: (Boolean) -> Unit,
     onToggleMultithreadedCompression: (Boolean) -> Unit,
@@ -375,6 +401,13 @@ private fun buildSettingsSections(
     val multithreadedTitle = stringResource(R.string.settings_multithreaded_compression_title)
     val multithreadedDesc = stringResource(R.string.settings_multithreaded_compression_desc)
     val threadsTitle = stringResource(R.string.settings_compression_threads_title)
+
+    val editorSectionTitle = stringResource(R.string.settings_editor_section)
+    val editorThemeModeLabel = stringResource(R.string.settings_editor_theme_mode_label)
+    val editorThemeModeDesc = editorThemeModeTitle(editorThemeSettings.mode)
+    val editorLightThemeTitle = stringResource(R.string.settings_editor_theme_light)
+    val editorDarkThemeTitle = stringResource(R.string.settings_editor_theme_dark)
+    val editorFixedThemeTitle = stringResource(R.string.settings_editor_theme_fixed)
 
     val securitySectionTitle = stringResource(R.string.settings_security_section)
     val knownHostsTitle = stringResource(R.string.ssh_known_hosts_title)
@@ -641,6 +674,94 @@ private fun buildSettingsSections(
                     }
                 )
             )
+        ),
+        SettingSectionSpec(
+            id = "text_editor",
+            title = editorSectionTitle,
+            items = buildList {
+                add(
+                    SettingItemSpec(
+                        id = "editor_theme_mode",
+                        title = editorThemeModeLabel,
+                        subtitle = editorThemeModeDesc,
+                        keywords = listOf("editor", "text", "theme", "color", "syntax", "dark", "light"),
+                        content = {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            SettingsDropdownField(
+                                label = editorThemeModeLabel,
+                                selectedValue = editorThemeSettings.mode,
+                                options = EditorThemeMode.entries,
+                                valueLabel = { editorThemeModeTitle(it) },
+                                onSelect = onSetEditorThemeMode
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                        }
+                    )
+                )
+                if (editorThemeSettings.mode == EditorThemeMode.FOLLOW_SYSTEM) {
+                    val lightName = TextMateManager.resolveTheme(
+                        isSystemDark = false,
+                        settings = editorThemeSettings
+                    )?.displayName.orEmpty()
+                    val darkName = TextMateManager.resolveTheme(
+                        isSystemDark = true,
+                        settings = editorThemeSettings
+                    )?.displayName.orEmpty()
+                    add(
+                        SettingItemSpec(
+                            id = "editor_theme_light",
+                            title = editorLightThemeTitle,
+                            subtitle = lightName,
+                            keywords = listOf("editor", "theme", "light"),
+                            content = {
+                                SettingsNavigationRow(
+                                    title = editorLightThemeTitle,
+                                    subtitle = lightName,
+                                    icon = Icons.Default.Palette,
+                                    onClick = { onPickEditorThemeSlot(EditorThemePickerSlot.LIGHT) }
+                                )
+                            }
+                        )
+                    )
+                    add(
+                        SettingItemSpec(
+                            id = "editor_theme_dark",
+                            title = editorDarkThemeTitle,
+                            subtitle = darkName,
+                            keywords = listOf("editor", "theme", "dark"),
+                            content = {
+                                SettingsNavigationRow(
+                                    title = editorDarkThemeTitle,
+                                    subtitle = darkName,
+                                    icon = Icons.Default.Palette,
+                                    onClick = { onPickEditorThemeSlot(EditorThemePickerSlot.DARK) }
+                                )
+                            }
+                        )
+                    )
+                } else {
+                    val fixedName = TextMateManager.resolveTheme(
+                        isSystemDark = true,
+                        settings = editorThemeSettings
+                    )?.displayName.orEmpty()
+                    add(
+                        SettingItemSpec(
+                            id = "editor_theme_fixed",
+                            title = editorFixedThemeTitle,
+                            subtitle = fixedName,
+                            keywords = listOf("editor", "theme", "syntax", "color"),
+                            content = {
+                                SettingsNavigationRow(
+                                    title = editorFixedThemeTitle,
+                                    subtitle = fixedName,
+                                    icon = Icons.Default.Palette,
+                                    onClick = { onPickEditorThemeSlot(EditorThemePickerSlot.FIXED) }
+                                )
+                            }
+                        )
+                    )
+                }
+            }
         ),
         SettingSectionSpec(
             id = "security",
@@ -1124,7 +1245,13 @@ private fun SettingsOverlays(
     showSuPathDialog: Boolean,
     onDismissSuPathDialog: () -> Unit,
     customSuPath: String,
-    onSetCustomSuPath: (String) -> Unit
+    onSetCustomSuPath: (String) -> Unit,
+    pickingEditorThemeSlot: EditorThemePickerSlot?,
+    onDismissEditorThemePicker: () -> Unit,
+    editorThemeSettings: EditorThemeSettings,
+    onSetEditorLightTheme: (String) -> Unit,
+    onSetEditorDarkTheme: (String) -> Unit,
+    onSetEditorFixedTheme: (String) -> Unit
 ) {
     if (showAbout) {
         PredictiveBackContainer(onBack = onDismissAbout) {
@@ -1167,6 +1294,39 @@ private fun SettingsOverlays(
             onConfirm = { newPath ->
                 onDismissSuPathDialog()
                 onSetCustomSuPath(newPath)
+            }
+        )
+    }
+
+    pickingEditorThemeSlot?.let { slot ->
+        val (titleRes, themes, selectedId, onSelect) = when (slot) {
+            EditorThemePickerSlot.LIGHT -> ThemePickerData(
+                titleRes = R.string.settings_editor_theme_light,
+                themes = TextMateManager.lightThemes(),
+                selectedId = TextMateManager.resolveTheme(false, editorThemeSettings)?.id.orEmpty(),
+                onSelect = onSetEditorLightTheme
+            )
+            EditorThemePickerSlot.DARK -> ThemePickerData(
+                titleRes = R.string.settings_editor_theme_dark,
+                themes = TextMateManager.darkThemes(),
+                selectedId = TextMateManager.resolveTheme(true, editorThemeSettings)?.id.orEmpty(),
+                onSelect = onSetEditorDarkTheme
+            )
+            EditorThemePickerSlot.FIXED -> ThemePickerData(
+                titleRes = R.string.settings_editor_theme_fixed,
+                themes = TextMateManager.themes(),
+                selectedId = TextMateManager.resolveTheme(true, editorThemeSettings)?.id.orEmpty(),
+                onSelect = onSetEditorFixedTheme
+            )
+        }
+        EditorThemePickerDialog(
+            title = stringResource(titleRes),
+            themes = themes,
+            selectedThemeId = selectedId,
+            onDismiss = onDismissEditorThemePicker,
+            onSelect = { themeId ->
+                onDismissEditorThemePicker()
+                onSelect(themeId)
             }
         )
     }
@@ -1238,4 +1398,94 @@ private fun backendDescription(mode: BackendMode): String = when (mode) {
 private fun workspaceLayoutModeTitle(mode: WorkspaceLayoutMode): String = when (mode) {
     WorkspaceLayoutMode.DUAL_PANE -> stringResource(R.string.settings_layout_mode_dual_pane)
     WorkspaceLayoutMode.TABBED -> stringResource(R.string.settings_layout_mode_tabbed)
+}
+
+private enum class EditorThemePickerSlot {
+    LIGHT, DARK, FIXED
+}
+
+private data class ThemePickerData(
+    val titleRes: Int,
+    val themes: List<EditorThemeInfo>,
+    val selectedId: String,
+    val onSelect: (String) -> Unit
+)
+
+@Composable
+private fun editorThemeModeTitle(mode: EditorThemeMode): String = when (mode) {
+    EditorThemeMode.FOLLOW_SYSTEM -> stringResource(R.string.settings_editor_theme_mode_system)
+    EditorThemeMode.FIXED -> stringResource(R.string.settings_editor_theme_mode_fixed)
+}
+
+@Composable
+private fun EditorThemePickerDialog(
+    title: String,
+    themes: List<EditorThemeInfo>,
+    selectedThemeId: String,
+    onDismiss: () -> Unit,
+    onSelect: (String) -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(themes, query) {
+        val q = query.trim()
+        if (q.isEmpty()) themes else themes.filter {
+            it.displayName.contains(q, ignoreCase = true) ||
+                    it.id.contains(q, ignoreCase = true)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text(stringResource(R.string.editor_picker_search_hint)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(320.dp)
+                ) {
+                    items(filtered, key = { it.id }) { theme ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(theme.id) }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = theme.id == selectedThemeId,
+                                onClick = { onSelect(theme.id) }
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(theme.displayName)
+                                Text(
+                                    text = stringResource(
+                                        if (theme.isDark) R.string.editor_theme_dark_tag
+                                        else R.string.editor_theme_light_tag
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
 }

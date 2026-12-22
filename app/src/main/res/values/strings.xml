@@ -621,4 +621,14 @@
     <string name="trash_task_restoring">Restoring</string>
     <string name="trash_msg_moved">Moved to Trash</string>
     <string name="trash_msg_restored">Restored</string>
+    <string name="settings_editor_section">Text Editor</string>
+    <string name="settings_editor_theme_mode_label">Theme mode</string>
+    <string name="settings_editor_theme_mode_system">Follow system</string>
+    <string name="settings_editor_theme_mode_fixed">Fixed theme</string>
+    <string name="settings_editor_theme_light">Light theme</string>
+    <string name="settings_editor_theme_dark">Dark theme</string>
+    <string name="settings_editor_theme_fixed">Editor theme</string>
+    <string name="editor_picker_search_hint">Search…</string>
+    <string name="editor_theme_dark_tag">Dark</string>
+    <string name="editor_theme_light_tag">Light</string>
 </resources>

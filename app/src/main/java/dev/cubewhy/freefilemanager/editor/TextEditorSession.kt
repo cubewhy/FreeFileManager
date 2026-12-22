@@ -654,6 +654,16 @@ class TextEditorSession(
                 TextEncodingDetector.loadDocument(vfsManager, uri, forcedCharset)
             }.onSuccess { loaded ->
                 updateBuffer(bufferId) { buf ->
+                    val resolvedSyntaxId = if (
+                        !preserveViewState &&
+                        buf.syntaxId == SyntaxRegistry.PLAIN_ID &&
+                        loaded.content.lineCount > 0
+                    ) {
+                        SyntaxRegistry.detectForContent(loaded.content.getLineString(0))?.id
+                            ?: buf.syntaxId
+                    } else {
+                        buf.syntaxId
+                    }
                     val maxLine = (loaded.content.lineCount - 1).coerceAtLeast(0)
                     val targetLine = if (preserveViewState) buf.cursorLine.coerceIn(0, maxLine) else 0
                     val targetCol = if (preserveViewState) {
@@ -671,6 +681,7 @@ class TextEditorSession(
                         charset = loaded.charset,
                         lineBreak = if (preserveViewState) buf.lineBreak else loaded.lineBreak,
                         indent = if (preserveViewState) buf.indent else loaded.indent,
+                        syntaxId = resolvedSyntaxId,
                         cursorLine = targetLine,
                         cursorColumn = targetCol,
                         selectionLeftLine = targetLine,

@@ -20,6 +20,8 @@ import dev.cubewhy.freefilemanager.archive.ExternalArchiveResolver
 import dev.cubewhy.freefilemanager.archive.OperationProgress
 import dev.cubewhy.freefilemanager.backend.BackendMode
 import dev.cubewhy.freefilemanager.editor.EditorSessionStore
+import dev.cubewhy.freefilemanager.editor.EditorThemeMode
+import dev.cubewhy.freefilemanager.editor.EditorThemeSettings
 import dev.cubewhy.freefilemanager.editor.TextEditorOpener
 import dev.cubewhy.freefilemanager.editor.TextEditorSession
 import dev.cubewhy.freefilemanager.hex.HexViewerOpener
@@ -213,6 +215,7 @@ data class FileManagerUiState(
     val showSearch: Boolean = false,
     val searchHistory: List<String> = emptyList(),
     val searchProgress: SearchProgressState = SearchProgressState(),
+    val editorThemeSettings: EditorThemeSettings = EditorThemeSettings(),
     val mountedStorages: List<MountedStorage> = emptyList(),
     val partitionUsages: Map<VfsUri, DiskUsage> = emptyMap(),
     val navigationHistory: List<VfsUri> = emptyList(),
@@ -451,6 +454,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 rightHomeUri = savedRightHome,
                 backendMode = backendManager.currentMode,
                 bookmarks = loadBookmarks(),
+                editorThemeSettings = loadEditorThemeSettings(),
                 backButtonBehavior = savedBackBehavior,
                 mountedStorages = mountedStorageStore.load(),
                 externalStorageOrder = loadExternalStorageOrder(),
@@ -489,6 +493,45 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             checkForUpdates(manual = false)
         }
     }
+
+    // --- Editor ---
+
+    private fun loadEditorThemeSettings(): EditorThemeSettings {
+        val mode = settingsPrefs.getString(KEY_EDITOR_THEME_MODE, EditorThemeMode.FOLLOW_SYSTEM.name)
+            .let { raw ->
+                runCatching { EditorThemeMode.valueOf(raw ?: "") }
+                    .getOrDefault(EditorThemeMode.FOLLOW_SYSTEM)
+            }
+        return EditorThemeSettings(
+            mode = mode,
+            lightThemeId = settingsPrefs.getString(KEY_EDITOR_THEME_LIGHT, "").orEmpty(),
+            darkThemeId = settingsPrefs.getString(KEY_EDITOR_THEME_DARK, "").orEmpty(),
+            fixedThemeId = settingsPrefs.getString(KEY_EDITOR_THEME_FIXED, "").orEmpty()
+        )
+    }
+
+    private fun updateEditorThemeSettings(transform: (EditorThemeSettings) -> EditorThemeSettings) {
+        val updated = transform(_uiState.value.editorThemeSettings)
+        settingsPrefs.edit {
+            putString(KEY_EDITOR_THEME_MODE, updated.mode.name)
+            putString(KEY_EDITOR_THEME_LIGHT, updated.lightThemeId)
+            putString(KEY_EDITOR_THEME_DARK, updated.darkThemeId)
+            putString(KEY_EDITOR_THEME_FIXED, updated.fixedThemeId)
+        }
+        _uiState.update { it.copy(editorThemeSettings = updated) }
+    }
+
+    fun setEditorThemeMode(mode: EditorThemeMode) =
+        updateEditorThemeSettings { it.copy(mode = mode) }
+
+    fun setEditorLightTheme(themeId: String) =
+        updateEditorThemeSettings { it.copy(lightThemeId = themeId) }
+
+    fun setEditorDarkTheme(themeId: String) =
+        updateEditorThemeSettings { it.copy(darkThemeId = themeId) }
+
+    fun setEditorFixedTheme(themeId: String) =
+        updateEditorThemeSettings { it.copy(fixedThemeId = themeId) }
 
     // --- Workspace Layout & Tabs ---
 
@@ -3707,5 +3750,9 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         private const val KEY_COMPRESSION_THREADS = "compression_threads"
         private const val KEY_WORKSPACE_LAYOUT_MODE = "workspace_layout_mode"
         private const val KEY_TRASH_ENABLED = "trash_enabled"
+        private const val KEY_EDITOR_THEME_MODE = "editor_theme_mode"
+        private const val KEY_EDITOR_THEME_LIGHT = "editor_theme_light"
+        private const val KEY_EDITOR_THEME_DARK = "editor_theme_dark"
+        private const val KEY_EDITOR_THEME_FIXED = "editor_theme_fixed"
     }
 }

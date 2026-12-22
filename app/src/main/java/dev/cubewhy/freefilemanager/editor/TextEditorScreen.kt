@@ -84,6 +84,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
@@ -120,7 +121,8 @@ fun TextEditorScreen(
     showHidden: Boolean,
     fallbackSaveDir: VfsUri,
     storageRoots: List<DirectoryPickerRoot> = emptyList(),
-    initialSortMode: SortMode = SortMode.NAME_ASC
+    initialSortMode: SortMode = SortMode.NAME_ASC,
+    themeSettings: EditorThemeSettings = EditorThemeSettings()
 ) {
     val uiState by session.state.collectAsState()
     val activeBuffer = uiState.activeBuffer
@@ -138,18 +140,20 @@ fun TextEditorScreen(
     val isBindingContent = remember { mutableStateOf(false) }
     val latestActiveBuffer by rememberUpdatedState(activeBuffer)
 
+    val context = LocalContext.current
     val isDark = isSystemInDarkTheme()
-    val colorSchemeColors = MaterialTheme.colorScheme
-    val soraColorScheme = remember(isDark, colorSchemeColors) {
-        EditorColorSchemeFactory.create(
-            isDark = isDark,
-            surfaceArgb = colorSchemeColors.surface.toArgb(),
-            surfaceContainerArgb = colorSchemeColors.surfaceContainer.toArgb(),
-            onSurfaceArgb = colorSchemeColors.onSurface.toArgb(),
-            onSurfaceVariantArgb = colorSchemeColors.onSurfaceVariant.toArgb(),
-            primaryArgb = colorSchemeColors.primary.toArgb(),
-            outlineVariantArgb = colorSchemeColors.outlineVariant.toArgb()
+    val soraColorScheme = remember(context, isDark, themeSettings) {
+        TextMateManager.ensureInitialized(context)
+        TextMateManager.createColorScheme(
+            isSystemDark = isDark,
+            settings = themeSettings
         )
+    }
+
+    DisposableEffect(soraColorScheme) {
+        onDispose {
+            TextMateManager.detachScheme(soraColorScheme)
+        }
     }
 
     var searchQuery by remember { mutableStateOf("") }
@@ -221,7 +225,6 @@ fun TextEditorScreen(
     val density = LocalDensity.current
     val view = LocalView.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val configuration = LocalConfiguration.current
 
     val imeBottomPx = WindowInsets.ime.getBottom(density)
     val statusTopPx = WindowInsets.statusBars.getTop(density)
@@ -267,12 +270,6 @@ fun TextEditorScreen(
                 editor.isWordwrap = buf.softWrap
                 editor.tabWidth = buf.indent.size
                 editor.lineSeparator = buf.lineBreak.soraSeparator
-                editor.setEditorLanguage(
-                    SyntaxRegistry.createLanguage(
-                        buf.syntaxId,
-                        buf.indent.useTabs
-                    )
-                )
 
                 val maxLine = (editor.text.lineCount - 1).coerceAtLeast(0)
                 val lLine = buf.selectionLeftLine.coerceIn(0, maxLine)
@@ -296,23 +293,39 @@ fun TextEditorScreen(
     LaunchedEffect(
         editorRef,
         activeBuffer?.syntaxId,
-        activeBuffer?.softWrap,
         activeBuffer?.indent,
+        activeBuffer?.isLoading
+    ) {
+        val editor = editorRef ?: return@LaunchedEffect
+        val buf = activeBuffer ?: return@LaunchedEffect
+        if (buf.isLoading) return@LaunchedEffect
+        editor.tabWidth = buf.indent.size
+        editor.setEditorLanguage(
+            SyntaxRegistry.createLanguage(
+                syntaxId = buf.syntaxId,
+                useTabs = buf.indent.useTabs,
+                tabSize = buf.indent.size
+            )
+        )
+    }
+
+    LaunchedEffect(
+        editorRef,
+        activeBuffer?.softWrap,
         activeBuffer?.lineBreak,
-        activeBuffer?.isWritable
+        activeBuffer?.isWritable,
+        activeBuffer?.isLoading
     ) {
         val editor = editorRef ?: return@LaunchedEffect
         val buf = activeBuffer ?: return@LaunchedEffect
         if (buf.isLoading) return@LaunchedEffect
         editor.isEditable = buf.isWritable
         editor.isWordwrap = buf.softWrap
-        editor.tabWidth = buf.indent.size
         editor.lineSeparator = buf.lineBreak.soraSeparator
-        editor.setEditorLanguage(SyntaxRegistry.createLanguage(buf.syntaxId, buf.indent.useTabs))
     }
 
     LaunchedEffect(editorRef, soraColorScheme) {
-        editorRef?.colorScheme = soraColorScheme
+        editorRef?.let { TextMateManager.attachColorScheme(it, soraColorScheme) }
     }
 
     DisposableEffect(Unit) {
@@ -900,7 +913,7 @@ fun TextEditorScreen(
                             typefaceText = Typeface.MONOSPACE
                             typefaceLineNumber = Typeface.MONOSPACE
                             setTextSize(13f)
-                            colorScheme = soraColorScheme
+                            TextMateManager.attachColorScheme(this, soraColorScheme)
 
                             subscribeAlways(ContentChangeEvent::class.java) {
                                 if (isBindingContent.value) return@subscribeAlways

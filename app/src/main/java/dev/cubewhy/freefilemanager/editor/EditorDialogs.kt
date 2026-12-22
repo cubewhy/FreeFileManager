@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -298,30 +299,56 @@ fun SyntaxPickerDialog(
     onDismiss: () -> Unit,
     onSelect: (String) -> Unit
 ) {
+    var query by remember { mutableStateOf("") }
+    val allSyntaxes = remember { SyntaxRegistry.ALL }
+    val filtered = remember(allSyntaxes, query) {
+        val q = query.trim()
+        if (q.isEmpty()) {
+            allSyntaxes
+        } else {
+            allSyntaxes.filter { def ->
+                def.displayName.contains(q, ignoreCase = true) ||
+                        def.id.contains(q, ignoreCase = true) ||
+                        def.extensions.any { it.contains(q, ignoreCase = true) } ||
+                        def.aliases.any { it.contains(q, ignoreCase = true) }
+            }
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.editor_syntax)) },
         text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(340.dp)
-                    .verticalScroll(rememberScrollState())
-            ) {
-                SyntaxRegistry.ALL.forEach { syntax ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelect(syntax.id) }
-                            .padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(
-                            selected = syntax.id == currentSyntaxId,
-                            onClick = { onSelect(syntax.id) }
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(syntax.displayName)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text(stringResource(R.string.editor_picker_search_hint)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(320.dp)
+                ) {
+                    items(filtered.size) { index ->
+                        val syntax = filtered[index]
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(syntax.id) }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = syntax.id == currentSyntaxId,
+                                onClick = { onSelect(syntax.id) }
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(syntax.displayName)
+                        }
                     }
                 }
             }
