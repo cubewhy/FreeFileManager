@@ -573,7 +573,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     fun selectTab(tabId: Int) {
         val state = _uiState.value
         if (state.activeTabId == tabId) return
-        if (state.tabs.none { it.instanceId == tabId }) return
+        val targetTab = state.tabs.firstOrNull { it.instanceId == tabId } ?: return
         _uiState.update { current ->
             current.copy(
                 activeTabId = tabId,
@@ -581,7 +581,9 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 tabs = current.tabs.map { it.copy(selectedUris = emptySet()) }
             )
         }
-        refreshPaneById(tabId, showSpinner = false)
+        if (targetTab.entriesUri != targetTab.uri || targetTab.entries.isEmpty()) {
+            refreshPaneById(tabId, showSpinner = false)
+        }
     }
 
     fun duplicateTab(tabId: Int) {

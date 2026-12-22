@@ -50,6 +50,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -67,11 +71,13 @@ import dev.cubewhy.freefilemanager.ui.state.PaneState
 import dev.cubewhy.freefilemanager.ui.state.tabDisplayTitle
 import dev.cubewhy.freefilemanager.vfs.VfsUri
 import kotlin.math.abs
+import kotlin.math.floor
 
 @Composable
 fun FileTabBar(
     tabs: List<PaneState>,
     activeTabId: Int,
+    pagePosition: () -> Float,
     onSelectTab: (Int) -> Unit,
     onAddTab: () -> Unit,
     onCloseTab: (Int) -> Unit,
@@ -82,9 +88,18 @@ fun FileTabBar(
 ) {
     val listState = rememberLazyListState()
     val activeIndex = tabs.indexOfFirst { it.instanceId == activeTabId }
+    val latestPagePosition by rememberUpdatedState(pagePosition)
+    val latestTabs by rememberUpdatedState(tabs)
+    val indicatorColor = MaterialTheme.colorScheme.primary
 
     LaunchedEffect(activeTabId, tabs.size) {
-        if (activeIndex >= 0) {
+        if (activeIndex < 0) return@LaunchedEffect
+        val layoutInfo = listState.layoutInfo
+        val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeIndex }
+        val isFullyVisible = itemInfo != null &&
+                itemInfo.offset >= layoutInfo.viewportStartOffset &&
+                itemInfo.offset + itemInfo.size <= layoutInfo.viewportEndOffset
+        if (!isFullyVisible) {
             listState.animateScrollToItem(activeIndex)
         }
     }
@@ -105,6 +120,54 @@ fun FileTabBar(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        .clipToBounds()
+                        .drawWithContent {
+                            drawContent()
+                            val currentTabs = latestTabs
+                            if (currentTabs.isEmpty()) return@drawWithContent
+                            val visibleItems = listState.layoutInfo.visibleItemsInfo
+                            if (visibleItems.isEmpty()) return@drawWithContent
+
+                            val maxIndex = (currentTabs.size - 1).coerceAtLeast(0)
+                            val rawPos = latestPagePosition().coerceIn(0f, maxIndex.toFloat())
+                            val fromIndex = floor(rawPos).toInt().coerceIn(0, maxIndex)
+                            val toIndex = (fromIndex + 1).coerceIn(0, maxIndex)
+                            val fraction = rawPos - fromIndex
+
+                            // Skip static underline when resting on a tab that is showing its loading bar
+                            if (fraction == 0f && currentTabs.getOrNull(fromIndex)?.isLoading == true) {
+                                return@drawWithContent
+                            }
+
+                            val fromInfo = visibleItems.firstOrNull { it.index == fromIndex }
+                            val toInfo = visibleItems.firstOrNull { it.index == toIndex }
+
+                            val [left, width] = when {
+                                fromInfo != null && toInfo != null -> {
+                                    val x = lerpFloat(fromInfo.offset.toFloat(), toInfo.offset.toFloat(), fraction)
+                                    val w = lerpFloat(fromInfo.size.toFloat(), toInfo.size.toFloat(), fraction)
+                                    x to w
+                                }
+                                fromInfo != null -> {
+                                    val estNext = (fromInfo.offset + fromInfo.size).toFloat()
+                                    val x = lerpFloat(fromInfo.offset.toFloat(), estNext, fraction)
+                                    x to fromInfo.size.toFloat()
+                                }
+                                toInfo != null -> {
+                                    val estPrev = (toInfo.offset - toInfo.size).toFloat()
+                                    val x = lerpFloat(estPrev, toInfo.offset.toFloat(), fraction)
+                                    x to toInfo.size.toFloat()
+                                }
+                                else -> return@drawWithContent
+                            }
+
+                            val indicatorHeightPx = 2.5.dp.toPx()
+                            drawRect(
+                                color = indicatorColor,
+                                topLeft = Offset(left, size.height - indicatorHeightPx),
+                                size = Size(width, indicatorHeightPx)
+                            )
+                        }
                 ) {
                     items(
                         items = tabs,
@@ -148,6 +211,10 @@ fun FileTabBar(
         }
     }
 }
+
+
+private fun lerpFloat(start: Float, stop: Float, fraction: Float): Float =
+    start + (stop - start) * fraction
 
 @Composable
 private fun FileTabItem(
@@ -243,14 +310,6 @@ private fun FileTabItem(
                         .fillMaxWidth()
                         .height(2.dp),
                     trackColor = Color.Transparent
-                )
-            } else if (isActive) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(2.5.dp)
-                        .background(MaterialTheme.colorScheme.primary)
                 )
             }
 

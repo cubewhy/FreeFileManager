@@ -58,7 +58,6 @@ import dev.cubewhy.freefilemanager.ui.components.tabEdgeSwipe
 import dev.cubewhy.freefilemanager.ui.state.FileManagerViewModel
 import dev.cubewhy.freefilemanager.ui.state.PaneSide
 import dev.cubewhy.freefilemanager.ui.state.WorkspaceLayoutMode
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -221,6 +220,9 @@ fun FreeFileManagerScreen(
                     ) {
                         FileTabBar(
                             tabs = uiState.tabs,
+                            pagePosition = {
+                                pagerState.currentPage + pagerState.currentPageOffsetFraction
+                            },
                             activeTabId = uiState.activeTabId,
                             onSelectTab = { viewModel.selectTab(it) },
                             onAddTab = { viewModel.addTab() },
