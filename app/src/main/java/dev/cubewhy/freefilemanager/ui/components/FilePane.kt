@@ -169,7 +169,7 @@ fun FilePane(
             listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
         }
             .distinctUntilChanged()
-            .collect { (index, offset) ->
+            .collect { [index, offset] ->
                 latestOnScrollPositionChanged(state.entriesUri, index, offset)
             }
     }
@@ -667,7 +667,7 @@ private fun FileRowItem(
                 Text(
                     text = node.name,
                     fontSize = 13.sp,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     color = if (node.isBrokenSymlink) {
                         MaterialTheme.colorScheme.error
