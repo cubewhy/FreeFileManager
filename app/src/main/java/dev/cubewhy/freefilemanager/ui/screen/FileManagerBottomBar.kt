@@ -163,7 +163,7 @@ internal fun rememberQuickSheetController(
     val currentOnDismiss by rememberUpdatedState(onDismiss)
 
     val defaultQuickSheetHeightPx = remember(density) { with(density) { 420.dp.toPx() } }
-    val quickSheetFlingVelocityPx = remember(density) { with(density) { 140.dp.toPx() } }
+    val quickSheetFlingVelocityPx = remember(density) { with(density) { 125.dp.toPx() } }
     val dragHandleCenterOffsetPx = remember(density) { with(density) { 24.dp.toPx() } }
 
     val controller = remember(
@@ -211,12 +211,16 @@ internal fun rememberQuickSheetController(
 }
 
 private fun Modifier.quickSheetDragTarget(controller: QuickSheetController): Modifier = composed {
+    val density = LocalDensity.current
     val viewConfiguration = LocalViewConfiguration.current
     val scope = rememberCoroutineScope()
+    val openFlickVelocityPx = remember(density) { with(density) { 60.dp.toPx() } }
+    val openDistancePx = remember(density) { with(density) { 36.dp.toPx() } }
+    val dragSlopPx = remember(viewConfiguration) { viewConfiguration.touchSlop * 0.75f }
 
     this
         .onGloballyPositioned { controller.bottomBarTopInRootPx = it.positionInRoot().y }
-        .pointerInput(controller, viewConfiguration.touchSlop, controller.flingVelocityPx) {
+        .pointerInput(controller, dragSlopPx, controller.flingVelocityPx, openFlickVelocityPx, openDistancePx) {
             val velocityTracker = VelocityTracker()
             awaitEachGesture {
                 val down = awaitFirstDown(
@@ -228,6 +232,7 @@ private fun Modifier.quickSheetDragTarget(controller: QuickSheetController): Mod
                 velocityTracker.resetTracking()
                 val downFingerYInRoot =
                     (controller.bottomBarTopInRootPx - controller.rootTopInRootPx) + down.position.y
+                var lastFingerYInRoot: Float
                 velocityTracker.addPosition(
                     down.uptimeMillis,
                     Offset(down.position.x, downFingerYInRoot)
@@ -237,6 +242,7 @@ private fun Modifier.quickSheetDragTarget(controller: QuickSheetController): Mod
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                     val fingerYInRoot =
                         (controller.bottomBarTopInRootPx - controller.rootTopInRootPx) + change.position.y
+                    lastFingerYInRoot = fingerYInRoot
                     velocityTracker.addPosition(
                         change.uptimeMillis,
                         Offset(change.position.x, fingerYInRoot)
@@ -246,10 +252,12 @@ private fun Modifier.quickSheetDragTarget(controller: QuickSheetController): Mod
                             controller.isDraggingQuickSheet = false
                             controller.lastDragFingerYInRootPx = null
                             val velocityY = velocityTracker.calculateVelocity().y
-                            val shouldOpen =
-                                velocityY < -controller.flingVelocityPx ||
-                                        (velocityY <= controller.flingVelocityPx &&
-                                                controller.offsetY.value < controller.sheetHeightPx * 0.78f)
+                            val upwardDragPx = downFingerYInRoot - lastFingerYInRoot
+                            val isLightUpwardFlick = velocityY < -openFlickVelocityPx
+                            val draggedFarEnough = velocityY <= controller.flingVelocityPx &&
+                                    (upwardDragPx >= openDistancePx ||
+                                            controller.offsetY.value < controller.sheetHeightPx * 0.85f)
+                            val shouldOpen = isLightUpwardFlick || draggedFarEnough
                             if (shouldOpen) {
                                 if (!controller.isOpen) {
                                     controller.onOpen()
@@ -260,7 +268,8 @@ private fun Modifier.quickSheetDragTarget(controller: QuickSheetController): Mod
                                         animationSpec = spring(
                                             dampingRatio = Spring.DampingRatioNoBouncy,
                                             stiffness = Spring.StiffnessMediumLow
-                                        )
+                                        ),
+                                        initialVelocity = velocityY.coerceAtMost(0f)
                                     )
                                 }
                             } else {
@@ -270,7 +279,8 @@ private fun Modifier.quickSheetDragTarget(controller: QuickSheetController): Mod
                                         animationSpec = spring(
                                             dampingRatio = Spring.DampingRatioNoBouncy,
                                             stiffness = Spring.StiffnessMediumLow
-                                        )
+                                        ),
+                                        initialVelocity = velocityY.coerceAtLeast(0f)
                                     )
                                     if (controller.isOpen) {
                                         controller.onDismiss()
@@ -283,7 +293,7 @@ private fun Modifier.quickSheetDragTarget(controller: QuickSheetController): Mod
                     val dx = change.position.x - startPos.x
                     val dy = change.position.y - startPos.y
                     if (!dragging) {
-                        if (dy < -viewConfiguration.touchSlop && abs(dy) > abs(dx) * 1.25f) {
+                        if (dy < -dragSlopPx && abs(dy) > abs(dx)) {
                             dragging = true
                             controller.isDraggingQuickSheet = true
                             controller.lastDragFingerYInRootPx = fingerYInRoot

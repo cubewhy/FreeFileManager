@@ -146,7 +146,7 @@ fun HistoryBookmarksBottomSheet(
     val settleSheet: (Float) -> Unit = { velocityY ->
         onDragStateChanged(false)
         val shouldDismiss = velocityY > flingVelocityPx ||
-                (velocityY >= -flingVelocityPx && offsetY.value > sheetHeightPx * 0.28f)
+                (velocityY >= -flingVelocityPx && offsetY.value > sheetHeightPx * 0.5f)
         if (shouldDismiss) {
             onDismiss()
         } else {
