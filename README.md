@@ -9,6 +9,7 @@ The file manager, you've already known.
 - Completely free
 - Everything basic of a file manager
 - Powerful duel panel file manager
+- Alternative MiXplorer-like tabbed file explorer
 - Archive viewer
 - Hex editor
 - Built-in image viewer
