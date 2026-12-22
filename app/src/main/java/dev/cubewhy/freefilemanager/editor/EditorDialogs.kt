@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -301,9 +302,9 @@ fun SyntaxPickerDialog(
 ) {
     var query by remember { mutableStateOf("") }
     val allSyntaxes = remember { SyntaxRegistry.ALL }
-    val filtered = remember(allSyntaxes, query) {
+    val filtered = remember(allSyntaxes, query, currentSyntaxId) {
         val q = query.trim()
-        if (q.isEmpty()) {
+        val matched = if (q.isEmpty()) {
             allSyntaxes
         } else {
             allSyntaxes.filter { def ->
@@ -313,6 +314,7 @@ fun SyntaxPickerDialog(
                         def.aliases.any { it.contains(q, ignoreCase = true) }
             }
         }
+        matched.sortedByDescending { it.id == currentSyntaxId }
     }
 
     AlertDialog(
@@ -333,8 +335,7 @@ fun SyntaxPickerDialog(
                         .fillMaxWidth()
                         .height(320.dp)
                 ) {
-                    items(filtered.size) { index ->
-                        val syntax = filtered[index]
+                    items(filtered, key = { it.id }) { syntax ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
