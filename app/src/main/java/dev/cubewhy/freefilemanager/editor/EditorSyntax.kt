@@ -12,6 +12,7 @@ data class SyntaxDefinition(
     val aliases: Set<String> = emptySet(),
     val firstLineMatch: String? = null,
     val grammarPath: String? = null,
+    val languageConfigurationPath: String? = null,
     val embedded: List<String> = emptyList()
 )
 

@@ -196,7 +196,16 @@ object TextMateManager {
             val stream = FileProviderRegistry.getInstance().tryGetInputStream(grammarPath)
                 ?: error("Missing grammar asset: $grammarPath")
             val source = IGrammarSource.fromInputStream(stream, grammarPath, null)
-            val definition = DefaultGrammarDefinition.withGrammarSource(source, def.id, scopeName)
+            val definition = if (!def.languageConfigurationPath.isNullOrEmpty()) {
+                DefaultGrammarDefinition.withLanguageConfiguration(
+                    source,
+                    def.languageConfigurationPath,
+                    def.id,
+                    scopeName
+                )
+            } else {
+                DefaultGrammarDefinition.withGrammarSource(source, def.id, scopeName)
+            }
             GrammarRegistry.getInstance().loadGrammar(definition)
             loadedGrammarIds.add(def.id)
         }.onFailure { err ->
@@ -255,6 +264,8 @@ object TextMateManager {
                             firstLineMatch = obj.optString("firstLineMatch")
                                 .takeIf { it.isNotEmpty() },
                             grammarPath = path,
+                            languageConfigurationPath = obj.optString("languageConfiguration")
+                                .takeIf { it.isNotEmpty() },
                             embedded = obj.optJSONArray("embedded").toStringList()
                         )
                     )

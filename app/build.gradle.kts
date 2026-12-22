@@ -98,6 +98,9 @@ android {
 
 val syncTextMateAssets = tasks.register<SyncTextMateAssetsTask>("syncTextMateAssets") {
     submoduleRoot.set(rootProject.layout.projectDirectory.dir("third_party/textmate-grammars-themes"))
+    val localTextMateDir = layout.projectDirectory.dir("src/main/assets/textmate")
+    customAssetsDir.set(localTextMateDir)
+    customAssetFiles.from(fileTree(localTextMateDir))
     outputDir.set(layout.buildDirectory.dir("generated/textmateAssets"))
 }
 
@@ -164,6 +167,13 @@ abstract class SyncTextMateAssetsTask : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val submoduleRoot: DirectoryProperty
 
+    @get:Internal
+    abstract val customAssetsDir: DirectoryProperty
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val customAssetFiles: ConfigurableFileCollection
+
     @get:OutputDirectory
     abstract val outputDir: DirectoryProperty
 
@@ -179,6 +189,10 @@ abstract class SyncTextMateAssetsTask : DefaultTask() {
             )
         }
 
+        val customRoot = customAssetsDir.get().asFile
+        val customGrammarsDir = customRoot.resolve("grammars")
+        val customThemesDir = customRoot.resolve("themes")
+
         val outTextMate = outputDir.get().asFile.resolve("textmate")
         outTextMate.deleteRecursively()
         val outGrammars = outTextMate.resolve("grammars").apply { mkdirs() }
@@ -188,9 +202,23 @@ abstract class SyncTextMateAssetsTask : DefaultTask() {
         val slurper = JsonSlurper()
         val grammarIndexMeta = parseShikiIndexMeta(repoRoot.resolve("packages/tm-grammars/index.mjs"))
         val themeIndexMeta = parseShikiIndexMeta(repoRoot.resolve("packages/tm-themes/index.mjs"))
+        val customLanguageManifest = parseCustomLanguageManifest(slurper, customRoot.resolve("languages.json"))
 
-        val grammarEntries = buildGrammarCatalog(tmGrammarsDir, outGrammars, slurper, grammarIndexMeta)
-        val themeEntries = buildThemeCatalog(tmThemesDir, outThemes, slurper, themeIndexMeta)
+        val grammarEntries = buildAndMergeGrammars(
+            submoduleDir = tmGrammarsDir,
+            customDir = customGrammarsDir,
+            outDir = outGrammars,
+            slurper = slurper,
+            indexMeta = grammarIndexMeta,
+            customManifest = customLanguageManifest
+        )
+        val themeEntries = buildAndMergeThemes(
+            submoduleDir = tmThemesDir,
+            customDir = customThemesDir,
+            outDir = outThemes,
+            slurper = slurper,
+            indexMeta = themeIndexMeta
+        )
 
         copyIfExists(repoRoot.resolve("packages/tm-grammars/NOTICE"), outLicenses.resolve("GRAMMARS-NOTICE"))
         copyIfExists(repoRoot.resolve("packages/tm-themes/NOTICE"), outLicenses.resolve("THEMES-NOTICE"))
@@ -203,24 +231,52 @@ abstract class SyncTextMateAssetsTask : DefaultTask() {
         )
     }
 
-    private fun buildGrammarCatalog(
-        srcDir: File,
+    private data class GrammarSource(
+        val id: String,
+        val file: File,
+        val fromSubmodule: Boolean
+    )
+
+    private data class CustomManifestEntry(
+        val name: String,
+        val scopeName: String?,
+        val grammarPath: String?,
+        val languageConfiguration: String?,
+        val embedded: List<String>
+    )
+
+    private fun buildAndMergeGrammars(
+        submoduleDir: File,
+        customDir: File,
         outDir: File,
         slurper: JsonSlurper,
-        indexMeta: Map<String, IndexEntryMeta>
+        indexMeta: Map<String, IndexEntryMeta>,
+        customManifest: Map<String, CustomManifestEntry>
     ): List<Map<String, Any?>> {
-        val files = srcDir.listFiles { file -> file.isFile && file.extension == "json" }
+        // Custom files in src/main/assets/textmate/grammars override submodule files with the same id.
+        val merged = linkedMapOf<String, GrammarSource>()
+        submoduleDir.listFiles { f -> f.isFile && f.extension == "json" }
             ?.sortedBy { it.name }
-            .orEmpty()
+            ?.forEach { file ->
+                val id = grammarIdFromFileName(file.name)
+                merged[id] = GrammarSource(id = id, file = file, fromSubmodule = true)
+            }
+        customDir.listFiles { f -> f.isFile && f.extension == "json" }
+            ?.sortedBy { it.name }
+            ?.forEach { file ->
+                val id = grammarIdFromFileName(file.name)
+                merged[id] = GrammarSource(id = id, file = file, fromSubmodule = false)
+            }
 
         val result = mutableListOf<Map<String, Any?>>()
-        for (file in files) {
-            val id = file.nameWithoutExtension
-            val parsed = runCatching { slurper.parse(file) as? Map<*, *> }.getOrNull() ?: continue
-            val scopeName = (parsed["scopeName"] as? String)?.takeIf { it.isNotBlank() } ?: continue
+        for ((id, source) in merged) {
+            val parsed = runCatching { slurper.parse(source.file) as? Map<*, *> }.getOrNull() ?: continue
+            val manifestEntry = customManifest[id]
+            val scopeName = (manifestEntry?.scopeName ?: parsed["scopeName"] as? String)
+                ?.takeIf { it.isNotBlank() } ?: continue
             val meta = indexMeta[id]
 
-            val displayName = (meta?.displayName)
+            val displayName = meta?.displayName
                 ?: (parsed["displayName"] as? String)?.takeIf { it.isNotBlank() }
                 ?: (parsed["name"] as? String)?.takeIf { it.isNotBlank() }
                 ?: prettifyId(id)
@@ -235,49 +291,70 @@ abstract class SyncTextMateAssetsTask : DefaultTask() {
                 (parsed["aliases"] as? List<*>)?.forEach { raw ->
                     raw?.toString()?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() }?.let(::add)
                 }
-                meta?.aliases?.forEach { add(it) }
+                meta?.aliases?.forEach(::add)
                 (parsed["name"] as? String)?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() }?.let(::add)
                 add(id.lowercase(Locale.US))
             }.toList()
 
-            val embedded = meta?.embedded.orEmpty()
+            val embedded = (manifestEntry?.embedded.orEmpty() + meta?.embedded.orEmpty()).distinct()
             val firstLineMatch = (parsed["firstLineMatch"] as? String)?.takeIf { it.isNotBlank() }
 
-            file.copyTo(outDir.resolve(file.name), overwrite = true)
+            // Only copy submodule files; custom files in src/main/assets are already packaged by AGP.
+            if (source.fromSubmodule) {
+                source.file.copyTo(outDir.resolve(source.file.name), overwrite = true)
+            }
 
-            result.add(
-                linkedMapOf<String, Any?>(
-                    "id" to id,
-                    "displayName" to displayName,
-                    "scopeName" to scopeName,
-                    "path" to "textmate/grammars/${file.name}",
-                    "extensions" to extensions,
-                    "aliases" to aliases,
-                    "embedded" to embedded,
-                    "firstLineMatch" to firstLineMatch
-                )
+            val assetPath = manifestEntry?.grammarPath ?: "textmate/grammars/${source.file.name}"
+            val entry = linkedMapOf<String, Any?>(
+                "id" to id,
+                "displayName" to displayName,
+                "scopeName" to scopeName,
+                "path" to assetPath,
+                "extensions" to extensions,
+                "aliases" to aliases,
+                "embedded" to embedded,
+                "firstLineMatch" to firstLineMatch
             )
+            manifestEntry?.languageConfiguration?.takeIf { it.isNotBlank() }?.let {
+                entry["languageConfiguration"] = it
+            }
+            result.add(entry)
         }
         return result.sortedBy { (it["displayName"] as String).lowercase(Locale.US) }
     }
 
-    private fun buildThemeCatalog(
-        srcDir: File,
+    private fun buildAndMergeThemes(
+        submoduleDir: File,
+        customDir: File,
         outDir: File,
         slurper: JsonSlurper,
         indexMeta: Map<String, IndexEntryMeta>
     ): List<Map<String, Any>> {
-        val files = srcDir.listFiles { file -> file.isFile && file.extension == "json" }
+        val merged = linkedMapOf<String, GrammarSource>()
+        submoduleDir.listFiles { f -> f.isFile && f.extension == "json" }
             ?.sortedBy { it.name }
-            .orEmpty()
+            ?.forEach { file ->
+                val id = file.nameWithoutExtension
+                merged[id] = GrammarSource(id = id, file = file, fromSubmodule = true)
+            }
+        customDir.listFiles { f -> f.isFile && f.extension == "json" }
+            ?.sortedBy { it.name }
+            ?.forEach { file ->
+                val id = file.nameWithoutExtension
+                merged[id] = GrammarSource(id = id, file = file, fromSubmodule = false)
+            }
 
         val result = mutableListOf<Map<String, Any>>()
-        for (file in files) {
-            val id = file.nameWithoutExtension
-            val parsed = sanitizeAndCopyTheme(slurper, file, outDir.resolve(file.name)) ?: continue
-            val meta = indexMeta[id]
+        for ((id, source) in merged) {
+            val parsed = if (source.fromSubmodule) {
+                sanitizeAndCopyTheme(slurper, source.file, outDir.resolve(source.file.name))
+            } else {
+                // Custom themes in src/main/assets are already packaged by AGP.
+                runCatching { slurper.parse(source.file) as? Map<*, *> }.getOrNull()
+            } ?: continue
 
-            val displayName = (meta?.displayName)
+            val meta = indexMeta[id]
+            val displayName = meta?.displayName
                 ?: (parsed["name"] as? String)?.takeIf { it.isNotBlank() }
                 ?: prettifyId(id)
 
@@ -289,12 +366,42 @@ abstract class SyncTextMateAssetsTask : DefaultTask() {
                     "id" to id,
                     "displayName" to displayName,
                     "isDark" to isDark,
-                    "path" to "textmate/themes/${file.name}"
+                    "path" to "textmate/themes/${source.file.name}"
                 )
             )
         }
         return result.sortedBy { (it["displayName"] as String).lowercase(Locale.US) }
     }
+
+    private fun parseCustomLanguageManifest(
+        slurper: JsonSlurper,
+        manifestFile: File
+    ): Map<String, CustomManifestEntry> {
+        if (!manifestFile.isFile) return emptyMap()
+        val parsed = runCatching { slurper.parse(manifestFile) as? Map<*, *> }.getOrNull() ?: return emptyMap()
+        val languages = parsed["languages"] as? List<*> ?: return emptyMap()
+
+        val result = linkedMapOf<String, CustomManifestEntry>()
+        for (rawItem in languages) {
+            val item = rawItem as? Map<*, *> ?: continue
+            val name = (item["name"] as? String)?.takeIf { it.isNotBlank() } ?: continue
+            val embeddedMap = item["embeddedLanguages"] as? Map<*, *>
+            val embedded = embeddedMap?.values
+                ?.mapNotNull { (it as? String)?.takeIf(String::isNotBlank) }
+                .orEmpty()
+            result[name] = CustomManifestEntry(
+                name = name,
+                scopeName = item["scopeName"] as? String,
+                grammarPath = item["grammar"] as? String,
+                languageConfiguration = item["languageConfiguration"] as? String,
+                embedded = embedded
+            )
+        }
+        return result
+    }
+
+    private fun grammarIdFromFileName(fileName: String): String =
+        fileName.removeSuffix(".tmLanguage.json").removeSuffix(".json")
 
     private fun sanitizeAndCopyTheme(
         slurper: JsonSlurper,
@@ -345,7 +452,6 @@ abstract class SyncTextMateAssetsTask : DefaultTask() {
         }
     }
 
-    /** Converts CSS/VS Code colors to Android Color.parseColor format (#RRGGBB or #AARRGGBB). */
     private fun normalizeColorForAndroid(raw: String): String? {
         val value = raw.trim()
         if (value.isEmpty()) return null
@@ -376,12 +482,11 @@ abstract class SyncTextMateAssetsTask : DefaultTask() {
         return if (aRaw.isEmpty()) {
             String.format(Locale.US, "#%02X%02X%02X", r, g, b)
         } else {
-            val a = ((aRaw.toDoubleOrNull() ?: 1.0).coerceIn(0.0, 1.0) * 255.0).roundToInt()
+            val a = Math.round((aRaw.toDoubleOrNull() ?: 1.0).coerceIn(0.0, 1.0) * 255.0).toInt()
             String.format(Locale.US, "#%02X%02X%02X%02X", a, r, g, b)
         }
     }
 
-    /** Expands #RGB/#RGBA and drops invalid strings while preserving CSS #RRGGBBAA order for TM4E. */
     private fun normalizeColorForTm4e(raw: String): String? {
         val value = raw.trim()
         if (!value.startsWith("#")) return null
