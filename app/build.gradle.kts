@@ -200,8 +200,12 @@ abstract class SyncTextMateAssetsTask : DefaultTask() {
         val outLicenses = outTextMate.resolve("licenses").apply { mkdirs() }
 
         val slurper = JsonSlurper()
-        val grammarIndexMeta = parseShikiIndexMeta(repoRoot.resolve("packages/tm-grammars/index.mjs"))
-        val themeIndexMeta = parseShikiIndexMeta(repoRoot.resolve("packages/tm-themes/index.mjs"))
+        val grammarIndexMeta = resolveShikiIndexFile(repoRoot.resolve("packages/tm-grammars"))
+            ?.let(::parseShikiIndexMeta)
+            .orEmpty()
+        val themeIndexMeta = resolveShikiIndexFile(repoRoot.resolve("packages/tm-themes"))
+            ?.let(::parseShikiIndexMeta)
+            .orEmpty()
         val customLanguageManifest = parseCustomLanguageManifest(slurper, customRoot.resolve("languages.json"))
 
         val grammarEntries = buildAndMergeGrammars(
@@ -229,6 +233,96 @@ abstract class SyncTextMateAssetsTask : DefaultTask() {
         outTextMate.resolve("themes-catalog.json").writeText(
             JsonOutput.toJson(mapOf("themes" to themeEntries))
         )
+    }
+
+    private fun resolveShikiIndexFile(pkgDir: File): File? =
+        pkgDir.resolve("index.js").takeIf { it.isFile }
+            ?: pkgDir.resolve("index.mjs").takeIf { it.isFile }
+
+    private fun parseShikiIndexMeta(file: File): Map<String, IndexEntryMeta> {
+        val text = runCatching { file.readText() }.getOrNull() ?: return emptyMap()
+        val out = linkedMapOf<String, IndexEntryMeta>()
+
+        var depth = 0
+        var blockStart = -1
+        var inString: Char? = null
+        var escaped = false
+
+        for (i in text.indices) {
+            val ch = text[i]
+            if (inString != null) {
+                if (escaped) {
+                    escaped = false
+                } else if (ch == '\\') {
+                    escaped = true
+                } else if (ch == inString) {
+                    inString = null
+                }
+                continue
+            }
+            when (ch) {
+                '"', '\'' -> inString = ch
+                '{' -> {
+                    if (depth == 0) blockStart = i
+                    depth++
+                }
+                '}' -> {
+                    depth--
+                    if (depth == 0 && blockStart >= 0) {
+                        val topLevel = stripNestedBlocks(text.substring(blockStart, i + 1))
+                        val name = extractStringField(topLevel, "name")
+                        if (!name.isNullOrBlank()) {
+                            out[name] = IndexEntryMeta(
+                                displayName = extractStringField(topLevel, "displayName"),
+                                type = extractStringField(topLevel, "type"),
+                                aliases = extractStringArray(topLevel, "aliases"),
+                                embedded = extractStringArray(topLevel, "embedded")
+                            )
+                        }
+                        blockStart = -1
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /** Removes nested {...} objects (e.g. funding entries) so field regexes only match top-level keys. */
+    private fun stripNestedBlocks(block: String): String {
+        val sb = StringBuilder(block.length)
+        var depth = 0
+        var inString: Char? = null
+        var escaped = false
+
+        for (ch in block) {
+            if (inString != null) {
+                if (depth == 1) sb.append(ch)
+                if (escaped) {
+                    escaped = false
+                } else if (ch == '\\') {
+                    escaped = true
+                } else if (ch == inString) {
+                    inString = null
+                }
+                continue
+            }
+            when (ch) {
+                '"', '\'' -> {
+                    inString = ch
+                    if (depth == 1) sb.append(ch)
+                }
+                '{' -> {
+                    depth++
+                    if (depth == 1) sb.append(ch)
+                }
+                '}' -> {
+                    if (depth == 1) sb.append(ch)
+                    depth--
+                }
+                else -> if (depth == 1) sb.append(ch)
+            }
+        }
+        return sb.toString()
     }
 
     private data class GrammarSource(
@@ -507,55 +601,6 @@ abstract class SyncTextMateAssetsTask : DefaultTask() {
         val aliases: List<String> = emptyList(),
         val embedded: List<String> = emptyList()
     )
-
-    private fun parseShikiIndexMeta(file: File): Map<String, IndexEntryMeta> {
-        if (!file.isFile) return emptyMap()
-        val text = runCatching { file.readText() }.getOrNull() ?: return emptyMap()
-        val out = linkedMapOf<String, IndexEntryMeta>()
-
-        var depth = 0
-        var blockStart = -1
-        var inString: Char? = null
-        var escaped = false
-
-        for (i in text.indices) {
-            val ch = text[i]
-            if (inString != null) {
-                if (escaped) {
-                    escaped = false
-                } else if (ch == '\\') {
-                    escaped = true
-                } else if (ch == inString) {
-                    inString = null
-                }
-                continue
-            }
-            when (ch) {
-                '"', '\'' -> inString = ch
-                '{' -> {
-                    if (depth == 0) blockStart = i
-                    depth++
-                }
-                '}' -> {
-                    depth--
-                    if (depth == 0 && blockStart >= 0) {
-                        val block = text.substring(blockStart, i + 1)
-                        val name = extractStringField(block, "name")
-                        if (!name.isNullOrBlank()) {
-                            out[name] = IndexEntryMeta(
-                                displayName = extractStringField(block, "displayName"),
-                                type = extractStringField(block, "type"),
-                                aliases = extractStringArray(block, "aliases"),
-                                embedded = extractStringArray(block, "embedded")
-                            )
-                        }
-                        blockStart = -1
-                    }
-                }
-            }
-        }
-        return out
-    }
 
     private fun extractStringField(block: String, key: String): String? {
         val regex = Regex("""["']?$key["']?\s*:\s*(?:"([^"]*)"|'([^']*)')""")

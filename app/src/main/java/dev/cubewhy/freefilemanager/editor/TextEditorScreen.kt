@@ -109,7 +109,9 @@ import io.github.rosemoe.sora.event.ContentChangeEvent
 import io.github.rosemoe.sora.event.SelectionChangeEvent
 import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.EditorSearcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.regex.Pattern
 
 @Composable
@@ -138,6 +140,7 @@ fun TextEditorScreen(
     var editorRef by remember { mutableStateOf<CodeEditor?>(null) }
     var boundTarget by remember { mutableStateOf<Triple<CodeEditor, String, Long>?>(null) }
     val isBindingContent = remember { mutableStateOf(false) }
+    var appliedLanguageKey by remember { mutableStateOf<Triple<CodeEditor, String, IndentConfig>?>(null) }
     val latestActiveBuffer by rememberUpdatedState(activeBuffer)
 
     val context = LocalContext.current
@@ -272,39 +275,63 @@ fun TextEditorScreen(
         if (buf.isLoading) return@LaunchedEffect
 
         val target = Triple(editor, buf.id, buf.revision)
-        if (boundTarget != target) {
-            isBindingContent.value = true
-            try {
-                editor.searcher.stopSearch()
-                editor.setText(buf.content)
-                editor.text.isUndoEnabled = true
-                session.bindEditorContent(buf.id, editor.text)
-                editor.isEditable = buf.isWritable
-                editor.isWordwrap = buf.softWrap
-                editor.tabWidth = buf.indent.size
-                editor.lineSeparator = buf.lineBreak.soraSeparator
+        if (boundTarget == target) return@LaunchedEffect
 
-                val maxLine = (editor.text.lineCount - 1).coerceAtLeast(0)
-                val lLine = buf.selectionLeftLine.coerceIn(0, maxLine)
-                val rLine = buf.selectionRightLine.coerceIn(0, maxLine)
-                val lCol = buf.selectionLeftColumn.coerceIn(0, editor.text.getColumnCount(lLine))
-                val rCol = buf.selectionRightColumn.coerceIn(0, editor.text.getColumnCount(rLine))
-                if (lLine == rLine && lCol == rCol) {
-                    editor.setSelection(rLine, rCol)
-                } else {
-                    editor.setSelectionRegion(lLine, lCol, rLine, rCol)
-                }
-                editor.scroller.startScroll(buf.scrollX, buf.scrollY, 0, 0, 0)
-                session.updateUndoRedoState(buf.id, editor.canUndo(), editor.canRedo())
-                boundTarget = target
-            } finally {
-                isBindingContent.value = false
+        val targetSyntaxId = buf.syntaxId
+        if (targetSyntaxId != SyntaxRegistry.PLAIN_ID &&
+            !TextMateManager.isGrammarLoaded(targetSyntaxId)
+        ) {
+            withContext(Dispatchers.IO) {
+                TextMateManager.preloadGrammar(targetSyntaxId)
             }
+        }
+
+        val langKey = Triple(editor, targetSyntaxId, buf.indent)
+        isBindingContent.value = true
+        try {
+            editor.searcher.stopSearch()
+            editor.setText(buf.content)
+            editor.text.isUndoEnabled = true
+            session.bindEditorContent(buf.id, editor.text)
+            editor.isEditable = buf.isWritable
+            editor.isWordwrap = buf.softWrap
+            editor.tabWidth = buf.indent.size
+            editor.lineSeparator = buf.lineBreak.soraSeparator
+
+            if (appliedLanguageKey != langKey) {
+                editor.setEditorLanguage(
+                    SyntaxRegistry.createLanguage(
+                        syntaxId = targetSyntaxId,
+                        useTabs = buf.indent.useTabs,
+                        tabSize = buf.indent.size
+                    )
+                )
+                appliedLanguageKey = langKey
+            } else {
+                editor.editorLanguage.analyzeManager.rerun()
+            }
+
+            val maxLine = (editor.text.lineCount - 1).coerceAtLeast(0)
+            val lLine = buf.selectionLeftLine.coerceIn(0, maxLine)
+            val rLine = buf.selectionRightLine.coerceIn(0, maxLine)
+            val lCol = buf.selectionLeftColumn.coerceIn(0, editor.text.getColumnCount(lLine))
+            val rCol = buf.selectionRightColumn.coerceIn(0, editor.text.getColumnCount(rLine))
+            if (lLine == rLine && lCol == rCol) {
+                editor.setSelection(rLine, rCol)
+            } else {
+                editor.setSelectionRegion(lLine, lCol, rLine, rCol)
+            }
+            editor.scroller.startScroll(buf.scrollX, buf.scrollY, 0, 0, 0)
+            session.updateUndoRedoState(buf.id, editor.canUndo(), editor.canRedo())
+            boundTarget = target
+        } finally {
+            isBindingContent.value = false
         }
     }
 
     LaunchedEffect(
         editorRef,
+        activeBuffer?.id,
         activeBuffer?.syntaxId,
         activeBuffer?.indent,
         activeBuffer?.isLoading
@@ -312,14 +339,29 @@ fun TextEditorScreen(
         val editor = editorRef ?: return@LaunchedEffect
         val buf = activeBuffer ?: return@LaunchedEffect
         if (buf.isLoading) return@LaunchedEffect
+        // Wait for the content-binding effect to finish for this buffer first.
+        if (boundTarget?.first != editor || boundTarget?.second != buf.id) return@LaunchedEffect
+
+        val targetSyntaxId = buf.syntaxId
+        val langKey = Triple(editor, targetSyntaxId, buf.indent)
+        if (appliedLanguageKey == langKey) return@LaunchedEffect
+
+        if (targetSyntaxId != SyntaxRegistry.PLAIN_ID &&
+            !TextMateManager.isGrammarLoaded(targetSyntaxId)
+        ) {
+            withContext(Dispatchers.IO) {
+                TextMateManager.preloadGrammar(targetSyntaxId)
+            }
+        }
         editor.tabWidth = buf.indent.size
         editor.setEditorLanguage(
             SyntaxRegistry.createLanguage(
-                syntaxId = buf.syntaxId,
+                syntaxId = targetSyntaxId,
                 useTabs = buf.indent.useTabs,
                 tabSize = buf.indent.size
             )
         )
+        appliedLanguageKey = langKey
     }
 
     LaunchedEffect(

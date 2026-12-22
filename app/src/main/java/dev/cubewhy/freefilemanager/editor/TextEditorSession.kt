@@ -651,19 +651,27 @@ class TextEditorSession(
         updateBuffer(bufferId) { it.copy(isLoading = true, error = null) }
         scope.launch {
             runCatching {
-                TextEncodingDetector.loadDocument(vfsManager, uri, forcedCharset)
-            }.onSuccess { loaded ->
-                updateBuffer(bufferId) { buf ->
-                    val resolvedSyntaxId = if (
-                        !preserveViewState &&
-                        buf.syntaxId == SyntaxRegistry.PLAIN_ID &&
-                        loaded.content.lineCount > 0
-                    ) {
-                        SyntaxRegistry.detectForContent(loaded.content.getLineString(0))?.id
-                            ?: buf.syntaxId
-                    } else {
-                        buf.syntaxId
+                val loaded = TextEncodingDetector.loadDocument(vfsManager, uri, forcedCharset)
+                val initialSyntaxId = _state.value.buffers.firstOrNull { it.id == bufferId }?.syntaxId
+                    ?: SyntaxRegistry.PLAIN_ID
+                val resolvedSyntaxId = if (
+                    !preserveViewState &&
+                    initialSyntaxId == SyntaxRegistry.PLAIN_ID &&
+                    loaded.content.lineCount > 0
+                ) {
+                    SyntaxRegistry.detectForContent(loaded.content.getLineString(0))?.id
+                        ?: initialSyntaxId
+                } else {
+                    initialSyntaxId
+                }
+                if (resolvedSyntaxId != SyntaxRegistry.PLAIN_ID) {
+                    withContext(Dispatchers.IO) {
+                        TextMateManager.preloadGrammar(resolvedSyntaxId)
                     }
+                }
+                loaded to resolvedSyntaxId
+            }.onSuccess { [loaded, resolvedSyntaxId] ->
+                updateBuffer(bufferId) { buf ->
                     val maxLine = (loaded.content.lineCount - 1).coerceAtLeast(0)
                     val targetLine = if (preserveViewState) buf.cursorLine.coerceIn(0, maxLine) else 0
                     val targetCol = if (preserveViewState) {

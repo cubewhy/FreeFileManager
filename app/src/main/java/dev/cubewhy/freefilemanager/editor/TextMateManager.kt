@@ -48,7 +48,7 @@ object TextMateManager {
     private const val TAG = "TextMateManager"
     private const val GRAMMARS_CATALOG_PATH = "textmate/grammars-catalog.json"
     private const val THEMES_CATALOG_PATH = "textmate/themes-catalog.json"
-    private const val MAX_EMBEDDED_PRELOAD = 16
+    private const val MAX_DIRECT_EMBEDDED_PRELOAD = 12
 
     @Volatile
     private var initialized = false
@@ -62,6 +62,14 @@ object TextMateManager {
     private val loadedGrammarIds = mutableSetOf<String>()
     private val loadedThemeIds = mutableSetOf<String>()
     private val compiledFirstLineMatchers = mutableMapOf<String, Regex?>()
+
+    fun preloadGrammar(syntaxId: String) {
+        if (!initialized) return
+        val def = grammarsById[syntaxId] ?: grammarsByScope[syntaxId] ?: return
+        synchronized(this) {
+            ensureGrammarLoadedLocked(def, mutableSetOf())
+        }
+    }
 
     fun ensureInitialized(context: Context) {
         if (initialized) return
@@ -127,11 +135,7 @@ object TextMateManager {
         val scopeName = def.scopeName ?: return null
 
         synchronized(this) {
-            ensureGrammarLoadedLocked(
-                def,
-                mutableSetOf(),
-                preloadBudget = intArrayOf(MAX_EMBEDDED_PRELOAD)
-            )
+            ensureGrammarLoadedLocked(def, mutableSetOf())
             val grammarRegistry = GrammarRegistry.getInstance()
             val grammar = grammarRegistry.findGrammar(scopeName) ?: return null
             val config = grammarRegistry.findLanguageConfiguration(scopeName)
@@ -205,21 +209,27 @@ object TextMateManager {
         }
     }
 
+    fun isGrammarLoaded(syntaxId: String): Boolean {
+        if (!initialized) return false
+        val def = grammarsById[syntaxId] ?: grammarsByScope[syntaxId] ?: return false
+        return synchronized(this) { def.id in loadedGrammarIds }
+    }
+
     private fun ensureGrammarLoadedLocked(
         def: SyntaxDefinition,
-        visited: MutableSet<String>,
-        preloadBudget: IntArray
+        visited: MutableSet<String>
     ) {
         if (!visited.add(def.id)) return
         if (def.id in loadedGrammarIds) return
 
-        // Preload direct embedded dependencies declared by the repository metadata
-        for (embeddedId in def.embedded) {
-            if (preloadBudget[0] <= 0) break
-            val dep = grammarsById[embeddedId] ?: continue
-            if (dep.id in loadedGrammarIds) continue
-            preloadBudget[0]--
-            ensureGrammarLoadedLocked(dep, visited, preloadBudget)
+        // Only preload compact embedded dependency sets to avoid stalling on markup hosts.
+        if (def.embedded.size <= MAX_DIRECT_EMBEDDED_PRELOAD) {
+            for (embeddedId in def.embedded) {
+                val dep = grammarsById[embeddedId] ?: continue
+                if (dep.id !in loadedGrammarIds) {
+                    ensureGrammarLoadedLocked(dep, visited)
+                }
+            }
         }
 
         val grammarPath = def.grammarPath ?: return
@@ -238,8 +248,13 @@ object TextMateManager {
             } else {
                 DefaultGrammarDefinition.withGrammarSource(source, def.id, scopeName)
             }
-            GrammarRegistry.getInstance().loadGrammar(definition)
-            loadedGrammarIds.add(def.id)
+
+            val loaded = GrammarRegistry.getInstance().loadGrammar(definition)
+            if (loaded != null) {
+                loadedGrammarIds.add(def.id)
+            } else {
+                Log.w(TAG, "GrammarRegistry returned null for '${def.id}' ($scopeName)")
+            }
         }.onFailure { err ->
             Log.w(TAG, "Failed to load grammar '${def.id}' ($grammarPath)", err)
         }
@@ -257,19 +272,6 @@ object TextMateManager {
         }.onFailure { err ->
             Log.e(TAG, "Failed to load theme '${theme.id}' (${theme.path})", err)
         }.getOrDefault(false)
-    }
-
-    fun attachColorScheme(
-        editor: CodeEditor,
-        scheme: EditorColorScheme
-    ) {
-        try {
-            editor.colorScheme = scheme
-        } catch (err: IllegalArgumentException) {
-            Log.e(TAG, "Theme contains unsupported color; falling back to default scheme", err)
-            detachScheme(scheme)
-            editor.colorScheme = EditorColorScheme()
-        }
     }
 
     private fun loadGrammarCatalog(fileRegistry: FileProviderRegistry): List<SyntaxDefinition> {
