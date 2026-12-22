@@ -369,7 +369,8 @@ internal fun FileManagerTopBar(
                                 viewModel.toggleShowHidden()
                             }
                         )
-                        if (viewModel.vfsManager.supportsSymlinks(activePaneState.uri)) {
+                        if (viewModel.vfsManager.isWritable(activePaneState.uri) &&
+                            viewModel.vfsManager.supportsSymlinks(activePaneState.uri)) {
                             DropdownMenuItem(
                                 leadingIcon = {
                                     Icon(

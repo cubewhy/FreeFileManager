@@ -1,6 +1,7 @@
 package dev.cubewhy.freefilemanager.vfs
 
 import dev.cubewhy.freefilemanager.backend.BackendManager
+import dev.cubewhy.freefilemanager.backend.BackendMode
 import dev.cubewhy.freefilemanager.backend.FsEntry
 import dev.cubewhy.freefilemanager.search.SearchRequest
 import java.io.File
@@ -54,7 +55,39 @@ class LocalVfsProvider(
     override fun resolve(parent: VfsUri, childName: String): VfsUri =
         VfsUri.local(File(parent.path, childName).absolutePath)
 
-    override fun supportsChmod(uri: VfsUri): Boolean = true
+    override fun supportsChmod(uri: VfsUri): Boolean = supportsPosixMetadata(uri.path)
+
+    override fun supportsSymlinks(uri: VfsUri): Boolean = supportsPosixMetadata(uri.path)
+
+    private fun supportsPosixMetadata(path: String): Boolean {
+        val normalized = if (path.length > 1) path.trimEnd('/') else path
+        if (EMULATED_STORAGE_PREFIXES.any { prefix ->
+                normalized == prefix || normalized.startsWith("$prefix/")
+            }
+        ) {
+            return false
+        }
+
+        val mount = MountTable.findMountFor(normalized)
+        if (mount != null) {
+            if (mount.fsType in NON_POSIX_FS_TYPES ||
+                mount.fsType in PSEUDO_FS_TYPES ||
+                mount.fsType in IMMUTABLE_RO_FS_TYPES
+            ) {
+                return false
+            }
+            if ("ro" in mount.options && backendManager.currentMode == BackendMode.NO_ROOT) {
+                return false
+            }
+            return true
+        }
+
+        // If /proc/mounts is restricted or omits the mount, treat /storage/* as non-POSIX
+        if (normalized == "/storage" || normalized.startsWith("/storage/")) {
+            return false
+        }
+        return true
+    }
 
     override suspend fun stat(uri: VfsUri): VfsNode? =
         backend.stat(uri.path)?.toVfsNode()
@@ -124,8 +157,6 @@ class LocalVfsProvider(
         return bits
     }
 
-    override fun supportsSymlinks(uri: VfsUri): Boolean = true
-
     override suspend fun readLink(uri: VfsUri): String? = backend.readLink(uri.path)
 
     override suspend fun createSymlink(parent: VfsUri, linkName: String, targetPath: String): VfsUri {
@@ -137,7 +168,91 @@ class LocalVfsProvider(
     override suspend fun canonicalLocation(uri: VfsUri, followFinalSymlink: Boolean): String =
         canonicalLocationForPath(uri.path, followFinalSymlink)
 
+    private data class MountEntry(
+        val mountPoint: String,
+        val fsType: String,
+        val options: Set<String>
+    )
+
+    private object MountTable {
+        private const val CACHE_TTL_MS = 5_000L
+
+        @Volatile
+        private var cachedEntries: List<MountEntry> = emptyList()
+
+        @Volatile
+        private var cachedAtMs: Long = 0L
+
+        fun findMountFor(path: String): MountEntry? {
+            val now = System.currentTimeMillis()
+            var entries = cachedEntries
+            if (entries.isEmpty() || now - cachedAtMs > CACHE_TTL_MS) {
+                entries = readMounts()
+                cachedEntries = entries
+                cachedAtMs = now
+            }
+            val normalized = if (path.length > 1) path.trimEnd('/') else path
+            return entries.firstOrNull { entry ->
+                entry.mountPoint == "/" ||
+                        normalized == entry.mountPoint ||
+                        normalized.startsWith("${entry.mountPoint}/")
+            }
+        }
+
+        private fun readMounts(): List<MountEntry> {
+            return runCatching {
+                File("/proc/mounts").useLines { lines ->
+                    lines.mapNotNull { line ->
+                        val parts = line.split(' ')
+                        if (parts.size < 4) return@mapNotNull null
+                        val mountPoint = unescapeMountPath(parts[1]).let {
+                            if (it.length > 1) it.trimEnd('/') else it
+                        }
+                        val fsType = parts[2].lowercase()
+                        val options = parts[3].split(',').map { it.lowercase() }.toSet()
+                        MountEntry(mountPoint, fsType, options)
+                    }
+                        .sortedByDescending { it.mountPoint.length }
+                        .toList()
+                }
+            }.getOrDefault(emptyList())
+        }
+
+        private fun unescapeMountPath(raw: String): String {
+            if ('\\' !in raw) return raw
+            return raw
+                .replace("\\040", " ")
+                .replace("\\011", "\t")
+                .replace("\\012", "\n")
+                .replace("\\134", "\\")
+        }
+    }
+
     companion object {
+        private val EMULATED_STORAGE_PREFIXES = listOf(
+            "/sdcard",
+            "/storage/emulated",
+            "/storage/self",
+            "/mnt/sdcard",
+            "/mnt/runtime",
+            "/mnt/user"
+        )
+
+        private val NON_POSIX_FS_TYPES = setOf(
+            "vfat", "fat", "fat32", "msdos", "exfat", "ntfs", "ntfs3",
+            "fuse", "fuseblk", "fuse.sdcard", "sdcardfs", "esdfs",
+            "iso9660", "udf", "cifs", "smb", "smb2", "smbfs"
+        )
+
+        private val PSEUDO_FS_TYPES = setOf(
+            "proc", "sysfs", "debugfs", "tracefs", "cgroup",
+            "cgroup2", "securityfs", "configfs", "pstore"
+        )
+
+        private val IMMUTABLE_RO_FS_TYPES = setOf(
+            "erofs", "squashfs"
+        )
+
         fun canonicalLocationForPath(
             rawPath: String,
             followFinalSymlink: Boolean = true

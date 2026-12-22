@@ -278,14 +278,17 @@ internal fun FileManagerContextSheet(viewModel: FileManagerViewModel) {
         val isTabbed = uiState.layoutMode == WorkspaceLayoutMode.TABBED
         val isBookmarked = uiState.bookmarks.any { it.uri == sheet.node.uri }
         val oppositePane = sheet.pane.opposite()
+        val oppositeUri = uiState.paneState(oppositePane).uri
+        val currentUri = uiState.paneState(sheet.pane).uri
         val oppositeSupportsSymlink = !isTabbed &&
-                viewModel.vfsManager.supportsSymlinks(uiState.paneState(oppositePane).uri)
+                viewModel.vfsManager.isWritable(oppositeUri) &&
+                viewModel.vfsManager.supportsSymlinks(oppositeUri)
         val currentSupportsSymlink =
-            viewModel.vfsManager.supportsSymlinks(uiState.paneState(sheet.pane).uri)
+            viewModel.vfsManager.isWritable(currentUri) &&
+                    viewModel.vfsManager.supportsSymlinks(currentUri)
         val canCreateSymlink = sheet.node.uri.scheme == VfsUri.SCHEME_LOCAL &&
                 (oppositeSupportsSymlink || currentSupportsSymlink)
         val dialogPane = if (oppositeSupportsSymlink) oppositePane else sheet.pane
-
 
         FileContextBottomSheet(
             pane = sheet.pane,
@@ -293,6 +296,7 @@ internal fun FileManagerContextSheet(viewModel: FileManagerViewModel) {
             node = sheet.node,
             canChangePermissions = viewModel.vfsManager.supportsChmod(sheet.node.uri),
             canCreateSymlink = canCreateSymlink,
+            canCreateSymlinkToOpposite = oppositeSupportsSymlink,
             canOpenInNewTab = isTabbed && viewModel.canOpenInNewTab(sheet.node),
             isBookmarked = isBookmarked,
             onDismiss = { viewModel.dismissContextSheet() },

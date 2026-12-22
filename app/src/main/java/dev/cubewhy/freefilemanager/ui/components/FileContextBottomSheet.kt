@@ -71,6 +71,7 @@ fun FileContextBottomSheet(
     node: VfsNode,
     canChangePermissions: Boolean,
     canCreateSymlink: Boolean,
+    canCreateSymlinkToOpposite: Boolean = false,
     isBookmarked: Boolean,
     layoutMode: WorkspaceLayoutMode = WorkspaceLayoutMode.DUAL_PANE,
     canOpenInNewTab: Boolean = false,
@@ -276,9 +277,9 @@ fun FileContextBottomSheet(
                 if (canCreateSymlink) {
                     SheetActionItem(
                         icon = Icons.Default.Link,
-                        trailingIcon = directionIcon,
+                        trailingIcon = if (canCreateSymlinkToOpposite) directionIcon else null,
                         label = stringResource(R.string.action_create_symlink),
-                        onClick = if (isTabbed) onCreateSymlinkCustom else onCreateSymlink,
+                        onClick = if (canCreateSymlinkToOpposite) onCreateSymlink else onCreateSymlinkCustom,
                         onLongClick = onCreateSymlinkCustom
                     )
                 }
