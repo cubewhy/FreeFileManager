@@ -598,7 +598,6 @@
     <string name="queue_action_remove">Eliminar</string>
     <string name="queue_action_paste_all">Pegar todo aquí</string>
     <string name="queue_destination">Destino: %1$s</string>
-    <string name="queue_batch_title">%1$s y %2$d más</string>
     <string name="queue_copy_from">Copiar desde %1$s</string>
     <string name="queue_move_from">Mover desde %1$s</string>
     <string name="action_open_in_new_tab">Abrir en una nueva pestaña</string>

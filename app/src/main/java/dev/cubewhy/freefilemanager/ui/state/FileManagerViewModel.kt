@@ -724,6 +724,16 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    fun removePendingNode(operationId: Long, nodeUri: VfsUri) {
+        _uiState.update { state ->
+            val nextQueue = state.pendingQueue.removeNode(operationId, nodeUri)
+            state.copy(
+                pendingQueue = nextQueue,
+                showPendingQueueSheet = !nextQueue.isEmpty && state.showPendingQueueSheet
+            )
+        }
+    }
+
     private fun enqueueOperation(
         type: PendingOpType,
         sourceSide: PaneSide,

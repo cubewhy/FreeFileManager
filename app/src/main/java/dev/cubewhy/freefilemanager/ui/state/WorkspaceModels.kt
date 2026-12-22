@@ -56,6 +56,18 @@ data class PendingQueueState(
         return copy(items = items.filterNot { it.id == operationId })
     }
 
+    fun removeNode(operationId: Long, nodeUri: VfsUri): PendingQueueState {
+        val nextItems = items.mapNotNull { op ->
+            if (op.id != operationId) {
+                op
+            } else {
+                val remaining = op.items.filterNot { it.uri == nodeUri }
+                if (remaining.isEmpty()) null else op.copy(items = remaining)
+            }
+        }
+        return copy(items = nextItems)
+    }
+
     fun clear(): PendingQueueState = copy(items = emptyList())
 }
 

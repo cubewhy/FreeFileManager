@@ -598,7 +598,6 @@
     <string name="queue_action_remove">移除</string>
     <string name="queue_action_paste_all">全部粘贴到此处</string>
     <string name="queue_destination">目标位置：%1$s</string>
-    <string name="queue_batch_title">%1$s 等共 %2$d 项</string>
     <string name="queue_copy_from">复制自 %1$s</string>
     <string name="queue_move_from">移动自 %1$s</string>
     <string name="action_open_in_new_tab">在新标签页打开</string>

@@ -598,7 +598,6 @@
     <string name="queue_action_remove">Elimina</string>
     <string name="queue_action_paste_all">Enganxa-ho tot aquí</string>
     <string name="queue_destination">Destinació: %1$s</string>
-    <string name="queue_batch_title">%1$s i %2$d més</string>
     <string name="queue_copy_from">Copia des de %1$s</string>
     <string name="queue_move_from">Mou des de %1$s</string>
     <string name="action_open_in_new_tab">Obre en una pestanya nova</string>

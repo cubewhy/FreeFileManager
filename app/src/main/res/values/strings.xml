@@ -598,7 +598,6 @@
     <string name="queue_action_remove">Remove</string>
     <string name="queue_action_paste_all">Paste All Here</string>
     <string name="queue_destination">Destination: %1$s</string>
-    <string name="queue_batch_title">%1$s and %2$d more</string>
     <string name="queue_copy_from">Copy from %1$s</string>
     <string name="queue_move_from">Move from %1$s</string>
     <string name="action_open_in_new_tab">Open in new tab</string>

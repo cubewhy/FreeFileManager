@@ -449,7 +449,7 @@ fun FreeFileManagerScreen(
             openerRegistry = viewModel.fileOpenerRegistry,
             thumbnailLoader = viewModel.thumbnailLoader,
             onDismiss = { viewModel.dismissPendingQueueSheet() },
-            onRemoveOperation = { viewModel.removePendingOperation(it) },
+            onRemoveItem = { opId, nodeUri -> viewModel.removePendingNode(opId, nodeUri) },
             onClearAll = { viewModel.clearPendingQueue() },
             onPasteAll = { viewModel.executePendingQueue() }
         )

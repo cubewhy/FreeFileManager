@@ -29,11 +29,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -43,12 +45,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.cubewhy.freefilemanager.R
-import dev.cubewhy.freefilemanager.ui.state.PendingFileOperation
 import dev.cubewhy.freefilemanager.ui.state.PendingOpType
 import dev.cubewhy.freefilemanager.ui.state.PendingQueueState
+import dev.cubewhy.freefilemanager.vfs.VfsNode
 import dev.cubewhy.freefilemanager.vfs.VfsUri
 import dev.cubewhy.freefilemanager.viewer.FileOpenerRegistry
 import dev.cubewhy.freefilemanager.viewer.ThumbnailLoader
+
+private data class QueuedNodeEntry(
+    val operationId: Long,
+    val type: PendingOpType,
+    val sourceDir: VfsUri,
+    val node: VfsNode
+) {
+    val key: String get() = "$operationId:${node.uri.toUriString()}"
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -58,7 +69,7 @@ fun PendingQueueBottomSheet(
     openerRegistry: FileOpenerRegistry,
     thumbnailLoader: ThumbnailLoader,
     onDismiss: () -> Unit,
-    onRemoveOperation: (Long) -> Unit,
+    onRemoveItem: (operationId: Long, nodeUri: VfsUri) -> Unit,
     onClearAll: () -> Unit,
     onPasteAll: () -> Unit
 ) {
@@ -66,7 +77,23 @@ fun PendingQueueBottomSheet(
     val maxSheetHeight = with(density) {
         (LocalWindowInfo.current.containerSize.height * 0.72f).toDp()
     }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+    )
+
+    val flattenedEntries = remember(queue.items) {
+        queue.items.flatMap { op ->
+            op.items.map { node ->
+                QueuedNodeEntry(
+                    operationId = op.id,
+                    type = op.type,
+                    sourceDir = op.sourceDir,
+                    node = node
+                )
+            }
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -91,12 +118,12 @@ fun PendingQueueBottomSheet(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = stringResource(R.string.queue_sheet_summary, queue.totalNodeCount),
+                        text = stringResource(R.string.queue_sheet_summary, flattenedEntries.size),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                if (!queue.isEmpty) {
+                if (flattenedEntries.isNotEmpty()) {
                     TextButton(onClick = onClearAll) {
                         Icon(
                             imageVector = Icons.Default.DeleteSweep,
@@ -111,7 +138,7 @@ fun PendingQueueBottomSheet(
 
             HorizontalDivider()
 
-            if (queue.isEmpty) {
+            if (flattenedEntries.isEmpty()) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -132,14 +159,14 @@ fun PendingQueueBottomSheet(
                         .weight(1f, fill = false)
                 ) {
                     items(
-                        items = queue.items,
-                        key = { it.id }
-                    ) { op ->
-                        PendingOperationRow(
-                            operation = op,
+                        items = flattenedEntries,
+                        key = { it.key }
+                    ) { entry ->
+                        PendingNodeRow(
+                            entry = entry,
                             openerRegistry = openerRegistry,
                             thumbnailLoader = thumbnailLoader,
-                            onRemove = { onRemoveOperation(op.id) }
+                            onRemove = { onRemoveItem(entry.operationId, entry.node.uri) }
                         )
                     }
                 }
@@ -181,26 +208,16 @@ fun PendingQueueBottomSheet(
 }
 
 @Composable
-private fun PendingOperationRow(
-    operation: PendingFileOperation,
+private fun PendingNodeRow(
+    entry: QueuedNodeEntry,
     openerRegistry: FileOpenerRegistry,
     thumbnailLoader: ThumbnailLoader,
     onRemove: () -> Unit
 ) {
-    val isCopy = operation.type == PendingOpType.COPY
-    val firstItem = operation.items.first()
-    val title = if (operation.items.size == 1) {
-        firstItem.name
-    } else {
-        stringResource(
-            R.string.queue_batch_title,
-            firstItem.name,
-            operation.items.size - 1
-        )
-    }
+    val isCopy = entry.type == PendingOpType.COPY
     val subtitle = stringResource(
         if (isCopy) R.string.queue_copy_from else R.string.queue_move_from,
-        operation.sourceDir.displayPath()
+        entry.sourceDir.displayPath()
     )
     val badgeColor = if (isCopy) {
         MaterialTheme.colorScheme.primary
@@ -221,7 +238,7 @@ private fun PendingOperationRow(
     ) {
         Box(modifier = Modifier.size(40.dp)) {
             FileNodeIcon(
-                node = firstItem,
+                node = entry.node,
                 openerRegistry = openerRegistry,
                 thumbnailLoader = thumbnailLoader,
                 size = 36.dp,
@@ -257,7 +274,7 @@ private fun PendingOperationRow(
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = title,
+                text = entry.node.name,
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
