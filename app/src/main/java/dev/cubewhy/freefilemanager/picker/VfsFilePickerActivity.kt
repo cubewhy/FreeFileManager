@@ -225,8 +225,8 @@ private fun VfsFilePickerScreen(
                                     )
 
                                     LongClickIconButton(
-                                        onClick = { viewModel.openSearch() },
-                                        onLongClick = { viewModel.toggleFilter() }
+                                        onClick = { viewModel.toggleFilter() },
+                                        onLongClick = { viewModel.openSearch() },
                                     ) {
                                         Icon(
                                             Icons.Default.Search,
