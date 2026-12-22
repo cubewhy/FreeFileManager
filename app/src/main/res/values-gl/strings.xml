@@ -621,4 +621,16 @@
     <string name="trash_task_restoring">Restaurando</string>
     <string name="trash_msg_moved">Movido ao lixo</string>
     <string name="trash_msg_restored">Restaurado</string>
+    <string name="settings_editor_section">Editor de texto</string>
+    <string name="settings_editor_theme_mode_label">Modo de tema</string>
+    <string name="settings_editor_theme_mode_system">Seguir o sistema</string>
+    <string name="settings_editor_theme_mode_fixed">Tema fixo</string>
+    <string name="settings_editor_theme_light">Tema claro</string>
+    <string name="settings_editor_theme_dark">Tema escuro</string>
+    <string name="settings_editor_theme_fixed">Tema do editor</string>
+    <string name="editor_picker_search_hint">Buscar…</string>
+    <string name="editor_theme_dark_tag">Escuro</string>
+    <string name="editor_theme_light_tag">Claro</string>
+    <string name="settings_editor_follow_app_bg_title">Seguir o fondo da aplicación</string>
+    <string name="settings_editor_follow_app_bg_desc">Substitúe as cores de fondo, da marxe de liñas e da liña actual do tema de TextMate para que coincidan co tema da aplicación.</string>
 </resources>

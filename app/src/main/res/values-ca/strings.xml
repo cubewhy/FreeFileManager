@@ -621,4 +621,16 @@
     <string name="trash_task_restoring">Restaurant</string>
     <string name="trash_msg_moved">Mogut a la paperera</string>
     <string name="trash_msg_restored">Restaurat</string>
+    <string name="settings_editor_section">Editor de text</string>
+    <string name="settings_editor_theme_mode_label">Mode de tema</string>
+    <string name="settings_editor_theme_mode_system">Segueix el sistema</string>
+    <string name="settings_editor_theme_mode_fixed">Tema fix</string>
+    <string name="settings_editor_theme_light">Tema clar</string>
+    <string name="settings_editor_theme_dark">Tema fosc</string>
+    <string name="settings_editor_theme_fixed">Tema de l\'editor</string>
+    <string name="editor_picker_search_hint">Cerca…</string>
+    <string name="editor_theme_dark_tag">Fosc</string>
+    <string name="editor_theme_light_tag">Clar</string>
+    <string name="settings_editor_follow_app_bg_title">Segueix el fons de l\'aplicació</string>
+    <string name="settings_editor_follow_app_bg_desc">Substitueix els colors de fons, del marge de línies i de la línia actual del tema de TextMate per coincidir amb el tema de l\'aplicació.</string>
 </resources>
