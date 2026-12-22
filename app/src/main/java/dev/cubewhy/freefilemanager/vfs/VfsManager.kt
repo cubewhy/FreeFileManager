@@ -223,7 +223,7 @@ class VfsManager {
         originalName: String,
         isDirectory: Boolean
     ): String {
-        val (rawStem, ext) = if (!isDirectory) {
+        val [rawStem, ext] = if (!isDirectory) {
             val dot = originalName.lastIndexOf('.')
             if (dot > 0) {
                 originalName.substring(0, dot) to originalName.substring(dot)
@@ -236,7 +236,7 @@ class VfsManager {
 
         val match = AUTO_RENAME_SUFFIX_REGEX.matchEntire(rawStem)
         val parsedIndex = match?.groupValues?.get(2)?.toIntOrNull()
-        val (baseStem, startIndex) = if (match != null && parsedIndex != null) {
+        val [baseStem, startIndex] = if (match != null && parsedIndex != null) {
             match.groupValues[1] to (parsedIndex + 1)
         } else {
             rawStem to 1
