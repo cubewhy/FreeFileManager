@@ -602,4 +602,24 @@
     <string name="queue_copy_from">Copy from %1$s</string>
     <string name="queue_move_from">Move from %1$s</string>
     <string name="action_open_in_new_tab">Open in new tab</string>
+    <string name="settings_trash_section">Trash</string>
+    <string name="settings_trash_enable_title">Enable Recycle Bin</string>
+    <string name="settings_trash_enable_desc">Move deleted local files to a per-storage .ffm_trash folder instead of deleting permanently. Always disabled for remote storage.</string>
+    <string name="trash_title">Trash</string>
+    <string name="trash_summary">%1$d item(s) · %2$s</string>
+    <string name="trash_empty">Trash is empty</string>
+    <string name="trash_filter_all">All</string>
+    <string name="trash_action_move">Move to Trash</string>
+    <string name="trash_action_restore">Restore</string>
+    <string name="trash_action_delete_permanently">Delete Permanently</string>
+    <string name="trash_action_empty">Empty Trash</string>
+    <string name="trash_confirm_single">Move this item to Trash?</string>
+    <string name="trash_confirm_multiple">Move %1$d items to Trash?</string>
+    <string name="trash_item_origin">Original location: %1$s</string>
+    <string name="trash_empty_confirm_title">Empty Trash</string>
+    <string name="trash_empty_confirm_message">Permanently delete %1$d item(s) in Trash? This cannot be undone.</string>
+    <string name="trash_task_moving">Moving to Trash</string>
+    <string name="trash_task_restoring">Restoring</string>
+    <string name="trash_msg_moved">Moved to Trash</string>
+    <string name="trash_msg_restored">Restored</string>
 </resources>

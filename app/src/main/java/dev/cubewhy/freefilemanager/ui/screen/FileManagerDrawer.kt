@@ -25,6 +25,8 @@ import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
@@ -762,6 +764,33 @@ internal fun FileManagerDrawerContent(
                             .alpha(if (isEditMode) 0.45f else 1f)
                     ) {
                         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                        if (uiState.trashEnabled) {
+                            NavigationDrawerItem(
+                                icon = {
+                                    Icon(
+                                        if (uiState.trashEntries.isNotEmpty()) Icons.Default.Delete else Icons.Default.DeleteOutline,
+                                        contentDescription = null
+                                    )
+                                },
+                                label = { Text(stringResource(R.string.trash_title)) },
+                                badge = if (uiState.trashEntries.isNotEmpty()) {
+                                    {
+                                        Text(
+                                            text = uiState.trashEntries.size.toString(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                } else null,
+                                selected = false,
+                                onClick = {
+                                    if (!isEditMode) {
+                                        scope.launch { drawerState.close() }
+                                        viewModel.openTrash()
+                                    }
+                                }
+                            )
+                        }
                         NavigationDrawerItem(
                             icon = {
                                 Icon(

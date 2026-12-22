@@ -602,4 +602,24 @@
     <string name="queue_copy_from">Copiar desde %1$s</string>
     <string name="queue_move_from">Mover desde %1$s</string>
     <string name="action_open_in_new_tab">Abrir nunha nova lapela</string>
+    <string name="settings_trash_section">Lixo</string>
+    <string name="settings_trash_enable_title">Activar papeleira de reciclaxe</string>
+    <string name="settings_trash_enable_desc">Move os ficheiros locais eliminados a un cartafol .ffm_trash por almacenamento en lugar de eliminalos permanentemente. Sempre desactivado para o almacenamento remoto.</string>
+    <string name="trash_title">Lixo</string>
+    <string name="trash_summary">%1$d elemento(s) · %2$s</string>
+    <string name="trash_empty">O lixo está baleiro</string>
+    <string name="trash_filter_all">Todo</string>
+    <string name="trash_action_move">Mover ao lixo</string>
+    <string name="trash_action_restore">Restaurar</string>
+    <string name="trash_action_delete_permanently">Eliminar permanentemente</string>
+    <string name="trash_action_empty">Baleirar o lixo</string>
+    <string name="trash_confirm_single">Queres mover este elemento ao lixo?</string>
+    <string name="trash_confirm_multiple">Queres mover %1$d elementos ao lixo?</string>
+    <string name="trash_item_origin">Localización orixinal: %1$s</string>
+    <string name="trash_empty_confirm_title">Baleirar o lixo</string>
+    <string name="trash_empty_confirm_message">Queres eliminar permanentemente %1$d elemento(s) do lixo? Esta acción non se pode desfacer.</string>
+    <string name="trash_task_moving">Movendo ao lixo</string>
+    <string name="trash_task_restoring">Restaurando</string>
+    <string name="trash_msg_moved">Movido ao lixo</string>
+    <string name="trash_msg_restored">Restaurado</string>
 </resources>

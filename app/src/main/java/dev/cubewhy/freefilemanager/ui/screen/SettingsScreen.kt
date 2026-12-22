@@ -141,6 +141,7 @@ fun SettingsScreen(
     maxCompressionThreads: Int,
     knownSshHosts: List<KnownSshHost>,
     layoutMode: WorkspaceLayoutMode,
+    trashEnabled: Boolean,
 
     onRemoveKnownSshHost: (String) -> Unit,
     onClearKnownSshHosts: () -> Unit,
@@ -154,6 +155,7 @@ fun SettingsScreen(
     onToggleAutoBackupOnRemote: (Boolean) -> Unit,
     onToggleRemoteSearch: (Boolean) -> Unit,
     onToggleMultithreadedCompression: (Boolean) -> Unit,
+    onToggleTrash: (Boolean) -> Unit,
     onSetCompressionThreads: (Int) -> Unit,
     onSelectBackButtonBehavior: (BackButtonBehavior) -> Unit,
     onSelectLayoutMode: (WorkspaceLayoutMode) -> Unit,
@@ -191,6 +193,8 @@ fun SettingsScreen(
         maxCompressionThreads = maxCompressionThreads,
         knownSshHostsCount = knownSshHosts.size,
         layoutMode = layoutMode,
+        trashEnabled = trashEnabled,
+
         onSelectMode = onSelectMode,
         onSelectLayoutMode = onSelectLayoutMode,
         onOpenSuPathDialog = { showSuPathDialog = true },
@@ -201,6 +205,7 @@ fun SettingsScreen(
         onToggleRemoteChecksum = onToggleRemoteChecksum,
         onToggleRemoteSearch = onToggleRemoteSearch,
         onToggleMultithreadedCompression = onToggleMultithreadedCompression,
+        onToggleTrash = onToggleTrash,
         onSetCompressionThreads = onSetCompressionThreads,
         onOpenKnownSshHosts = { showKnownSshHosts = true },
         onToggleAutoCheckUpdates = onToggleAutoCheckUpdates,
@@ -307,6 +312,8 @@ private fun buildSettingsSections(
     maxCompressionThreads: Int,
     knownSshHostsCount: Int,
     layoutMode: WorkspaceLayoutMode,
+    trashEnabled: Boolean,
+
     onSelectMode: (BackendMode) -> Unit,
     onSelectLayoutMode: (WorkspaceLayoutMode) -> Unit,
     onOpenSuPathDialog: () -> Unit,
@@ -317,6 +324,7 @@ private fun buildSettingsSections(
     onToggleRemoteChecksum: (Boolean) -> Unit,
     onToggleRemoteSearch: (Boolean) -> Unit,
     onToggleMultithreadedCompression: (Boolean) -> Unit,
+    onToggleTrash: (Boolean) -> Unit,
     onSetCompressionThreads: (Int) -> Unit,
     onOpenKnownSshHosts: () -> Unit,
     onToggleAutoCheckUpdates: (Boolean) -> Unit,
@@ -350,6 +358,10 @@ private fun buildSettingsSections(
     val autoBackupDesc = stringResource(R.string.settings_auto_backup_desc)
     val autoBackupRemoteTitle = stringResource(R.string.settings_auto_backup_remote_title)
     val autoBackupRemoteDesc = stringResource(R.string.settings_auto_backup_remote_desc)
+
+    val trashSectionTitle = stringResource(R.string.settings_trash_section)
+    val trashEnableTitle = stringResource(R.string.settings_trash_enable_title)
+    val trashEnableDesc = stringResource(R.string.settings_trash_enable_desc)
 
     val checksumSectionTitle = stringResource(R.string.settings_checksum_section)
     val remoteChecksumTitle = stringResource(R.string.settings_remote_checksum_title)
@@ -537,6 +549,26 @@ private fun buildSettingsSections(
                             checked = autoBackupOnRemote,
                             enabled = autoBackupOnSave,
                             onCheckedChange = onToggleAutoBackupOnRemote
+                        )
+                    }
+                )
+            )
+        ),
+        SettingSectionSpec(
+            id = "trash",
+            title = trashSectionTitle,
+            items = listOf(
+                SettingItemSpec(
+                    id = "trash_enabled",
+                    title = trashEnableTitle,
+                    subtitle = trashEnableDesc,
+                    keywords = listOf("trash", "recycle", "bin", "delete", "restore"),
+                    content = {
+                        SettingsSwitchRow(
+                            title = trashEnableTitle,
+                            description = trashEnableDesc,
+                            checked = trashEnabled,
+                            onCheckedChange = onToggleTrash
                         )
                     }
                 )

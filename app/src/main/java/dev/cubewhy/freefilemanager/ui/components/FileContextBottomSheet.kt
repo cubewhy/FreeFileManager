@@ -75,11 +75,13 @@ fun FileContextBottomSheet(
     isBookmarked: Boolean,
     layoutMode: WorkspaceLayoutMode = WorkspaceLayoutMode.DUAL_PANE,
     canOpenInNewTab: Boolean = false,
+
     onDismiss: () -> Unit,
     onCopy: () -> Unit,
     onMove: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
+    onDeletePermanently: (() -> Unit)? = null,
     onMultiSelect: () -> Unit,
     onOpenWith: () -> Unit,
     onCompress: () -> Unit,
@@ -306,7 +308,8 @@ fun FileContextBottomSheet(
                     icon = Icons.Default.Delete,
                     label = stringResource(R.string.action_delete),
                     tint = MaterialTheme.colorScheme.error,
-                    onClick = onDelete
+                    onClick = onDelete,
+                    onLongClick = onDeletePermanently
                 )
             }
         }

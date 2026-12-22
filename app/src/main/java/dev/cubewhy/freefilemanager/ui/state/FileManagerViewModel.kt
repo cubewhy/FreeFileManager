@@ -52,6 +52,9 @@ import dev.cubewhy.freefilemanager.vfs.ExternalStorageMonitor
 import dev.cubewhy.freefilemanager.vfs.LocalVfsProvider
 import dev.cubewhy.freefilemanager.vfs.MountedStorage
 import dev.cubewhy.freefilemanager.vfs.SafVfsProvider
+import dev.cubewhy.freefilemanager.vfs.TrashEntry
+import dev.cubewhy.freefilemanager.vfs.TrashManager
+import dev.cubewhy.freefilemanager.vfs.TrashStorageRoot
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import dev.cubewhy.freefilemanager.vfs.VfsUri
 import dev.cubewhy.freefilemanager.vfs.remote.KnownSshHost
@@ -147,7 +150,11 @@ sealed interface ExternalStorageEntry {
 sealed interface FileDialogState {
     data object None : FileDialogState
     data class Create(val pane: PaneSide) : FileDialogState
-    data class DeleteConfirm(val pane: PaneSide, val targets: List<VfsNode>) : FileDialogState
+    data class DeleteConfirm(
+        val pane: PaneSide,
+        val targets: List<VfsNode>,
+        val forcePermanent: Boolean = false
+    ) : FileDialogState
     data class OpenWith(val pane: PaneSide, val node: VfsNode) : FileDialogState
     data class Compress(val pane: PaneSide, val targets: List<VfsNode>) : FileDialogState
     data object Sort : FileDialogState
@@ -227,7 +234,11 @@ data class FileManagerUiState(
     val remoteSearchEnabled: Boolean = true,
     val multithreadedCompression: Boolean = true,
     val maxCompressionThreads: Int = ArchiveUtils.maxWorkerCount(),
-    val compressionThreads: Int = ArchiveUtils.defaultWorkerCount()
+    val compressionThreads: Int = ArchiveUtils.defaultWorkerCount(),
+    val trashEnabled: Boolean = false,
+    val showTrash: Boolean = false,
+    val trashEntries: List<TrashEntry> = emptyList(),
+    val isTrashLoading: Boolean = false,
 ) {
     val orderedExternalStorages: List<ExternalStorageEntry>
         get() {
@@ -312,6 +323,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     private val container = FreeFileManagerApp.container(application)
     val backendManager = container.backendManager
     val vfsManager = container.vfsManager
+    private val trashManager = TrashManager(vfsManager)
     val archiveRegistry = container.archiveRegistry
     val remoteProtocolRegistry = container.remoteProtocolRegistry
     private val remoteStorageStore = container.remoteStorageStore
@@ -457,6 +469,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 ),
                 maxCompressionThreads = maxThreads,
                 compressionThreads = savedThreads,
+                trashEnabled = settingsPrefs.getBoolean(KEY_TRASH_ENABLED, false),
             )
         )
         uiState = _uiState.asStateFlow()
@@ -558,7 +571,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             state.copy(
                 tabs = existingTabs + newTab,
                 activeTabId = if (activate) newTab.instanceId else state.activeTabId,
-                isMultiSelectMode = if (activate) false else state.isMultiSelectMode
+                isMultiSelectMode = !activate && state.isMultiSelectMode
             )
         }
         recordNavigationHistory(targetUri)
@@ -608,7 +621,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             current.copy(
                 tabs = remaining,
                 activeTabId = nextActiveId,
-                isMultiSelectMode = if (current.activeTabId == tabId) false else current.isMultiSelectMode
+                isMultiSelectMode = current.activeTabId != tabId && current.isMultiSelectMode
             )
         }
         if (state.activeTabId == tabId) {
@@ -664,7 +677,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             current.copy(
                 tabs = listOf(kept),
                 activeTabId = kept.instanceId,
-                isMultiSelectMode = if (current.activeTabId == keepTabId) current.isMultiSelectMode else false
+                isMultiSelectMode = current.activeTabId == keepTabId && current.isMultiSelectMode
             )
         }
         if (state.activeTabId != keepTabId) {
@@ -1715,7 +1728,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     ): Set<Int> {
         var resetIds: Set<Int> = emptySet()
         _uiState.update { state ->
-            val (next, affected) = updateState(state).fallbackRemovedPanes(isInvalid)
+            val [next, affected] = updateState(state).fallbackRemovedPanes(isInvalid)
             resetIds = affected
             next
         }
@@ -1932,7 +1945,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     sorted
                 }
                 Triple(entries, folders to files, disk)
-            }.onSuccess { (entries, counts, disk) ->
+            }.onSuccess { [entries, counts, disk] ->
                 if (refreshTokens[instanceId] != nextToken) return@onSuccess
                 _uiState.update { state ->
                     val pane = state.paneStateById(instanceId) ?: return@update state
@@ -2557,7 +2570,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             val totalBytes = vfsManager.calculateTotalBytes(entries)
             var doneBytes = 0L
 
-            for ((index, entry) in entries.withIndex()) {
+            for ([index, entry] in entries.withIndex()) {
                 vfsManager.copyWithProgress(entry, destUri, conflictSession) { name, delta ->
                     doneBytes += delta
                     report(
@@ -2607,7 +2620,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             cursor = parent
         }
 
-        for ((parent, name) in missingChain) {
+        for ([parent, name] in missingChain) {
             vfsManager.createDirectory(parent, name)
         }
     }
@@ -2834,7 +2847,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             return
         }
 
-        val (parentUri, linkName) = if (trimmedLink.startsWith("/")) {
+        val [parentUri, linkName] = if (trimmedLink.startsWith("/")) {
             val file = java.io.File(trimmedLink).absoluteFile
             val parentPath = file.parent
             val name = file.name
@@ -3410,6 +3423,238 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         sshKnownHostsStore.clear()
     }
 
+    // --- Recycle Bin / Trash ---
+
+    fun setTrashEnabled(enabled: Boolean) {
+        settingsPrefs.edit { putBoolean(KEY_TRASH_ENABLED, enabled) }
+        _uiState.update {
+            it.copy(
+                trashEnabled = enabled,
+                showTrash = enabled && it.showTrash
+            )
+        }
+        if (enabled) {
+            refreshTrash()
+        }
+    }
+
+    fun openTrash() {
+        if (!_uiState.value.trashEnabled) return
+        _uiState.update { it.copy(showTrash = true) }
+        refreshTrash()
+    }
+
+    fun closeTrash() {
+        _uiState.update { it.copy(showTrash = false) }
+        refreshAll(showSpinner = false)
+    }
+
+    fun buildTrashStorageRoots(): List<TrashStorageRoot> {
+        val state = _uiState.value
+        val app = getApplication<Application>()
+        val internalLabel = app.getString(R.string.bookmark_internal_storage)
+        val primaryRoot = Environment.getExternalStorageDirectory().absolutePath
+
+        return buildList {
+            add(
+                TrashStorageRoot(
+                    id = "internal",
+                    label = internalLabel,
+                    rootUri = VfsUri.local(primaryRoot)
+                )
+            )
+            state.detectedExternalStorages.forEach { storage ->
+                val boundSaf = state.mountedStorages.firstOrNull { mount ->
+                    ExternalStorageMonitor.isSafMountForVolumeRoot(storage, mount)
+                }
+                when {
+                    storage.canAccessDirectly -> add(
+                        TrashStorageRoot(
+                            id = "ext:${storage.id}",
+                            label = storage.label,
+                            rootUri = storage.vfsUri
+                        )
+                    )
+                    boundSaf != null -> add(
+                        TrashStorageRoot(
+                            id = "saf:${boundSaf.treeUri}",
+                            label = storage.label,
+                            rootUri = boundSaf.rootVfsUri
+                        )
+                    )
+                }
+            }
+            state.mountedStorages.forEach { mount ->
+                val alreadyBound = state.detectedExternalStorages.any { detected ->
+                    ExternalStorageMonitor.isSafMountForVolumeRoot(detected, mount)
+                }
+                if (!alreadyBound) {
+                    add(
+                        TrashStorageRoot(
+                            id = "saf:${mount.treeUri}",
+                            label = mount.label,
+                            rootUri = mount.rootVfsUri
+                        )
+                    )
+                }
+            }
+            // Support local /data partitions when running with Root backend (remote is never added)
+            if (backendManager.currentMode == BackendMode.ROOT) {
+                add(
+                    TrashStorageRoot(
+                        id = "data",
+                        label = "/data",
+                        rootUri = VfsUri.local("/data")
+                    )
+                )
+            }
+        }
+    }
+
+    fun canMoveToTrash(targets: List<VfsNode>): Boolean {
+        if (!_uiState.value.trashEnabled) return false
+        return trashManager.canUseTrash(targets, buildTrashStorageRoots())
+    }
+
+    fun refreshTrash() {
+        if (!_uiState.value.trashEnabled) return
+        val roots = buildTrashStorageRoots()
+        _uiState.update { it.copy(isTrashLoading = true) }
+        viewModelScope.launch {
+            val entries = runCatching { trashManager.listEntries(roots) }
+                .getOrDefault(emptyList())
+            _uiState.update {
+                it.copy(
+                    trashEntries = entries,
+                    isTrashLoading = false
+                )
+            }
+        }
+    }
+
+    fun moveToTrash(targets: List<VfsNode>) {
+        if (targets.isEmpty()) return
+        dismissDialog()
+        exitMultiSelect()
+        val roots = buildTrashStorageRoots()
+        if (!trashManager.canUseTrash(targets, roots)) {
+            deleteEntries(targets)
+            return
+        }
+        val app = getApplication<Application>()
+        FileTaskManager.launchTask(
+            context = app,
+            title = app.getString(R.string.trash_task_moving),
+            onComplete = {
+                textEditorSession.pruneDeletedBuffers()
+                refreshAll(showSpinner = false)
+                refreshTrash()
+                emitString(R.string.trash_msg_moved)
+            },
+            onError = {
+                refreshAll(showSpinner = false)
+                refreshTrash()
+                emitMessage(it.message ?: "Error")
+            },
+            onCancelled = {
+                refreshAll(showSpinner = false)
+                refreshTrash()
+                emitString(R.string.task_cancelled)
+            }
+        ) { report ->
+            val totalBytes = vfsManager.calculateTotalBytes(targets)
+            var doneBytes = 0L
+            for ((index, node) in targets.withIndex()) {
+                trashManager.moveToTrash(node, roots) { name, delta ->
+                    doneBytes += delta
+                    report(
+                        OperationProgress(
+                            currentItem = name,
+                            completedBytes = doneBytes,
+                            totalBytes = totalBytes,
+                            completedItems = index,
+                            totalItems = targets.size
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun restoreTrashEntries(entries: List<TrashEntry>) {
+        if (entries.isEmpty()) return
+        val app = getApplication<Application>()
+        FileTaskManager.launchTask(
+            context = app,
+            title = app.getString(R.string.trash_task_restoring),
+            onComplete = {
+                refreshTrash()
+                refreshAll(showSpinner = false)
+                emitString(R.string.trash_msg_restored)
+            },
+            onError = {
+                refreshTrash()
+                emitMessage(it.message ?: "Error")
+            },
+            onCancelled = {
+                refreshTrash()
+                emitString(R.string.task_cancelled)
+            }
+        ) { report ->
+            val conflictSession = ConflictSession()
+            val totalBytes = entries.sumOf { it.size.coerceAtLeast(0L) }
+            var doneBytes = 0L
+            for ((index, entry) in entries.withIndex()) {
+                trashManager.restore(entry, conflictSession) { name, delta ->
+                    doneBytes += delta
+                    report(
+                        OperationProgress(
+                            currentItem = name,
+                            completedBytes = doneBytes,
+                            totalBytes = totalBytes,
+                            completedItems = index,
+                            totalItems = entries.size
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteTrashEntriesPermanently(entries: List<TrashEntry>) {
+        if (entries.isEmpty()) return
+        val app = getApplication<Application>()
+        FileTaskManager.launchTask(
+            context = app,
+            title = app.getString(R.string.task_deleting),
+            onComplete = {
+                textEditorSession.pruneDeletedBuffers()
+                refreshTrash()
+            },
+            onError = {
+                refreshTrash()
+                emitMessage(it.message ?: "Error")
+            },
+            onCancelled = {
+                refreshTrash()
+                emitString(R.string.task_cancelled)
+            }
+        ) { report ->
+            entries.forEachIndexed { index, entry ->
+                report(
+                    OperationProgress(
+                        currentItem = entry.name,
+                        completedBytes = 0L,
+                        totalBytes = 0L,
+                        completedItems = index,
+                        totalItems = entries.size
+                    )
+                )
+                trashManager.deletePermanently(entry)
+            }
+        }
+    }
+
     override fun onCleared() {
         thumbnailLoader.clear()
         externalStorageMonitor.stopObserving()
@@ -3441,5 +3686,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         private const val KEY_MULTITHREADED_COMPRESSION = "multithreaded_compression"
         private const val KEY_COMPRESSION_THREADS = "compression_threads"
         private const val KEY_WORKSPACE_LAYOUT_MODE = "workspace_layout_mode"
+        private const val KEY_TRASH_ENABLED = "trash_enabled"
     }
 }

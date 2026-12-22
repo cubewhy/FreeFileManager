@@ -602,4 +602,24 @@
     <string name="queue_copy_from">Copia des de %1$s</string>
     <string name="queue_move_from">Mou des de %1$s</string>
     <string name="action_open_in_new_tab">Obre en una pestanya nova</string>
+    <string name="settings_trash_section">Paperera</string>
+    <string name="settings_trash_enable_title">Activa la paperera de reciclatge</string>
+    <string name="settings_trash_enable_desc">Mou els fitxers locals suprimits a una carpeta .ffm_trash per emmagatzematge en lloc de suprimir-los permanentment. Sempre desactivat per a l\'emmagatzematge remot.</string>
+    <string name="trash_title">Paperera</string>
+    <string name="trash_summary">%1$d element(s) · %2$s</string>
+    <string name="trash_empty">La paperera és buida</string>
+    <string name="trash_filter_all">Tot</string>
+    <string name="trash_action_move">Mou a la paperera</string>
+    <string name="trash_action_restore">Restaura</string>
+    <string name="trash_action_delete_permanently">Suprimeix permanentment</string>
+    <string name="trash_action_empty">Buida la paperera</string>
+    <string name="trash_confirm_single">Vols moure aquest element a la paperera?</string>
+    <string name="trash_confirm_multiple">Vols moure %1$d elements a la paperera?</string>
+    <string name="trash_item_origin">Ubicació original: %1$s</string>
+    <string name="trash_empty_confirm_title">Buida la paperera</string>
+    <string name="trash_empty_confirm_message">Vols suprimir permanentment %1$d element(s) de la paperera? Aquesta acció no es pot desfer.</string>
+    <string name="trash_task_moving">Movent a la paperera</string>
+    <string name="trash_task_restoring">Restaurant</string>
+    <string name="trash_msg_moved">Mogut a la paperera</string>
+    <string name="trash_msg_restored">Restaurat</string>
 </resources>

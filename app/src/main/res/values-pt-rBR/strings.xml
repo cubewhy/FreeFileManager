@@ -602,4 +602,24 @@
     <string name="queue_copy_from">Copiar de %1$s</string>
     <string name="queue_move_from">Mover de %1$s</string>
     <string name="action_open_in_new_tab">Abrir em nova guia</string>
+    <string name="settings_trash_section">Lixeira</string>
+    <string name="settings_trash_enable_title">Ativar Lixeira</string>
+    <string name="settings_trash_enable_desc">Move arquivos locais excluídos para uma pasta .ffm_trash por armazenamento em vez de excluí-los permanentemente. Sempre desativado para armazenamento remoto.</string>
+    <string name="trash_title">Lixeira</string>
+    <string name="trash_summary">%1$d item(ns) · %2$s</string>
+    <string name="trash_empty">A lixeira está vazia</string>
+    <string name="trash_filter_all">Tudo</string>
+    <string name="trash_action_move">Mover para a lixeira</string>
+    <string name="trash_action_restore">Restaurar</string>
+    <string name="trash_action_delete_permanently">Excluir permanentemente</string>
+    <string name="trash_action_empty">Esvaziar lixeira</string>
+    <string name="trash_confirm_single">Mover este item para a lixeira?</string>
+    <string name="trash_confirm_multiple">Mover %1$d itens para a lixeira?</string>
+    <string name="trash_item_origin">Local original: %1$s</string>
+    <string name="trash_empty_confirm_title">Esvaziar lixeira</string>
+    <string name="trash_empty_confirm_message">Excluir permanentemente %1$d item(ns) da lixeira? Isso não pode ser desfeito.</string>
+    <string name="trash_task_moving">Movendo para a lixeira</string>
+    <string name="trash_task_restoring">Restaurando</string>
+    <string name="trash_msg_moved">Movido para a lixeira</string>
+    <string name="trash_msg_restored">Restaurado</string>
 </resources>

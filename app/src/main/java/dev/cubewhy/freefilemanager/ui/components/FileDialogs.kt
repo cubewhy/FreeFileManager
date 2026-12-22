@@ -39,7 +39,6 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenu
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -55,6 +54,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -68,7 +68,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -99,8 +98,9 @@ fun ConfirmDeleteDialog(
     targets: List<VfsNode>,
     openerRegistry: FileOpenerRegistry? = null,
     thumbnailLoader: ThumbnailLoader? = null,
+    useTrash: Boolean = false,
     onDismiss: () -> Unit,
-    onConfirm: () -> Unit
+    onConfirm: () -> Unit,
 ) {
     val sortedTargets = remember(targets) {
         targets.sortedWith(
@@ -117,19 +117,30 @@ fun ConfirmDeleteDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.action_delete)) },
+        title = {
+            Text(
+                stringResource(
+                    if (useTrash) R.string.trash_action_move else R.string.action_delete
+                )
+            )
+        },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = if (sortedTargets.size == 1) {
-                        stringResource(R.string.dialog_delete_summary_single)
-                    } else {
-                        stringResource(R.string.dialog_delete_summary_multiple, sortedTargets.size)
+                    text = when {
+                        useTrash && sortedTargets.size == 1 ->
+                            stringResource(R.string.trash_confirm_single)
+                        useTrash ->
+                            stringResource(R.string.trash_confirm_multiple, sortedTargets.size)
+                        sortedTargets.size == 1 ->
+                            stringResource(R.string.dialog_delete_summary_single)
+                        else ->
+                            stringResource(R.string.dialog_delete_summary_multiple, sortedTargets.size)
                     },
                     style = MaterialTheme.typography.bodyMedium
                 )
 
-                if (hasFolders) {
+                if (hasFolders && !useTrash) {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = stringResource(R.string.dialog_delete_folder_warning),
@@ -237,8 +248,14 @@ fun ConfirmDeleteDialog(
         confirmButton = {
             TextButton(onClick = onConfirm) {
                 Text(
-                    text = stringResource(R.string.action_delete),
-                    color = MaterialTheme.colorScheme.error
+                    text = stringResource(
+                        if (useTrash) R.string.trash_action_move else R.string.action_delete
+                    ),
+                    color = if (useTrash) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    }
                 )
             }
         },
@@ -489,7 +506,6 @@ fun CompressDialog(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ArchiveFormatDropdown(
     selectedBackend: ArchiveBackend,
@@ -531,7 +547,6 @@ private fun ArchiveFormatDropdown(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CompressAdvancedOptions(
     supportedAlgorithms: List<CompressionAlgorithm>,
@@ -657,17 +672,19 @@ private fun CompressAdvancedOptions(
                     }
                 }
                 Slider(
-                    value = clampedLevel.toFloat(),
+                    state = rememberSliderState(
+                        value = clampedLevel.toFloat(),
+                        steps = levelSpec.steps,
+                        trackRange = levelSpec.min.toFloat()..levelSpec.max.toFloat()
+                    ),
                     onValueChange = { raw ->
-                        val nextLevel = raw.roundToInt().coerceIn(levelSpec.min, levelSpec.max)
-                        if (nextLevel != clampedLevel) {
-                            haptic.performTickHapticFeedback()
-                            onCompressionLevelChange(nextLevel)
-                        }
-                    },
-                    valueRange = levelSpec.min.toFloat()..levelSpec.max.toFloat(),
-                    steps = levelSpec.steps,
-                    modifier = Modifier.fillMaxWidth()
+                                        val nextLevel = raw.roundToInt().coerceIn(levelSpec.min, levelSpec.max)
+                                        if (nextLevel != clampedLevel) {
+                                            haptic.performTickHapticFeedback()
+                                            onCompressionLevelChange(nextLevel)
+                                        }
+                                    },
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
             Spacer(modifier = Modifier.height(10.dp))
@@ -837,7 +854,7 @@ fun SortDialog(
         title = { Text(stringResource(R.string.dialog_sort_title)) },
         text = {
             Column {
-                items.forEach { (mode, label) ->
+                items.forEach { [mode, label] ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

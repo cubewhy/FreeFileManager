@@ -466,7 +466,7 @@ fun FilePane(
 }
 
 @Composable
-private fun FileRowItem(
+fun FileRowItem(
     modifier: Modifier = Modifier,
     node: VfsNode,
     openerRegistry: FileOpenerRegistry,
@@ -474,9 +474,10 @@ private fun FileRowItem(
     showSelectionControl: Boolean,
     allowContextMenu: Boolean,
     thumbnailLoader: ThumbnailLoader,
-    highlightAlpha: Float,
+    highlightAlpha: Float = 0f,
+    metaText: String? = null,
     onClick: () -> Unit,
-    onContextMenu: () -> Unit,
+    onContextMenu: () -> Unit = {},
     onSwipeSelect: () -> Unit,
     enabled: Boolean = true,
     allowSwipeSelect: Boolean = true,
@@ -679,7 +680,7 @@ private fun FileRowItem(
                     }
                 )
                 Text(
-                    text = formatMeta(node),
+                    text = metaText ?: formatMeta(node),
                     fontSize = 10.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

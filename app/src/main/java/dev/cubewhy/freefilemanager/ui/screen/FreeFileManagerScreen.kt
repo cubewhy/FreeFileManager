@@ -100,6 +100,9 @@ fun FreeFileManagerScreen(
     LaunchedEffect(drawerState.isOpen) {
         if (drawerState.isOpen) {
             viewModel.refreshExternalStorages(notifyChanges = false)
+            if (uiState.trashEnabled) {
+                viewModel.refreshTrash()
+            }
         } else {
             isDrawerEditMode = false
         }
@@ -115,6 +118,7 @@ fun FreeFileManagerScreen(
     val hasOverlay = uiState.showSettings ||
             uiState.showSearch ||
             uiState.showServer ||
+            uiState.showTrash ||
             uiState.activeViewer != null ||
             editorState.isVisible
 

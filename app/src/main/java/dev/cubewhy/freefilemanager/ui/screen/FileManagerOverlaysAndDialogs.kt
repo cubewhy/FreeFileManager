@@ -177,6 +177,8 @@ internal fun FileManagerOverlays(
                 maxCompressionThreads = uiState.maxCompressionThreads,
                 knownSshHosts = knownSshHosts,
                 layoutMode = uiState.layoutMode,
+                trashEnabled = uiState.trashEnabled,
+
                 onRemoveKnownSshHost = { viewModel.removeKnownSshHost(it) },
                 onClearKnownSshHosts = { viewModel.clearKnownSshHosts() },
                 onMessage = { viewModel.emitMessage(it) },
@@ -189,11 +191,28 @@ internal fun FileManagerOverlays(
                 onToggleAutoBackupOnRemote = { viewModel.setAutoBackupOnRemote(it) },
                 onToggleRemoteSearch = { viewModel.setRemoteSearchEnabled(it) },
                 onToggleMultithreadedCompression = { viewModel.setMultithreadedCompression(it) },
+                onToggleTrash = { viewModel.setTrashEnabled(it) },
                 onSetCompressionThreads = { viewModel.setCompressionThreads(it) },
                 onSelectBackButtonBehavior = { viewModel.setBackButtonBehavior(it) },
                 onSelectLayoutMode = { viewModel.setWorkspaceLayoutMode(it) },
                 onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
                 onBack = { viewModel.closeSettings() }
+            )
+        }
+    }
+
+    if (uiState.showTrash) {
+        PredictiveBackContainer(onBack = { viewModel.closeTrash() }) {
+            TrashScreen(
+                entries = uiState.trashEntries,
+                isLoading = uiState.isTrashLoading,
+                openerRegistry = viewModel.fileOpenerRegistry,
+                thumbnailLoader = viewModel.thumbnailLoader,
+                onRefresh = { viewModel.refreshTrash() },
+                onRestore = { viewModel.restoreTrashEntries(it) },
+                onDeletePermanently = { viewModel.deleteTrashEntriesPermanently(it) },
+                onEmptyTrash = { viewModel.deleteTrashEntriesPermanently(it) },
+                onBack = { viewModel.closeTrash() }
             )
         }
     }
@@ -308,6 +327,17 @@ internal fun FileManagerContextSheet(viewModel: FileManagerViewModel) {
             onDelete = {
                 viewModel.openDialog(FileDialogState.DeleteConfirm(sheet.pane, listOf(sheet.node)))
             },
+            onDeletePermanently = if (viewModel.canMoveToTrash(listOf(sheet.node))) {
+                {
+                    viewModel.openDialog(
+                        FileDialogState.DeleteConfirm(
+                            pane = sheet.pane,
+                            targets = listOf(sheet.node),
+                            forcePermanent = true
+                        )
+                    )
+                }
+            } else null,
             onMultiSelect = { viewModel.enterMultiSelect(sheet.pane, sheet.node.uri) },
             onOpenWith = {
                 viewModel.openDialog(FileDialogState.OpenWith(sheet.pane, sheet.node))
@@ -392,13 +422,23 @@ internal fun FileManagerDialogs(
             onCreate = { name, isDir -> viewModel.createEntry(dialog.pane, name, isDir) }
         )
 
-        is FileDialogState.DeleteConfirm -> ConfirmDeleteDialog(
-            targets = dialog.targets,
-            openerRegistry = viewModel.fileOpenerRegistry,
-            thumbnailLoader = viewModel.thumbnailLoader,
-            onDismiss = { viewModel.dismissDialog() },
-            onConfirm = { viewModel.deleteEntries(dialog.targets) }
-        )
+        is FileDialogState.DeleteConfirm -> {
+            val useTrash = !dialog.forcePermanent && viewModel.canMoveToTrash(dialog.targets)
+            ConfirmDeleteDialog(
+                targets = dialog.targets,
+                openerRegistry = viewModel.fileOpenerRegistry,
+                thumbnailLoader = viewModel.thumbnailLoader,
+                useTrash = useTrash,
+                onDismiss = { viewModel.dismissDialog() },
+                onConfirm = {
+                    if (useTrash) {
+                        viewModel.moveToTrash(dialog.targets)
+                    } else {
+                        viewModel.deleteEntries(dialog.targets)
+                    }
+                }
+            )
+        }
 
         is FileDialogState.OpenWith -> OpenWithDialog(
             node = dialog.node,

@@ -602,4 +602,24 @@
     <string name="queue_copy_from">复制自 %1$s</string>
     <string name="queue_move_from">移动自 %1$s</string>
     <string name="action_open_in_new_tab">在新标签页打开</string>
+    <string name="settings_trash_section">回收站</string>
+    <string name="settings_trash_enable_title">启用回收站</string>
+    <string name="settings_trash_enable_desc">删除本地文件时优先移至对应存储的 .ffm_trash 目录而非永久删除。远程存储始终禁用回收站。</string>
+    <string name="trash_title">回收站</string>
+    <string name="trash_summary">共 %1$d 项 · %2$s</string>
+    <string name="trash_empty">回收站为空</string>
+    <string name="trash_filter_all">全部</string>
+    <string name="trash_action_move">移至回收站</string>
+    <string name="trash_action_restore">恢复</string>
+    <string name="trash_action_delete_permanently">永久删除</string>
+    <string name="trash_action_empty">清空回收站</string>
+    <string name="trash_confirm_single">确定将此项目移至回收站吗？</string>
+    <string name="trash_confirm_multiple">确定将这 %1$d 个项目移至回收站吗？</string>
+    <string name="trash_item_origin">原位置：%1$s</string>
+    <string name="trash_empty_confirm_title">清空回收站</string>
+    <string name="trash_empty_confirm_message">确定永久删除回收站中的 %1$d 个项目吗？此操作无法撤销。</string>
+    <string name="trash_task_moving">正在移至回收站</string>
+    <string name="trash_task_restoring">正在恢复</string>
+    <string name="trash_msg_moved">已移至回收站</string>
+    <string name="trash_msg_restored">已恢复</string>
 </resources>
