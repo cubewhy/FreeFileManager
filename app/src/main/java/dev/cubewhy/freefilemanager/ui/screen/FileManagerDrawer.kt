@@ -548,7 +548,8 @@ internal fun FileManagerDrawerContent(
                                                 modifier = Modifier.size(16.dp)
                                             )
                                         }
-                                    }
+                                    },
+                                    alwaysShowTrailingAction = false
                                 )
                             }
                         }
@@ -748,7 +749,8 @@ internal fun FileManagerDrawerContent(
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
-                            }
+                            },
+                            alwaysShowTrailingAction = false
                         )
                     }
                 }
@@ -902,7 +904,8 @@ private fun DrawerReorderableRow(
     icon: @Composable () -> Unit,
     label: @Composable () -> Unit,
     modifier: Modifier = Modifier,
-    trailingAction: (@Composable () -> Unit)? = null
+    trailingAction: (@Composable () -> Unit)? = null,
+    alwaysShowTrailingAction: Boolean = true,
 ) {
     val shape = RoundedCornerShape(if (isDragging) 14.dp else 28.dp)
     Surface(
@@ -944,7 +947,7 @@ private fun DrawerReorderableRow(
             Box(modifier = Modifier.weight(1f)) {
                 label()
             }
-            if (trailingAction != null) {
+            if (trailingAction != null && (isEditMode || alwaysShowTrailingAction)) {
                 Spacer(modifier = Modifier.width(4.dp))
                 trailingAction()
             }
