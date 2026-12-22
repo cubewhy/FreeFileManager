@@ -3,6 +3,7 @@ package dev.cubewhy.freefilemanager.server
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.Environment
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -378,7 +379,7 @@ private fun ServerToggleCard(
 ) {
     Card(
         onClick = { onToggle(!running) },
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth().animateContentSize()
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
