@@ -3,6 +3,7 @@ package dev.cubewhy.freefilemanager.server
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.Environment
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -277,32 +278,36 @@ fun FileServerScreen(
                 enabled = isEditable,
                 onCheckedChange = { anon -> updateConfig { it.copy(allowAnonymous = anon) } }
             )
-            if (!config.allowAnonymous) {
-                OutlinedTextField(
-                    value = config.username,
-                    onValueChange = { u -> updateConfig { it.copy(username = u) } },
-                    enabled = isEditable,
-                    label = { Text(stringResource(R.string.remote_username)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = config.password,
-                    onValueChange = { p -> updateConfig { it.copy(password = p) } },
-                    enabled = isEditable,
-                    label = { Text(stringResource(R.string.remote_password)) },
-                    singleLine = true,
-                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { showPassword = !showPassword }) {
-                            Icon(
-                                imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                contentDescription = stringResource(R.string.cd_toggle_password_visibility)
-                            )
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
+            AnimatedVisibility(visible = !config.allowAnonymous) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OutlinedTextField(
+                        value = config.username,
+                        onValueChange = { u -> updateConfig { it.copy(username = u) } },
+                        enabled = isEditable,
+                        label = { Text(stringResource(R.string.remote_username)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = config.password,
+                        onValueChange = { p -> updateConfig { it.copy(password = p) } },
+                        enabled = isEditable,
+                        label = { Text(stringResource(R.string.remote_password)) },
+                        singleLine = true,
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showPassword = !showPassword }) {
+                                Icon(
+                                    imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = stringResource(R.string.cd_toggle_password_visibility)
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
 
             HorizontalDivider()
