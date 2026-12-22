@@ -42,7 +42,6 @@ import androidx.compose.material.icons.filled.Update
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenu
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -60,6 +59,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -85,6 +85,7 @@ import dev.cubewhy.freefilemanager.ui.components.DirectoryPickerRoot
 import dev.cubewhy.freefilemanager.ui.components.PredictiveBackContainer
 import dev.cubewhy.freefilemanager.ui.state.BackButtonBehavior
 import dev.cubewhy.freefilemanager.ui.state.PaneSide
+import dev.cubewhy.freefilemanager.ui.state.WorkspaceLayoutMode
 import dev.cubewhy.freefilemanager.util.performTickHapticFeedback
 import dev.cubewhy.freefilemanager.vfs.VfsManager
 import dev.cubewhy.freefilemanager.vfs.VfsUri
@@ -99,8 +100,7 @@ private data class SettingItemSpec(
     val content: @Composable () -> Unit
 ) {
     fun matches(normalizedQuery: String): Boolean {
-        if (normalizedQuery.isEmpty()) return true
-        return title.contains(normalizedQuery, ignoreCase = true) ||
+        return normalizedQuery.isEmpty() || title.contains(normalizedQuery, ignoreCase = true) ||
                 subtitle.contains(normalizedQuery, ignoreCase = true) ||
                 keywords.any { it.contains(normalizedQuery, ignoreCase = true) }
     }
@@ -140,6 +140,8 @@ fun SettingsScreen(
     compressionThreads: Int,
     maxCompressionThreads: Int,
     knownSshHosts: List<KnownSshHost>,
+    layoutMode: WorkspaceLayoutMode,
+
     onRemoveKnownSshHost: (String) -> Unit,
     onClearKnownSshHosts: () -> Unit,
     onMessage: (String) -> Unit,
@@ -154,6 +156,7 @@ fun SettingsScreen(
     onToggleMultithreadedCompression: (Boolean) -> Unit,
     onSetCompressionThreads: (Int) -> Unit,
     onSelectBackButtonBehavior: (BackButtonBehavior) -> Unit,
+    onSelectLayoutMode: (WorkspaceLayoutMode) -> Unit,
     onCheckForUpdates: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -187,7 +190,9 @@ fun SettingsScreen(
         compressionThreads = compressionThreads,
         maxCompressionThreads = maxCompressionThreads,
         knownSshHostsCount = knownSshHosts.size,
+        layoutMode = layoutMode,
         onSelectMode = onSelectMode,
+        onSelectLayoutMode = onSelectLayoutMode,
         onOpenSuPathDialog = { showSuPathDialog = true },
         onPickHomePane = { pickingHomeForPane = it },
         onSelectBackButtonBehavior = onSelectBackButtonBehavior,
@@ -301,7 +306,9 @@ private fun buildSettingsSections(
     compressionThreads: Int,
     maxCompressionThreads: Int,
     knownSshHostsCount: Int,
+    layoutMode: WorkspaceLayoutMode,
     onSelectMode: (BackendMode) -> Unit,
+    onSelectLayoutMode: (WorkspaceLayoutMode) -> Unit,
     onOpenSuPathDialog: () -> Unit,
     onPickHomePane: (PaneSide) -> Unit,
     onSelectBackButtonBehavior: (BackButtonBehavior) -> Unit,
@@ -333,6 +340,10 @@ private fun buildSettingsSections(
     val navSectionTitle = stringResource(R.string.settings_navigation_section)
     val backBehaviorLabel = stringResource(R.string.settings_back_behavior_label)
     val backBehaviorDesc = backBehaviorTitle(backButtonBehavior)
+
+    val layoutModeLabel = stringResource(R.string.settings_layout_mode_label)
+    val layoutModeDesc = workspaceLayoutModeTitle(layoutMode)
+    val defaultTabHomeTitle = stringResource(R.string.settings_home_default_tab)
 
     val backupSectionTitle = stringResource(R.string.settings_backup_section)
     val autoBackupTitle = stringResource(R.string.settings_auto_backup_title)
@@ -407,41 +418,77 @@ private fun buildSettingsSections(
         SettingSectionSpec(
             id = "home",
             title = homeSectionTitle,
-            items = listOf(
-                SettingItemSpec(
-                    id = "left_home",
-                    title = leftHomeTitle,
-                    subtitle = leftHomePath,
-                    keywords = listOf("left", "pane", "startup", "directory", "folder", "path"),
-                    content = {
-                        SettingsNavigationRow(
-                            title = leftHomeTitle,
-                            subtitle = leftHomePath,
-                            icon = Icons.Default.Home,
-                            onClick = { onPickHomePane(PaneSide.LEFT) }
-                        )
-                    }
-                ),
-                SettingItemSpec(
-                    id = "right_home",
-                    title = rightHomeTitle,
-                    subtitle = rightHomePath,
-                    keywords = listOf("right", "pane", "startup", "directory", "folder", "path"),
-                    content = {
-                        SettingsNavigationRow(
-                            title = rightHomeTitle,
-                            subtitle = rightHomePath,
-                            icon = Icons.Default.Home,
-                            onClick = { onPickHomePane(PaneSide.RIGHT) }
-                        )
-                    }
+            items = if (layoutMode == WorkspaceLayoutMode.TABBED) {
+                listOf(
+                    SettingItemSpec(
+                        id = "default_tab_home",
+                        title = defaultTabHomeTitle,
+                        subtitle = leftHomePath,
+                        keywords = listOf("tab", "home", "startup", "directory", "folder", "path"),
+                        content = {
+                            SettingsNavigationRow(
+                                title = defaultTabHomeTitle,
+                                subtitle = leftHomePath,
+                                icon = Icons.Default.Home,
+                                onClick = { onPickHomePane(PaneSide.LEFT) }
+                            )
+                        }
+                    )
                 )
-            )
+            } else {
+                listOf(
+                    SettingItemSpec(
+                        id = "left_home",
+                        title = leftHomeTitle,
+                        subtitle = leftHomePath,
+                        keywords = listOf("left", "pane", "startup", "directory", "folder", "path"),
+                        content = {
+                            SettingsNavigationRow(
+                                title = leftHomeTitle,
+                                subtitle = leftHomePath,
+                                icon = Icons.Default.Home,
+                                onClick = { onPickHomePane(PaneSide.LEFT) }
+                            )
+                        }
+                    ),
+                    SettingItemSpec(
+                        id = "right_home",
+                        title = rightHomeTitle,
+                        subtitle = rightHomePath,
+                        keywords = listOf("right", "pane", "startup", "directory", "folder", "path"),
+                        content = {
+                            SettingsNavigationRow(
+                                title = rightHomeTitle,
+                                subtitle = rightHomePath,
+                                icon = Icons.Default.Home,
+                                onClick = { onPickHomePane(PaneSide.RIGHT) }
+                            )
+                        }
+                    )
+                )
+            }
         ),
         SettingSectionSpec(
             id = "navigation",
             title = navSectionTitle,
             items = listOf(
+                SettingItemSpec(
+                    id = "layout_mode",
+                    title = layoutModeLabel,
+                    subtitle = layoutModeDesc,
+                    keywords = listOf("dual", "pane", "tab", "tabs", "layout", "mode", "mixplorer"),
+                    content = {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        SettingsDropdownField(
+                            label = layoutModeLabel,
+                            selectedValue = layoutMode,
+                            options = WorkspaceLayoutMode.entries,
+                            valueLabel = { workspaceLayoutModeTitle(it) },
+                            onSelect = onSelectLayoutMode
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+                ),
                 SettingItemSpec(
                     id = "back_behavior",
                     title = backBehaviorLabel,
@@ -646,7 +693,6 @@ private fun buildSettingsSections(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsTopBar(
     isSearchActive: Boolean,
@@ -832,7 +878,6 @@ private fun SettingsNavigationRow(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun <T> SettingsDropdownField(
     label: String,
@@ -1010,17 +1055,19 @@ private fun CompressionThreadsControl(
                 }
             }
             Slider(
-                value = clampedThreads.toFloat(),
+                state = rememberSliderState(
+                    value = clampedThreads.toFloat(),
+                    steps = (maxThreads - 3).coerceAtLeast(0),
+                    trackRange = 2f..maxThreads.toFloat()
+                ),
                 onValueChange = { raw ->
-                    val nextThreads = raw.roundToInt().coerceIn(2, maxThreads)
-                    if (nextThreads != clampedThreads) {
-                        haptic.performTickHapticFeedback()
-                        onSetThreads(nextThreads)
-                    }
-                },
-                valueRange = 2f..maxThreads.toFloat(),
-                steps = (maxThreads - 3).coerceAtLeast(0),
-                modifier = Modifier.fillMaxWidth()
+                                val nextThreads = raw.roundToInt().coerceIn(2, maxThreads)
+                                if (nextThreads != clampedThreads) {
+                                    haptic.performTickHapticFeedback()
+                                    onSetThreads(nextThreads)
+                                }
+                            },
+                modifier = Modifier.fillMaxWidth(),
             )
         }
     }
@@ -1155,4 +1202,10 @@ private fun backendDescription(mode: BackendMode): String = when (mode) {
     BackendMode.NO_ROOT -> stringResource(R.string.backend_no_root_desc)
     BackendMode.ROOT -> stringResource(R.string.backend_root_desc)
     BackendMode.SHIZUKU -> stringResource(R.string.backend_shizuku_desc)
+}
+
+@Composable
+private fun workspaceLayoutModeTitle(mode: WorkspaceLayoutMode): String = when (mode) {
+    WorkspaceLayoutMode.DUAL_PANE -> stringResource(R.string.settings_layout_mode_dual_pane)
+    WorkspaceLayoutMode.TABBED -> stringResource(R.string.settings_layout_mode_tabbed)
 }

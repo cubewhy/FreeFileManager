@@ -36,6 +36,7 @@ import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Link
@@ -45,8 +46,12 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material.icons.filled.Unarchive
+import androidx.compose.material.icons.filled.ViewColumn
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -87,6 +92,7 @@ import dev.cubewhy.freefilemanager.util.ByteSizeFormatter
 import dev.cubewhy.freefilemanager.vfs.VfsUri
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalLocale
+import dev.cubewhy.freefilemanager.ui.state.WorkspaceLayoutMode
 
 @Composable
 internal fun FileManagerTopBar(
@@ -244,6 +250,26 @@ internal fun FileManagerTopBar(
                             Icons.Default.MoreVert,
                             contentDescription = stringResource(R.string.cd_topbar_menu)
                         )
+                    }
+                    if (uiState.layoutMode == WorkspaceLayoutMode.TABBED && !uiState.pendingQueue.isEmpty) {
+                        IconButton(onClick = { viewModel.openPendingQueueSheet() }) {
+                            BadgedBox(
+                                badge = {
+                                    Badge {
+                                        Text(
+                                            text = uiState.pendingQueue.totalNodeCount.let {
+                                                if (it > 99) "99+" else it.toString()
+                                            }
+                                        )
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ContentPaste,
+                                    contentDescription = stringResource(R.string.queue_sheet_title)
+                                )
+                            }
+                        }
                     }
                     DropdownMenu(
                         expanded = topMenuExpanded,
@@ -403,19 +429,22 @@ internal fun FileManagerTopBar(
                                 viewModel.setCurrentAsHome()
                             }
                         )
-                        DropdownMenuItem(
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Default.SwapHoriz,
-                                    contentDescription = null
-                                )
-                            },
-                            text = { Text(stringResource(R.string.action_swap_windows)) },
-                            onClick = {
-                                topMenuExpanded = false
-                                viewModel.swapPanes()
-                            }
-                        )
+                        val isTabbed = uiState.layoutMode == WorkspaceLayoutMode.TABBED
+                        if (!isTabbed) {
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.SwapHoriz,
+                                        contentDescription = null
+                                    )
+                                },
+                                text = { Text(stringResource(R.string.action_swap_windows)) },
+                                onClick = {
+                                    topMenuExpanded = false
+                                    viewModel.swapPanes()
+                                }
+                            )
+                        }
                     }
                 }
             }

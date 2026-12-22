@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FolderZip
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -62,11 +65,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.cubewhy.freefilemanager.R
 import dev.cubewhy.freefilemanager.ui.state.FileDialogState
 import dev.cubewhy.freefilemanager.ui.state.FileManagerViewModel
 import dev.cubewhy.freefilemanager.ui.state.PaneSide
+import dev.cubewhy.freefilemanager.ui.state.WorkspaceLayoutMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -352,9 +358,12 @@ internal fun FileManagerBottomBar(
                 horizontalArrangement = Arrangement.SpaceAround,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val isTabbed = uiState.layoutMode == WorkspaceLayoutMode.TABBED
                 if (uiState.isMultiSelectMode) {
                     val selected = viewModel.selectedNodesInActivePane()
-                    val directionIcon = if (uiState.activePane == PaneSide.LEFT) {
+                    val directionIcon = if (isTabbed) {
+                        null
+                    } else if (uiState.activePane == PaneSide.LEFT) {
                         Icons.AutoMirrored.Filled.ArrowForward
                     } else {
                         Icons.AutoMirrored.Filled.ArrowBack
@@ -367,12 +376,12 @@ internal fun FileManagerBottomBar(
                         icon = Icons.Default.ContentCopy,
                         badgeIcon = directionIcon,
                         contentDescription = stringResource(R.string.action_copy)
-                    ) { viewModel.copyToOppositePane(uiState.activePane, selected) }
+                    ) { viewModel.copyAction(uiState.activePane, selected) }
                     BottomActionItem(
                         icon = Icons.AutoMirrored.Filled.DriveFileMove,
                         badgeIcon = directionIcon,
                         contentDescription = stringResource(R.string.action_move)
-                    ) { viewModel.moveToOppositePane(uiState.activePane, selected) }
+                    ) { viewModel.moveAction(uiState.activePane, selected) }
                     BottomActionItem(
                         icon = Icons.Default.FolderZip,
                         contentDescription = stringResource(R.string.action_compress)
@@ -422,22 +431,41 @@ internal fun FileManagerBottomBar(
                             viewModel.openQuickSheet()
                         }
                     ) { viewModel.openDialog(FileDialogState.Create(uiState.activePane)) }
-                    val oppositePaneUri = uiState.paneState(uiState.activePane.opposite()).uri
-                    val syncDirectionIcon = if (uiState.activePane == PaneSide.LEFT) {
-                        Icons.AutoMirrored.Filled.ArrowBack
+                    if (isTabbed) {
+                        val queuedCount = uiState.pendingQueue.totalNodeCount
+                        val hasQueued = queuedCount > 0
+                        BottomActionItem(
+                            icon = Icons.Default.ContentPaste,
+                            badgeText = if (hasQueued) {
+                                if (queuedCount > 99) "99+" else queuedCount.toString()
+                            } else null,
+                            contentDescription = stringResource(R.string.action_paste),
+                            enabled = hasQueued,
+                            onLongClick = if (hasQueued) {
+                                {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    viewModel.openPendingQueueSheet()
+                                }
+                            } else null
+                        ) { viewModel.executePendingQueue() }
                     } else {
-                        Icons.AutoMirrored.Filled.ArrowForward
-                    }
-                    BottomActionItem(
-                        icon = Icons.Default.Sync,
-                        badgeIcon = syncDirectionIcon,
-                        contentDescription = stringResource(R.string.action_sync_pane),
-                        enabled = oppositePaneUri != activePaneState.uri,
-                        onLongClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            viewModel.openFilter()
+                        val oppositePaneUri = uiState.paneState(uiState.activePane.opposite()).uri
+                        val syncDirectionIcon = if (uiState.activePane == PaneSide.LEFT) {
+                            Icons.AutoMirrored.Filled.ArrowBack
+                        } else {
+                            Icons.AutoMirrored.Filled.ArrowForward
                         }
-                    ) { viewModel.syncActivePaneFromOpposite() }
+                        BottomActionItem(
+                            icon = Icons.Default.Sync,
+                            badgeIcon = syncDirectionIcon,
+                            contentDescription = stringResource(R.string.action_sync_pane),
+                            enabled = oppositePaneUri != activePaneState.uri,
+                            onLongClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                viewModel.openFilter()
+                            }
+                        ) { viewModel.syncActivePaneFromOpposite() }
+                    }
                     BottomActionItem(
                         icon = Icons.Default.ArrowUpward,
                         contentDescription = stringResource(R.string.action_up),
@@ -458,6 +486,7 @@ private fun BottomActionItem(
     icon: ImageVector,
     contentDescription: String,
     badgeIcon: ImageVector? = null,
+    badgeText: String? = null,
     enabled: Boolean = true,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
@@ -478,7 +507,30 @@ private fun BottomActionItem(
             contentDescription = contentDescription,
             modifier = Modifier.size(22.dp)
         )
-        if (badgeIcon != null) {
+        if (badgeText != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 8.dp, y = (-5).dp)
+                    .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
+                    .background(
+                        color = MaterialTheme.colorScheme.primary,
+                        shape = CircleShape
+                    )
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = badgeText,
+                    fontSize = 9.sp,
+                    lineHeight = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        } else if (badgeIcon != null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)

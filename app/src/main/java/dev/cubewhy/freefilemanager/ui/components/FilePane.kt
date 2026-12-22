@@ -97,6 +97,7 @@ fun FilePane(
     thumbnailLoader: ThumbnailLoader,
     isActive: Boolean,
     isMultiSelectMode: Boolean,
+    showActiveIndicator: Boolean = true,
     enableContextMenu: Boolean = true,
     enableSwipeSelect: Boolean = true,
     isItemEnabled: (VfsNode) -> Boolean = { true },
@@ -257,25 +258,27 @@ fun FilePane(
                 }
             }
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(2.dp)
-        ) {
-            if (showLoadingUi) {
-                LinearProgressIndicator(
-                    modifier = Modifier.fillMaxSize(),
-                    trackColor = Color.Transparent
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            if (isActive) MaterialTheme.colorScheme.primary
-                            else Color.Transparent
-                        )
-                )
+        if (showLoadingUi || showActiveIndicator) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+            ) {
+                if (showLoadingUi) {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxSize(),
+                        trackColor = Color.Transparent
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                if (isActive) MaterialTheme.colorScheme.primary
+                                else Color.Transparent
+                            )
+                    )
+                }
             }
         }
 

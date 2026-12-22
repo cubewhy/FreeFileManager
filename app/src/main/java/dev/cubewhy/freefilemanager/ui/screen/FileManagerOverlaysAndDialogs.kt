@@ -40,6 +40,7 @@ import dev.cubewhy.freefilemanager.ui.components.UpdateAvailableDialog
 import dev.cubewhy.freefilemanager.ui.state.ExternalStorageEntry
 import dev.cubewhy.freefilemanager.ui.state.FileDialogState
 import dev.cubewhy.freefilemanager.ui.state.FileManagerViewModel
+import dev.cubewhy.freefilemanager.ui.state.WorkspaceLayoutMode
 import dev.cubewhy.freefilemanager.vfs.ExternalStorageKind
 import dev.cubewhy.freefilemanager.vfs.ExternalStorageMonitor
 import dev.cubewhy.freefilemanager.vfs.VfsUri
@@ -175,6 +176,7 @@ internal fun FileManagerOverlays(
                 compressionThreads = uiState.compressionThreads,
                 maxCompressionThreads = uiState.maxCompressionThreads,
                 knownSshHosts = knownSshHosts,
+                layoutMode = uiState.layoutMode,
                 onRemoveKnownSshHost = { viewModel.removeKnownSshHost(it) },
                 onClearKnownSshHosts = { viewModel.clearKnownSshHosts() },
                 onMessage = { viewModel.emitMessage(it) },
@@ -189,6 +191,7 @@ internal fun FileManagerOverlays(
                 onToggleMultithreadedCompression = { viewModel.setMultithreadedCompression(it) },
                 onSetCompressionThreads = { viewModel.setCompressionThreads(it) },
                 onSelectBackButtonBehavior = { viewModel.setBackButtonBehavior(it) },
+                onSelectLayoutMode = { viewModel.setWorkspaceLayoutMode(it) },
                 onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
                 onBack = { viewModel.closeSettings() }
             )
@@ -272,25 +275,29 @@ internal fun FileManagerContextSheet(viewModel: FileManagerViewModel) {
     val uiState by viewModel.uiState.collectAsState()
 
     uiState.contextSheet?.let { sheet ->
+        val isTabbed = uiState.layoutMode == WorkspaceLayoutMode.TABBED
         val isBookmarked = uiState.bookmarks.any { it.uri == sheet.node.uri }
         val oppositePane = sheet.pane.opposite()
-        val oppositeSupportsSymlink =
-            viewModel.vfsManager.supportsSymlinks(uiState.paneState(oppositePane).uri)
+        val oppositeSupportsSymlink = !isTabbed &&
+                viewModel.vfsManager.supportsSymlinks(uiState.paneState(oppositePane).uri)
         val currentSupportsSymlink =
             viewModel.vfsManager.supportsSymlinks(uiState.paneState(sheet.pane).uri)
         val canCreateSymlink = sheet.node.uri.scheme == VfsUri.SCHEME_LOCAL &&
                 (oppositeSupportsSymlink || currentSupportsSymlink)
         val dialogPane = if (oppositeSupportsSymlink) oppositePane else sheet.pane
 
+
         FileContextBottomSheet(
             pane = sheet.pane,
+            layoutMode = uiState.layoutMode,
             node = sheet.node,
             canChangePermissions = viewModel.vfsManager.supportsChmod(sheet.node.uri),
             canCreateSymlink = canCreateSymlink,
+            canOpenInNewTab = isTabbed && viewModel.canOpenInNewTab(sheet.node),
             isBookmarked = isBookmarked,
             onDismiss = { viewModel.dismissContextSheet() },
-            onCopy = { viewModel.copyToOppositePane(sheet.pane, listOf(sheet.node)) },
-            onMove = { viewModel.moveToOppositePane(sheet.pane, listOf(sheet.node)) },
+            onCopy = { viewModel.copyAction(sheet.pane, listOf(sheet.node)) },
+            onMove = { viewModel.moveAction(sheet.pane, listOf(sheet.node)) },
             onRename = {
                 viewModel.openDialog(FileDialogState.Rename(sheet.pane, sheet.node))
             },
@@ -327,7 +334,8 @@ internal fun FileManagerContextSheet(viewModel: FileManagerViewModel) {
                         initialLinkName = sheet.node.name
                     )
                 )
-            }
+            },
+            onOpenInNewTab = { viewModel.openInNewTab(sheet.node) },
         )
     }
 }

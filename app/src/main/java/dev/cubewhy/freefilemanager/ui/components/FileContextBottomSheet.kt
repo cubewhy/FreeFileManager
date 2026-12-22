@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -57,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.cubewhy.freefilemanager.R
 import dev.cubewhy.freefilemanager.ui.state.PaneSide
+import dev.cubewhy.freefilemanager.ui.state.WorkspaceLayoutMode
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -70,6 +72,8 @@ fun FileContextBottomSheet(
     canChangePermissions: Boolean,
     canCreateSymlink: Boolean,
     isBookmarked: Boolean,
+    layoutMode: WorkspaceLayoutMode = WorkspaceLayoutMode.DUAL_PANE,
+    canOpenInNewTab: Boolean = false,
     onDismiss: () -> Unit,
     onCopy: () -> Unit,
     onMove: () -> Unit,
@@ -84,7 +88,8 @@ fun FileContextBottomSheet(
     onChecksum: () -> Unit,
     onGoToTarget: () -> Unit,
     onCreateSymlink: () -> Unit,
-    onCreateSymlinkCustom: () -> Unit
+    onCreateSymlinkCustom: () -> Unit,
+    onOpenInNewTab: (() -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     val maxSheetHeight = with(density) {
@@ -93,20 +98,21 @@ fun FileContextBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scrollState = rememberScrollState()
 
-    val directionIcon = if (pane == PaneSide.LEFT) {
-        Icons.AutoMirrored.Filled.ArrowForward
-    } else {
-        Icons.AutoMirrored.Filled.ArrowBack
+    val isTabbed = layoutMode == WorkspaceLayoutMode.TABBED
+    val directionIcon = when {
+        isTabbed -> null
+        pane == PaneSide.LEFT -> Icons.AutoMirrored.Filled.ArrowForward
+        else -> Icons.AutoMirrored.Filled.ArrowBack
     }
-    val copyLabel = if (pane == PaneSide.LEFT) {
-        stringResource(R.string.action_copy_to_right)
-    } else {
-        stringResource(R.string.action_copy_to_left)
+    val copyLabel = when {
+        isTabbed -> stringResource(R.string.action_copy_to_queue)
+        pane == PaneSide.LEFT -> stringResource(R.string.action_copy_to_right)
+        else -> stringResource(R.string.action_copy_to_left)
     }
-    val moveLabel = if (pane == PaneSide.LEFT) {
-        stringResource(R.string.action_move_to_right)
-    } else {
-        stringResource(R.string.action_move_to_left)
+    val moveLabel = when {
+        isTabbed -> stringResource(R.string.action_move_to_queue)
+        pane == PaneSide.LEFT -> stringResource(R.string.action_move_to_right)
+        else -> stringResource(R.string.action_move_to_left)
     }
 
     ModalBottomSheet(
@@ -214,6 +220,13 @@ fun FileContextBottomSheet(
                 HorizontalDivider()
                 Spacer(modifier = Modifier.height(4.dp))
 
+                if (isTabbed && canOpenInNewTab && onOpenInNewTab != null) {
+                    SheetActionItem(
+                        icon = Icons.Default.Tab,
+                        label = stringResource(R.string.action_open_in_new_tab),
+                        onClick = onOpenInNewTab
+                    )
+                }
                 SheetActionItem(
                     icon = Icons.Default.ContentCopy,
                     trailingIcon = directionIcon,
@@ -265,7 +278,7 @@ fun FileContextBottomSheet(
                         icon = Icons.Default.Link,
                         trailingIcon = directionIcon,
                         label = stringResource(R.string.action_create_symlink),
-                        onClick = onCreateSymlink,
+                        onClick = if (isTabbed) onCreateSymlinkCustom else onCreateSymlink,
                         onLongClick = onCreateSymlinkCustom
                     )
                 }
