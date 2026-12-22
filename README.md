@@ -14,6 +14,8 @@ The file manager, you've already known.
 - Hex editor
 - Built-in image viewer
 - Built-in audio player
+- Built-in video player
+- Text editor with TextMate support
 - Root/Shizuku support
 - Bookmarks
 - External mounts support
