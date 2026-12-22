@@ -1,5 +1,9 @@
 package dev.cubewhy.freefilemanager.ui.components
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -157,12 +161,26 @@ fun PendingQueueBottomSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
+                        .animateContentSize(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        )
                 ) {
                     items(
                         items = flattenedEntries,
                         key = { it.key }
                     ) { entry ->
                         PendingNodeRow(
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = tween(durationMillis = 150),
+                                fadeOutSpec = tween(durationMillis = 150),
+                                placementSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            ),
                             entry = entry,
                             openerRegistry = openerRegistry,
                             thumbnailLoader = thumbnailLoader,
@@ -212,6 +230,7 @@ private fun PendingNodeRow(
     entry: QueuedNodeEntry,
     openerRegistry: FileOpenerRegistry,
     thumbnailLoader: ThumbnailLoader,
+    modifier: Modifier = Modifier,
     onRemove: () -> Unit
 ) {
     val isCopy = entry.type == PendingOpType.COPY
@@ -231,7 +250,7 @@ private fun PendingNodeRow(
     }
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
