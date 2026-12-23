@@ -24,6 +24,7 @@ import dev.cubewhy.freefilemanager.search.SearchRequest
 import dev.cubewhy.freefilemanager.search.VfsSearchEngine
 import dev.cubewhy.freefilemanager.ui.components.DirectoryPickerRoot
 import dev.cubewhy.freefilemanager.ui.state.BackButtonBehavior
+import dev.cubewhy.freefilemanager.ui.state.FileManagerPrefs
 import dev.cubewhy.freefilemanager.ui.state.FileManagerViewModel
 import dev.cubewhy.freefilemanager.ui.state.HighlightRequest
 import dev.cubewhy.freefilemanager.ui.state.PaneState
@@ -89,7 +90,7 @@ class VfsPickerViewModel(application: Application) : AndroidViewModel(applicatio
     private val backButtonBehavior: BackButtonBehavior
         get() {
             val raw = settingsPrefs.getString(
-                FileManagerViewModel.KEY_BACK_BUTTON_BEHAVIOR,
+                FileManagerPrefs.KEY_BACK_BUTTON_BEHAVIOR,
                 BackButtonBehavior.HISTORY_STACK.name
             )
             return runCatching { BackButtonBehavior.valueOf(raw ?: "") }

@@ -1,11 +1,9 @@
 package dev.cubewhy.freefilemanager.ui.state
 
 import android.app.Application
-import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Environment
-import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.cubewhy.freefilemanager.FreeFileManagerApp
@@ -33,19 +31,20 @@ import dev.cubewhy.freefilemanager.search.VfsSearchEngine
 import dev.cubewhy.freefilemanager.server.FileServerManager
 import dev.cubewhy.freefilemanager.server.FileServerService
 import dev.cubewhy.freefilemanager.task.ActiveTaskState
+import dev.cubewhy.freefilemanager.task.ConflictDecision
 import dev.cubewhy.freefilemanager.task.ConflictSession
 import dev.cubewhy.freefilemanager.task.FileTaskManager
 import dev.cubewhy.freefilemanager.ui.components.QuickSheetTab
 import dev.cubewhy.freefilemanager.util.ChecksumAlgorithm
 import dev.cubewhy.freefilemanager.util.ChecksumCalculator
 import dev.cubewhy.freefilemanager.util.ChecksumResult
-import dev.cubewhy.freefilemanager.util.GitHubRelease
 import dev.cubewhy.freefilemanager.util.SharedUriPathResolver
 import dev.cubewhy.freefilemanager.util.SystemFileActions
 import dev.cubewhy.freefilemanager.util.UpdateCheckResult
 import dev.cubewhy.freefilemanager.util.UpdateChecker
 import dev.cubewhy.freefilemanager.util.UriLocateResult
 import dev.cubewhy.freefilemanager.vfs.ArchiveVfsProvider
+import dev.cubewhy.freefilemanager.vfs.AutoBackupPolicy
 import dev.cubewhy.freefilemanager.vfs.Bookmark
 import dev.cubewhy.freefilemanager.vfs.CreatePathCheck
 import dev.cubewhy.freefilemanager.vfs.DetectedExternalStorage
@@ -75,6 +74,9 @@ import dev.cubewhy.freefilemanager.viewer.TextEditorFileOpener
 import dev.cubewhy.freefilemanager.viewer.ThumbnailLoader
 import dev.cubewhy.freefilemanager.viewer.VideoPlayerOpener
 import dev.cubewhy.freefilemanager.viewer.ViewerOpener
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -83,244 +85,10 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-
-enum class PaneSide {
-    LEFT, RIGHT;
-
-    fun opposite(): PaneSide = if (this == LEFT) RIGHT else LEFT
-}
-
-enum class SortMode {
-    NAME_ASC, NAME_DESC, SIZE_DESC, DATE_DESC
-}
-
-data class HighlightRequest(
-    val uris: Set<VfsUri>,
-    val token: Long = System.nanoTime()
-)
-
-data class ScrollPosition(
-    val index: Int = 0,
-    val offset: Int = 0
-)
-
-data class PaneState(
-    val instanceId: Int,
-    val uri: VfsUri,
-    val entriesUri: VfsUri = uri,
-    val entries: List<VfsNode> = emptyList(),
-    val backStack: List<VfsUri> = emptyList(),
-    val forwardStack: List<VfsUri> = emptyList(),
-    val folderCount: Int = 0,
-    val fileCount: Int = 0,
-    val diskUsage: DiskUsage? = null,
-    val isRefreshing: Boolean = false,
-    val isLoading: Boolean = false,
-    val isNavigating: Boolean = false,
-    val selectedUris: Set<VfsUri> = emptySet(),
-    val highlightRequest: HighlightRequest? = null,
-    val initialScroll: ScrollPosition = ScrollPosition(),
-    val error: String? = null
-) {
-    val canGoBack: Boolean get() = backStack.isNotEmpty()
-    val canGoForward: Boolean get() = forwardStack.isNotEmpty()
-}
-
-data class ActiveViewer(
-    val node: VfsNode,
-    val opener: ViewerOpener,
-    val siblings: List<VfsNode> = emptyList()
-)
-
-data class ContextSheetTarget(
-    val pane: PaneSide,
-    val node: VfsNode
-)
-
-sealed interface ExternalStorageEntry {
-    val orderKey: String
-
-    data class Detected(val storage: DetectedExternalStorage) : ExternalStorageEntry {
-        override val orderKey: String get() = "detected:${storage.id}"
-    }
-
-    data class ManualSaf(val storage: MountedStorage) : ExternalStorageEntry {
-        override val orderKey: String get() = "saf:${storage.treeUri}"
-    }
-}
-
-sealed interface FileDialogState {
-    data object None : FileDialogState
-    data class Create(val pane: PaneSide) : FileDialogState
-    data class DeleteConfirm(
-        val pane: PaneSide,
-        val targets: List<VfsNode>,
-        val forcePermanent: Boolean = false
-    ) : FileDialogState
-    data class OpenWith(val pane: PaneSide, val node: VfsNode) : FileDialogState
-    data class Compress(val pane: PaneSide, val targets: List<VfsNode>) : FileDialogState
-    data object Sort : FileDialogState
-    data class Chmod(val node: VfsNode) : FileDialogState
-    data class GoToPath(val pane: PaneSide, val initialPath: String) : FileDialogState
-    data class Rename(val pane: PaneSide, val node: VfsNode) : FileDialogState
-    data class CreateSymlink(
-        val pane: PaneSide,
-        val initialTargetPath: String = "",
-        val initialLinkName: String = ""
-    ) : FileDialogState
-
-    data class RemoteStorageEditor(val editing: RemoteStorageConfig? = null) : FileDialogState
-    data class Checksum(val node: VfsNode) : FileDialogState
-    data class ExtractArchive(
-        val pane: PaneSide,
-        val archiveRootUri: VfsUri,
-        val initialDestUri: VfsUri
-    ) : FileDialogState
-}
-
-data class PendingAppUpdate(
-    val currentVersion: String,
-    val release: GitHubRelease
-)
-
-enum class BackButtonBehavior {
-    HISTORY_STACK,
-    PARENT_DIRECTORY
-}
-
-data class FileManagerUiState(
-    val layoutMode: WorkspaceLayoutMode = WorkspaceLayoutMode.DUAL_PANE,
-    val activePane: PaneSide = PaneSide.LEFT,
-    val leftPane: PaneState,
-    val rightPane: PaneState,
-    val tabs: List<PaneState> = emptyList(),
-    val activeTabId: Int = -1,
-    val pendingQueue: PendingQueueState = PendingQueueState(),
-    val showPendingQueueSheet: Boolean = false,
-    val leftHomeUri: VfsUri,
-    val rightHomeUri: VfsUri,
-    val sortMode: SortMode = SortMode.NAME_ASC,
-    val showHidden: Boolean = false,
-    val isMultiSelectMode: Boolean = false,
-    val isFilterVisible: Boolean = false,
-    val filterQuery: String = "",
-    val backendMode: BackendMode = BackendMode.NO_ROOT,
-    val backendAvailability: Map<BackendMode, Boolean> = emptyMap(),
-    val bookmarks: List<Bookmark> = emptyList(),
-    val backButtonBehavior: BackButtonBehavior = BackButtonBehavior.HISTORY_STACK,
-    val contextSheet: ContextSheetTarget? = null,
-    val dialog: FileDialogState = FileDialogState.None,
-    val activeViewer: ActiveViewer? = null,
-    val showSettings: Boolean = false,
-    val showSearch: Boolean = false,
-    val searchHistory: List<String> = emptyList(),
-    val searchProgress: SearchProgressState = SearchProgressState(),
-    val editorThemeSettings: EditorThemeSettings = EditorThemeSettings(),
-    val mountedStorages: List<MountedStorage> = emptyList(),
-    val partitionUsages: Map<VfsUri, DiskUsage> = emptyMap(),
-    val navigationHistory: List<VfsUri> = emptyList(),
-    val showQuickSheet: Boolean = false,
-    val quickSheetInitialTab: QuickSheetTab = QuickSheetTab.HISTORY,
-    val quickSheetPreselectedBookmark: VfsUri? = null,
-    val lastQuickSheetTab: QuickSheetTab = QuickSheetTab.HISTORY,
-    val detectedExternalStorages: List<DetectedExternalStorage> = emptyList(),
-    val externalStorageOrder: List<String> = emptyList(),
-    val remoteStorages: List<RemoteStorageConfig> = emptyList(),
-    val calculateChecksumRemotely: Boolean = true,
-    val autoCheckUpdates: Boolean = true,
-    val isCheckingUpdate: Boolean = false,
-    val pendingUpdate: PendingAppUpdate? = null,
-    val showServer: Boolean = false,
-    val customSuPath: String = "",
-    val autoBackupOnSave: Boolean = false,
-    val autoBackupOnRemote: Boolean = false,
-    val remoteSearchEnabled: Boolean = true,
-    val multithreadedCompression: Boolean = true,
-    val maxCompressionThreads: Int = ArchiveUtils.maxWorkerCount(),
-    val compressionThreads: Int = ArchiveUtils.defaultWorkerCount(),
-    val trashEnabled: Boolean = false,
-    val showTrash: Boolean = false,
-    val trashEntries: List<TrashEntry> = emptyList(),
-    val isTrashLoading: Boolean = false,
-) {
-    val orderedExternalStorages: List<ExternalStorageEntry>
-        get() {
-            val manualOnlySafMounts = mountedStorages.filterNot { mount ->
-                detectedExternalStorages.any { detected ->
-                    ExternalStorageMonitor.isSafMountForVolumeRoot(detected, mount)
-                }
-            }
-            val entries: List<ExternalStorageEntry> =
-                detectedExternalStorages.map { ExternalStorageEntry.Detected(it) } +
-                        manualOnlySafMounts.map { ExternalStorageEntry.ManualSaf(it) }
-            if (externalStorageOrder.isEmpty()) return entries
-            val rankMap = externalStorageOrder.withIndex().associate { it.value to it.index }
-            return entries.withIndex()
-                .sortedWith(
-                    compareBy<IndexedValue<ExternalStorageEntry>> {
-                        rankMap[it.value.orderKey] ?: Int.MAX_VALUE
-                    }.thenBy { it.index }
-                )
-                .map { it.value }
-        }
-
-    val activeTabState: PaneState?
-        get() = tabs.firstOrNull { it.instanceId == activeTabId } ?: tabs.firstOrNull()
-
-    fun paneStateById(instanceId: Int): PaneState? = when {
-        leftPane.instanceId == instanceId -> leftPane
-        rightPane.instanceId == instanceId -> rightPane
-        else -> tabs.firstOrNull { it.instanceId == instanceId }
-    }
-
-    fun paneState(side: PaneSide): PaneState {
-        if (layoutMode == WorkspaceLayoutMode.TABBED) {
-            return activeTabState ?: leftPane
-        }
-        return if (side == PaneSide.LEFT) leftPane else rightPane
-    }
-
-    val activePaneState: PaneState get() = paneState(activePane)
-
-    fun homeUri(side: PaneSide): VfsUri {
-        if (layoutMode == WorkspaceLayoutMode.TABBED) return leftHomeUri
-        return if (side == PaneSide.LEFT) leftHomeUri else rightHomeUri
-    }
-
-    val activeHomeUri: VfsUri get() = homeUri(activePane)
-
-    fun replacePane(updated: PaneState): FileManagerUiState = when {
-        leftPane.instanceId == updated.instanceId -> copy(leftPane = updated)
-        rightPane.instanceId == updated.instanceId -> copy(rightPane = updated)
-        tabs.any { it.instanceId == updated.instanceId } -> copy(
-            tabs = tabs.map { if (it.instanceId == updated.instanceId) updated else it }
-        )
-
-        else -> this
-    }
-
-    fun displayedPaneState(side: PaneSide): PaneState {
-        val raw = paneState(side)
-        if (!isFilterVisible || filterQuery.isBlank()) return raw
-        if (layoutMode == WorkspaceLayoutMode.DUAL_PANE && side != activePane) return raw
-        val q = filterQuery.trim()
-        return raw.copy(
-            entries = raw.entries.filter {
-                it.isParentEntry || it.name.contains(q, ignoreCase = true)
-            }
-        )
-    }
-
-    fun displayedTabState(tab: PaneState): PaneState {
-        if (!isFilterVisible || filterQuery.isBlank() || tab.instanceId != activeTabId) return tab
-        val q = filterQuery.trim()
-        return tab.copy(
-            entries = tab.entries.filter {
-                it.isParentEntry || it.name.contains(q, ignoreCase = true)
-            }
-        )
-    }
-}
+import java.io.File
+import java.io.IOException
+import java.util.Collections
+import java.util.regex.PatternSyntaxException
 
 class FileManagerViewModel(application: Application) : AndroidViewModel(application) {
     private val container = FreeFileManagerApp.container(application)
@@ -351,8 +119,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         openerRegistry = fileOpenerRegistry
     )
 
-    private val bookmarkPrefs =
-        application.getSharedPreferences("ffm_bookmarks", Context.MODE_PRIVATE)
+    private val prefs = FileManagerPrefs(application)
 
     val taskState: StateFlow<ActiveTaskState?> = FileTaskManager.taskState
 
@@ -364,19 +131,17 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     private val searchEngine = VfsSearchEngine(vfsManager)
     private val searchHistoryStore = SearchHistoryStore(application)
-    private val settingsPrefs =
-        application.getSharedPreferences("ffm_settings", Context.MODE_PRIVATE)
-    private var searchJob: kotlinx.coroutines.Job? = null
+    private var searchJob: Job? = null
 
-    private val refreshJobs = mutableMapOf<Int, kotlinx.coroutines.Job>()
+    private val refreshJobs = mutableMapOf<Int, Job>()
     private val refreshTokens = mutableMapOf<Int, Long>()
     private val scrollPositions = mutableMapOf<Int, LinkedHashMap<VfsUri, ScrollPosition>>()
     private var nextTabInstanceId = 2
 
     init {
-        val autoBackupOnSave = settingsPrefs.getBoolean(KEY_AUTO_BACKUP_ON_SAVE, false)
-        val autoBackupOnRemote = settingsPrefs.getBoolean(KEY_AUTO_BACKUP_ON_REMOTE, false)
-        vfsManager.autoBackupPolicy = dev.cubewhy.freefilemanager.vfs.AutoBackupPolicy(
+        val autoBackupOnSave = prefs.autoBackupOnSave
+        val autoBackupOnRemote = prefs.autoBackupOnRemote
+        vfsManager.autoBackupPolicy = AutoBackupPolicy(
             enabled = autoBackupOnSave,
             includeRemote = autoBackupOnRemote
         )
@@ -401,15 +166,13 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 isShizukuAvailable = { _uiState.value.backendAvailability[BackendMode.SHIZUKU] == true },
                 onOpenAsArchive = { apkNode ->
                     closeViewer()
-                    if (_uiState.value.showSearch) {
-                        closeSearch()
-                    }
+                    if (_uiState.value.showSearch) closeSearch()
                     navigate(_uiState.value.activePane, VfsUri.archive(apkNode.uri))
                 }
             )
         )
 
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO) {
             ExternalArchiveResolver.cleanupStaleCache(application.cacheDir)
             SharedUriPathResolver.cleanupTempDir(application.cacheDir)
         }
@@ -418,35 +181,17 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         val downloadDir = Environment.getExternalStoragePublicDirectory(
             Environment.DIRECTORY_DOWNLOADS
         ).absolutePath
-        val savedLeftHome = loadHomeUri(PaneSide.LEFT, VfsUri.local(storageRoot))
-        val savedRightHome = loadHomeUri(PaneSide.RIGHT, VfsUri.local(downloadDir))
+        val savedLeftHome = prefs.loadHomeUri(PaneSide.LEFT, VfsUri.local(storageRoot))
+        val savedRightHome = prefs.loadHomeUri(PaneSide.RIGHT, VfsUri.local(downloadDir))
 
-        initDefaultBookmarks()
-
-        val savedBackBehavior = settingsPrefs.getString(
-            KEY_BACK_BUTTON_BEHAVIOR,
-            BackButtonBehavior.HISTORY_STACK.name
-        ).let { raw ->
-            runCatching { BackButtonBehavior.valueOf(raw ?: "") }
-                .getOrDefault(BackButtonBehavior.HISTORY_STACK)
-        }
+        prefs.initDefaultBookmarks()
 
         val maxThreads = ArchiveUtils.maxWorkerCount()
-        val savedThreads = settingsPrefs.getInt(KEY_COMPRESSION_THREADS, maxThreads)
-            .coerceIn(if (maxThreads >= 2) 2 else 1, maxThreads)
-
-        val savedLayoutMode = settingsPrefs.getString(
-            KEY_WORKSPACE_LAYOUT_MODE,
-            WorkspaceLayoutMode.DUAL_PANE.name
-        ).let { raw ->
-            runCatching { WorkspaceLayoutMode.valueOf(raw ?: "") }
-                .getOrDefault(WorkspaceLayoutMode.DUAL_PANE)
-        }
         val initialTab = PaneState(uri = savedLeftHome, instanceId = nextTabInstanceId++)
 
         _uiState = MutableStateFlow(
             FileManagerUiState(
-                layoutMode = savedLayoutMode,
+                layoutMode = prefs.workspaceLayoutMode,
                 leftPane = PaneState(uri = savedLeftHome, instanceId = 0),
                 rightPane = PaneState(uri = savedRightHome, instanceId = 1),
                 tabs = listOf(initialTab),
@@ -454,27 +199,26 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 leftHomeUri = savedLeftHome,
                 rightHomeUri = savedRightHome,
                 backendMode = backendManager.currentMode,
-                bookmarks = loadBookmarks(),
-                editorThemeSettings = loadEditorThemeSettings(),
-                backButtonBehavior = savedBackBehavior,
+                bookmarks = prefs.loadBookmarks(),
+                editorThemeSettings = prefs.loadEditorThemeSettings(),
+                backButtonBehavior = prefs.backButtonBehavior,
                 mountedStorages = mountedStorageStore.load(),
-                externalStorageOrder = loadExternalStorageOrder(),
+                externalStorageOrder = prefs.loadExternalStorageOrder(),
                 searchHistory = searchHistoryStore.load(),
-                navigationHistory = loadNavigationHistory(),
+                navigationHistory = prefs.loadNavigationHistory(),
                 remoteStorages = remoteStorageStore.load(),
-                calculateChecksumRemotely = settingsPrefs.getBoolean(KEY_REMOTE_CHECKSUM, true),
-                autoCheckUpdates = settingsPrefs.getBoolean(KEY_AUTO_CHECK_UPDATES, true),
+                calculateChecksumRemotely = prefs.calculateChecksumRemotely,
+                autoCheckUpdates = prefs.autoCheckUpdates,
                 customSuPath = backendManager.customSuPath,
                 autoBackupOnSave = autoBackupOnSave,
                 autoBackupOnRemote = autoBackupOnRemote,
-                remoteSearchEnabled = settingsPrefs.getBoolean(KEY_REMOTE_SEARCH, true),
-                multithreadedCompression = settingsPrefs.getBoolean(
-                    KEY_MULTITHREADED_COMPRESSION,
-                    true
-                ),
+                remoteSearchEnabled = prefs.remoteSearchEnabled,
+                multithreadedCompression = prefs.multithreadedCompression,
                 maxCompressionThreads = maxThreads,
-                compressionThreads = savedThreads,
-                trashEnabled = settingsPrefs.getBoolean(KEY_TRASH_ENABLED, false),
+                compressionThreads = prefs.compressionThreads,
+                trashEnabled = prefs.trashEnabled,
+                quickSheetInitialTab = prefs.quickSheetTab,
+                lastQuickSheetTab = prefs.quickSheetTab
             )
         )
         uiState = _uiState.asStateFlow()
@@ -483,11 +227,9 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             refreshExternalStorages(notifyChanges = true)
         }
         refreshExternalStorages(notifyChanges = false)
-
         pruneDeadExternalStorages()
         refreshBackendAvailability()
         refreshAll()
-
         refreshDrawerDiskUsages()
 
         if (_uiState.value.autoCheckUpdates) {
@@ -495,32 +237,60 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    // --- Editor ---
+    // --- Task & Progress Helpers ---
 
-    private fun loadEditorThemeSettings(): EditorThemeSettings {
-        val mode = settingsPrefs.getString(KEY_EDITOR_THEME_MODE, EditorThemeMode.FOLLOW_SYSTEM.name)
-            .let { raw ->
-                runCatching { EditorThemeMode.valueOf(raw ?: "") }
-                    .getOrDefault(EditorThemeMode.FOLLOW_SYSTEM)
-            }
-        return EditorThemeSettings(
-            mode = mode,
-            lightThemeId = settingsPrefs.getString(KEY_EDITOR_THEME_LIGHT, "").orEmpty(),
-            darkThemeId = settingsPrefs.getString(KEY_EDITOR_THEME_DARK, "").orEmpty(),
-            fixedThemeId = settingsPrefs.getString(KEY_EDITOR_THEME_FIXED, "").orEmpty(),
-            followAppBackground = settingsPrefs.getBoolean(KEY_EDITOR_THEME_FOLLOW_APP_BG, false)
+    private fun byteProgressReporter(
+        totalBytes: Long,
+        totalItems: Int,
+        report: (OperationProgress) -> Unit,
+        completedItemsProvider: () -> Int
+    ): (String, Long) -> Unit {
+        var doneBytes = 0L
+        return { name, delta ->
+            doneBytes += delta
+            report(
+                OperationProgress(
+                    currentItem = name,
+                    completedBytes = doneBytes,
+                    totalBytes = totalBytes,
+                    completedItems = completedItemsProvider(),
+                    totalItems = totalItems
+                )
+            )
+        }
+    }
+
+    private fun launchFileTask(
+        titleRes: Int,
+        refreshAllOnFailure: Boolean = true,
+        refreshTrashOnFailure: Boolean = false,
+        onComplete: () -> Unit,
+        block: suspend ((OperationProgress) -> Unit) -> Unit
+    ) {
+        val app = getApplication<Application>()
+        FileTaskManager.launchTask(
+            context = app,
+            title = app.getString(titleRes),
+            onComplete = onComplete,
+            onError = { err ->
+                if (refreshAllOnFailure) refreshAll(showSpinner = false)
+                if (refreshTrashOnFailure) refreshTrash()
+                emitMessage(err.message ?: "Error")
+            },
+            onCancelled = {
+                if (refreshAllOnFailure) refreshAll(showSpinner = false)
+                if (refreshTrashOnFailure) refreshTrash()
+                emitString(R.string.task_cancelled)
+            },
+            block = block
         )
     }
 
+    // --- Editor ---
+
     private fun updateEditorThemeSettings(transform: (EditorThemeSettings) -> EditorThemeSettings) {
         val updated = transform(_uiState.value.editorThemeSettings)
-        settingsPrefs.edit {
-            putString(KEY_EDITOR_THEME_MODE, updated.mode.name)
-            putString(KEY_EDITOR_THEME_LIGHT, updated.lightThemeId)
-            putString(KEY_EDITOR_THEME_DARK, updated.darkThemeId)
-            putString(KEY_EDITOR_THEME_FIXED, updated.fixedThemeId)
-            putBoolean(KEY_EDITOR_THEME_FOLLOW_APP_BG, updated.followAppBackground)
-        }
+        prefs.saveEditorThemeSettings(updated)
         _uiState.update { it.copy(editorThemeSettings = updated) }
     }
 
@@ -543,7 +313,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun setWorkspaceLayoutMode(mode: WorkspaceLayoutMode) {
         if (_uiState.value.layoutMode == mode) return
-        settingsPrefs.edit { putString(KEY_WORKSPACE_LAYOUT_MODE, mode.name) }
+        prefs.workspaceLayoutMode = mode
 
         val refreshIds = mutableListOf<Int>()
         _uiState.update { state ->
@@ -584,9 +354,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 val targetActiveId = nextTabs.firstOrNull {
                     it.instanceId == cleared.activeTabId
                 }?.instanceId ?: when (cleared.activePane) {
-                    PaneSide.RIGHT -> nextTabs.getOrNull(1)?.instanceId
-                        ?: nextTabs.first().instanceId
-
+                    PaneSide.RIGHT -> nextTabs.getOrNull(1)?.instanceId ?: nextTabs.first().instanceId
                     PaneSide.LEFT -> nextTabs.first().instanceId
                 }
                 refreshIds.add(targetActiveId)
@@ -706,13 +474,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun saveScrollPositionForId(instanceId: Int, uri: VfsUri, index: Int, offset: Int) {
-        val cache = scrollPositions.getOrPut(instanceId) {
-            object : LinkedHashMap<VfsUri, ScrollPosition>(64, 0.75f, true) {
-                override fun removeEldestEntry(
-                    eldest: MutableMap.MutableEntry<VfsUri, ScrollPosition>?
-                ): Boolean = size > 200
-            }
-        }
+        val cache = scrollPositions.getOrPut(instanceId) { createScrollPositionCache() }
         cache[uri] = ScrollPosition(index = index, offset = offset)
     }
 
@@ -747,13 +509,15 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     private fun copyScrollHistory(fromInstanceId: Int, toInstanceId: Int) {
         val source = scrollPositions[fromInstanceId] ?: return
-        scrollPositions[toInstanceId] =
-            object : LinkedHashMap<VfsUri, ScrollPosition>(64, 0.75f, true) {
-                override fun removeEldestEntry(
-                    eldest: MutableMap.MutableEntry<VfsUri, ScrollPosition>?
-                ): Boolean = size > 200
-            }.apply { putAll(source) }
+        scrollPositions[toInstanceId] = createScrollPositionCache().apply { putAll(source) }
     }
+
+    private fun createScrollPositionCache(): LinkedHashMap<VfsUri, ScrollPosition> =
+        object : LinkedHashMap<VfsUri, ScrollPosition>(64, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<VfsUri, ScrollPosition>?
+            ): Boolean = size > 200
+        }
 
     // --- Task Queue (Tabbed Mode) ---
 
@@ -796,22 +560,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             state.copy(pendingQueue = state.pendingQueue.enqueue(type, sourceDir, targets))
         }
         val app = getApplication<Application>()
-        val msgRes = if (type == PendingOpType.COPY) {
-            R.string.msg_queued_copy
-        } else {
-            R.string.msg_queued_move
-        }
+        val msgRes = if (type == PendingOpType.COPY) R.string.msg_queued_copy else R.string.msg_queued_move
         emitMessage(app.getString(msgRes, targets.size))
-    }
-
-    fun removePendingOperation(operationId: Long) {
-        _uiState.update { state ->
-            val nextQueue = state.pendingQueue.remove(operationId)
-            state.copy(
-                pendingQueue = nextQueue,
-                showPendingQueueSheet = !nextQueue.isEmpty && state.showPendingQueueSheet
-            )
-        }
     }
 
     fun clearPendingQueue() {
@@ -862,37 +612,25 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     ) {
         val hasCopy = operations.any { it.type == PendingOpType.COPY }
         val hasMove = operations.any { it.type == PendingOpType.MOVE }
-        val app = getApplication<Application>()
-        val title = when {
-            hasCopy && hasMove -> app.getString(R.string.task_processing_queue)
-            hasMove -> app.getString(R.string.task_moving)
-            else -> app.getString(R.string.task_copying)
+        val titleRes = when {
+            hasCopy && hasMove -> R.string.task_processing_queue
+            hasMove -> R.string.task_moving
+            else -> R.string.task_copying
         }
 
-        val highlightedDestUris = java.util.Collections.synchronizedSet(linkedSetOf<VfsUri>())
+        val highlightedDestUris = Collections.synchronizedSet(linkedSetOf<VfsUri>())
         val affectedDirs = (operations.map { it.sourceDir } + destUri).toSet()
 
-        FileTaskManager.launchTask(
-            context = app,
-            title = title,
+        launchFileTask(
+            titleRes = titleRes,
             onComplete = {
-                if (hasMove) {
-                    textEditorSession.pruneDeletedBuffers()
-                }
+                if (hasMove) textEditorSession.pruneDeletedBuffers()
                 refreshAffectedPanes(
                     affectedDirs = affectedDirs,
                     explicitIds = sourceIdsToRefresh,
                     highlightDestUri = destUri,
                     highlightUris = highlightedDestUris.toSet()
                 )
-            },
-            onError = {
-                refreshAll(showSpinner = false)
-                emitMessage(it.message ?: "Error")
-            },
-            onCancelled = {
-                refreshAll(showSpinner = false)
-                emitString(R.string.task_cancelled)
             }
         ) { report ->
             val beforeSnapshot = runCatching {
@@ -901,46 +639,23 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             val conflictSession = ConflictSession()
             val allNodes = operations.flatMap { it.items }
             val totalBytes = vfsManager.calculateTotalBytes(allNodes)
-            val totalItems = allNodes.size
-            var doneBytes = 0L
             var completedItems = 0
+            val onProgress = byteProgressReporter(totalBytes, allNodes.size, report) { completedItems }
 
             for (op in operations) {
                 for (node in op.items) {
-                    val onProgress: (String, Long) -> Unit = { name, delta ->
-                        doneBytes += delta
-                        report(
-                            OperationProgress(
-                                currentItem = name,
-                                completedBytes = doneBytes,
-                                totalBytes = totalBytes,
-                                completedItems = completedItems,
-                                totalItems = totalItems
-                            )
-                        )
-                    }
                     when (op.type) {
                         PendingOpType.COPY ->
                             vfsManager.copyWithProgress(node, destUri, conflictSession, onProgress)
-
                         PendingOpType.MOVE ->
-                            vfsManager.moveWithProgress(
-                                node,
-                                destUri,
-                                conflictSession,
-                                onProgress = onProgress
-                            )
+                            vfsManager.moveWithProgress(node, destUri, conflictSession, onProgress = onProgress)
                     }
                     completedItems++
                 }
             }
 
             val allFromDifferentDir = operations.all { it.sourceDir != destUri }
-            val syntheticSource = if (allFromDifferentDir) {
-                operations.first().sourceDir
-            } else {
-                destUri
-            }
+            val syntheticSource = if (allFromDifferentDir) operations.first().sourceDir else destUri
             highlightedDestUris.addAll(
                 detectChangedDestUris(destUri, syntheticSource, allNodes, beforeSnapshot)
             )
@@ -950,7 +665,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     // --- Settings ---
 
     fun setMultithreadedCompression(enabled: Boolean) {
-        settingsPrefs.edit { putBoolean(KEY_MULTITHREADED_COMPRESSION, enabled) }
+        prefs.multithreadedCompression = enabled
         _uiState.update { it.copy(multithreadedCompression = enabled) }
     }
 
@@ -958,12 +673,12 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         val maxThreads = _uiState.value.maxCompressionThreads
         val minThreads = if (maxThreads >= 2) 2 else 1
         val clamped = threads.coerceIn(minThreads, maxThreads)
-        settingsPrefs.edit { putInt(KEY_COMPRESSION_THREADS, clamped) }
+        prefs.compressionThreads = clamped
         _uiState.update { it.copy(compressionThreads = clamped) }
     }
 
     fun setRemoteSearchEnabled(enabled: Boolean) {
-        settingsPrefs.edit { putBoolean(KEY_REMOTE_SEARCH, enabled) }
+        prefs.remoteSearchEnabled = enabled
         remoteVfsProvider.remoteSearchEnabled = enabled
         _uiState.update { it.copy(remoteSearchEnabled = enabled) }
     }
@@ -1011,7 +726,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun setBackButtonBehavior(behavior: BackButtonBehavior) {
-        settingsPrefs.edit { putString(KEY_BACK_BUTTON_BEHAVIOR, behavior.name) }
+        prefs.backButtonBehavior = behavior
         _uiState.update { it.copy(backButtonBehavior = behavior) }
     }
 
@@ -1038,13 +753,13 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun setAutoBackupOnSave(enabled: Boolean) {
-        settingsPrefs.edit { putBoolean(KEY_AUTO_BACKUP_ON_SAVE, enabled) }
+        prefs.autoBackupOnSave = enabled
         _uiState.update { it.copy(autoBackupOnSave = enabled) }
         vfsManager.autoBackupPolicy = vfsManager.autoBackupPolicy.copy(enabled = enabled)
     }
 
     fun setAutoBackupOnRemote(enabled: Boolean) {
-        settingsPrefs.edit { putBoolean(KEY_AUTO_BACKUP_ON_REMOTE, enabled) }
+        prefs.autoBackupOnRemote = enabled
         _uiState.update { it.copy(autoBackupOnRemote = enabled) }
         vfsManager.autoBackupPolicy = vfsManager.autoBackupPolicy.copy(includeRemote = enabled)
     }
@@ -1068,7 +783,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun setAutoCheckUpdates(enabled: Boolean) {
-        settingsPrefs.edit { putBoolean(KEY_AUTO_CHECK_UPDATES, enabled) }
+        prefs.autoCheckUpdates = enabled
         _uiState.update { it.copy(autoCheckUpdates = enabled) }
     }
 
@@ -1082,8 +797,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
             when (result) {
                 is UpdateCheckResult.UpdateAvailable -> {
-                    val ignoredTag = settingsPrefs.getString(KEY_IGNORED_UPDATE_TAG, null)
-                    if (manual || result.release.tagName != ignoredTag) {
+                    if (manual || result.release.tagName != prefs.ignoredUpdateTag) {
                         _uiState.update {
                             it.copy(
                                 pendingUpdate = PendingAppUpdate(
@@ -1094,13 +808,9 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                         }
                     }
                 }
-
                 is UpdateCheckResult.UpToDate -> {
-                    if (manual) {
-                        emitString(R.string.update_msg_up_to_date)
-                    }
+                    if (manual) emitString(R.string.update_msg_up_to_date)
                 }
-
                 is UpdateCheckResult.Failed -> {
                     if (manual) {
                         val app = getApplication<Application>()
@@ -1116,13 +826,13 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun ignoreUpdateVersion(tagName: String) {
-        settingsPrefs.edit { putString(KEY_IGNORED_UPDATE_TAG, tagName) }
+        prefs.ignoredUpdateTag = tagName
         _uiState.update { it.copy(pendingUpdate = null) }
     }
 
     fun reorderBookmarks(reordered: List<Bookmark>) {
         if (reordered == _uiState.value.bookmarks) return
-        saveBookmarks(reordered)
+        prefs.saveBookmarks(reordered)
         _uiState.update { it.copy(bookmarks = reordered) }
     }
 
@@ -1130,7 +840,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         val orderedIds = reordered.map { it.id }
         if (orderedIds == _uiState.value.remoteStorages.map { it.id }) return
         _uiState.update { it.copy(remoteStorages = reordered) }
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO) {
             val persisted = remoteStorageStore.reorder(orderedIds)
             _uiState.update { it.copy(remoteStorages = persisted) }
         }
@@ -1144,9 +854,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             var activeIdx = 0
             for (key in existingOrder) {
                 if (key in activeKeySet) {
-                    if (activeIdx < activeKeys.size) {
-                        add(activeKeys[activeIdx++])
-                    }
+                    if (activeIdx < activeKeys.size) add(activeKeys[activeIdx++])
                 } else if (key.startsWith("detected:")) {
                     add(key)
                 }
@@ -1157,7 +865,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }.distinct()
 
         if (mergedOrder == existingOrder) return
-        saveExternalStorageOrder(mergedOrder)
+        prefs.saveExternalStorageOrder(mergedOrder)
 
         val manualSafUris = reordered
             .filterIsInstance<ExternalStorageEntry.ManualSaf>()
@@ -1188,28 +896,14 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
 
         if (manualSafUris.isNotEmpty()) {
-            viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            viewModelScope.launch(Dispatchers.IO) {
                 mountedStorageStore.reorder(reorderedMounts.map { it.treeUri })
             }
         }
     }
 
-    private fun loadExternalStorageOrder(): List<String> {
-        val raw = settingsPrefs.getString(KEY_EXTERNAL_STORAGE_ORDER, null) ?: return emptyList()
-        return runCatching {
-            val arr = org.json.JSONArray(raw)
-            List(arr.length()) { idx -> arr.getString(idx) }.filter { it.isNotEmpty() }
-        }.getOrDefault(emptyList())
-    }
-
-    private fun saveExternalStorageOrder(keys: List<String>) {
-        val arr = org.json.JSONArray()
-        keys.forEach { arr.put(it) }
-        settingsPrefs.edit { putString(KEY_EXTERNAL_STORAGE_ORDER, arr.toString()) }
-    }
-
     fun setCalculateChecksumRemotely(enabled: Boolean) {
-        settingsPrefs.edit { putBoolean(KEY_REMOTE_CHECKSUM, enabled) }
+        prefs.calculateChecksumRemotely = enabled
         _uiState.update { it.copy(calculateChecksumRemotely = enabled) }
     }
 
@@ -1217,118 +911,23 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         node: VfsNode,
         algorithm: ChecksumAlgorithm,
         onProgress: (bytesRead: Long, totalBytes: Long) -> Unit
-    ): ChecksumResult {
-        return ChecksumCalculator.calculate(
-            vfsManager = vfsManager,
-            node = node,
-            algorithm = algorithm,
-            preferRemote = _uiState.value.calculateChecksumRemotely,
-            onProgress = onProgress
-        )
-    }
+    ): ChecksumResult = ChecksumCalculator.calculate(
+        vfsManager = vfsManager,
+        node = node,
+        algorithm = algorithm,
+        preferRemote = _uiState.value.calculateChecksumRemotely,
+        onProgress = onProgress
+    )
 
     // --- Intents & External Openers ---
 
-    fun handleIntent(intent: Intent?) {
-        if (intent == null) return
-        if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
-
-        when (intent.action) {
-            FileServerService.ACTION_OPEN_SERVER -> {
-                intent.action = null
-                openServerFromNotification()
-            }
-
-            Intent.ACTION_SEND,
-            Intent.ACTION_SEND_MULTIPLE -> {
-                val sharedUri = extractSharedUri(intent)
-                intent.action = null
-                intent.removeExtra(Intent.EXTRA_STREAM)
-                intent.clipData = null
-                if (sharedUri != null) {
-                    locateSharedUri(sharedUri)
-                }
-            }
-
-            Intent.ACTION_VIEW -> {
-                handleViewIntent(intent)
-            }
-        }
-    }
-
-    private fun extractSharedUri(intent: Intent): android.net.Uri? {
-        return when (intent.action) {
-            Intent.ACTION_SEND -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    intent.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
-                } ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
-            }
-
-            Intent.ACTION_SEND_MULTIPLE -> {
-                val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    intent.getParcelableArrayListExtra(
-                        Intent.EXTRA_STREAM,
-                        android.net.Uri::class.java
-                    )
-                } else {
-                    @Suppress("DEPRECATION")
-                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
-                }
-                list?.firstOrNull()
-                    ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
-            }
-
-            else -> null
-        }
-    }
-
-    fun handleViewIntent(intent: Intent?) {
-        if (intent == null) return
-        if (intent.action != Intent.ACTION_VIEW) return
-        if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
-        val dataUri = intent.data ?: return
-        val componentClass = intent.component?.className.orEmpty()
-
-        when {
-            componentClass.endsWith(".LocateInFfmAlias") -> {
-                locateSharedUri(dataUri)
-                return
-            }
-
-            componentClass.endsWith(".TextViewerAlias") -> {
-                openExternalFileWith(dataUri, TextEditorOpener)
-                return
-            }
-
-            componentClass.endsWith(".ImageViewerAlias") -> {
-                openExternalFileWith(dataUri, ImageViewerOpener)
-                return
-            }
-
-            componentClass.endsWith(".AudioPlayerAlias") -> {
-                openExternalFileWith(dataUri, AudioPlayerOpener)
-                return
-            }
-
-            componentClass.endsWith(".VideoPlayerAlias") -> {
-                openExternalFileWith(dataUri, VideoPlayerOpener)
-                return
-            }
-        }
-
-        val mimeHint = intent.type
+    private fun prepareExternalNavigation(targetSide: PaneSide = PaneSide.RIGHT): Pair<Boolean, Int> {
         val isTabbed = _uiState.value.layoutMode == WorkspaceLayoutMode.TABBED
-        val targetSide = PaneSide.RIGHT
         val targetId = _uiState.value.paneState(targetSide).instanceId
-
         if (!isTabbed) {
             refreshJobs.remove(targetId)?.cancel()
             refreshTokens[targetId] = (refreshTokens[targetId] ?: 0L) + 1L
         }
-
         textEditorSession.hideTemporarily()
         _uiState.update {
             it.copy(
@@ -1344,10 +943,100 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             )
         }
         if (!isTabbed) {
-            updatePaneById(targetId) {
-                it.copy(isLoading = true, isNavigating = true, error = null)
-            }
+            updatePaneById(targetId) { it.copy(isLoading = true, isNavigating = true, error = null) }
         }
+        return isTabbed to targetId
+    }
+
+    private fun clearExternalNavigationLoading(isTabbed: Boolean, targetId: Int) {
+        if (isTabbed) return
+        updatePaneById(targetId) { it.copy(isLoading = false, isNavigating = false) }
+        if (_uiState.value.paneStateById(targetId)?.entries.isNullOrEmpty()) {
+            refreshPaneById(targetId, showSpinner = false)
+        }
+    }
+
+    private fun openUriInWorkspace(
+        targetSide: PaneSide,
+        uri: VfsUri,
+        highlightUri: VfsUri? = null
+    ) {
+        if (_uiState.value.layoutMode == WorkspaceLayoutMode.TABBED) {
+            addTab(uri = uri, activate = true, highlightUri = highlightUri)
+        } else {
+            navigate(targetSide, uri, recordHistory = true, highlightUri = highlightUri)
+        }
+    }
+
+    private fun UriLocateResult.fallbackDisplayName(): String? = when (this) {
+        is UriLocateResult.Located -> null
+        is UriLocateResult.AccessDenied -> displayName ?: File(path).name
+        is UriLocateResult.VirtualStream -> displayName
+        is UriLocateResult.Unresolvable -> displayName
+    }
+
+    fun handleIntent(intent: Intent?) {
+        if (intent == null) return
+        if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
+
+        when (intent.action) {
+            FileServerService.ACTION_OPEN_SERVER -> {
+                intent.action = null
+                openServerFromNotification()
+            }
+            Intent.ACTION_SEND,
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val sharedUri = extractSharedUri(intent)
+                intent.action = null
+                intent.removeExtra(Intent.EXTRA_STREAM)
+                intent.clipData = null
+                if (sharedUri != null) locateSharedUri(sharedUri)
+            }
+            Intent.ACTION_VIEW -> handleViewIntent(intent)
+        }
+    }
+
+    private fun extractSharedUri(intent: Intent): android.net.Uri? {
+        return when (intent.action) {
+            Intent.ACTION_SEND -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                } ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+                }
+                list?.firstOrNull()
+                    ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+            }
+            else -> null
+        }
+    }
+
+    fun handleViewIntent(intent: Intent?) {
+        if (intent == null || intent.action != Intent.ACTION_VIEW) return
+        if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
+        val dataUri = intent.data ?: return
+        val componentClass = intent.component?.className.orEmpty()
+
+        when {
+            componentClass.endsWith(".LocateInFfmAlias") -> return locateSharedUri(dataUri)
+            componentClass.endsWith(".TextViewerAlias") -> return openExternalFileWith(dataUri, TextEditorOpener)
+            componentClass.endsWith(".ImageViewerAlias") -> return openExternalFileWith(dataUri, ImageViewerOpener)
+            componentClass.endsWith(".AudioPlayerAlias") -> return openExternalFileWith(dataUri, AudioPlayerOpener)
+            componentClass.endsWith(".VideoPlayerAlias") -> return openExternalFileWith(dataUri, VideoPlayerOpener)
+        }
+
+        val mimeHint = intent.type
+        val targetSide = PaneSide.RIGHT
+        val [isTabbed, targetId] = prepareExternalNavigation(targetSide)
 
         viewModelScope.launch {
             runCatching {
@@ -1359,32 +1048,13 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 )
             }.onSuccess { hostUri ->
                 if (hostUri == null) {
-                    if (!isTabbed) {
-                        updatePaneById(targetId) {
-                            it.copy(isLoading = false, isNavigating = false)
-                        }
-                        if (_uiState.value.paneStateById(targetId)?.entries.isNullOrEmpty()) {
-                            refreshPaneById(targetId, showSpinner = false)
-                        }
-                    }
+                    clearExternalNavigationLoading(isTabbed, targetId)
                     emitString(R.string.msg_unsupported_archive)
                     return@onSuccess
                 }
-                val archiveUri = VfsUri.archive(hostUri)
-                if (_uiState.value.layoutMode == WorkspaceLayoutMode.TABBED) {
-                    addTab(uri = archiveUri, activate = true)
-                } else {
-                    navigate(targetSide, archiveUri, recordHistory = true)
-                }
+                openUriInWorkspace(targetSide, VfsUri.archive(hostUri))
             }.onFailure { err ->
-                if (!isTabbed) {
-                    updatePaneById(targetId) {
-                        it.copy(isLoading = false, isNavigating = false)
-                    }
-                    if (_uiState.value.paneStateById(targetId)?.entries.isNullOrEmpty()) {
-                        refreshPaneById(targetId, showSpinner = false)
-                    }
-                }
+                clearExternalNavigationLoading(isTabbed, targetId)
                 emitMessage(
                     err.message
                         ?: getApplication<Application>().getString(R.string.msg_external_archive_failed)
@@ -1422,25 +1092,14 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
             val resolvedUri: VfsUri? = when (result) {
                 is UriLocateResult.Located -> VfsUri.local(result.path)
-                is UriLocateResult.AccessDenied,
-                is UriLocateResult.VirtualStream,
-                is UriLocateResult.Unresolvable -> {
-                    val preferredName = when (result) {
-                        is UriLocateResult.AccessDenied ->
-                            result.displayName ?: java.io.File(result.path).name
-
-                        is UriLocateResult.VirtualStream -> result.displayName
-                        is UriLocateResult.Unresolvable -> result.displayName
-                    }
-                    runCatching {
-                        val tempFile = SharedUriPathResolver.copyToTemp(
-                            context = app,
-                            uri = uri,
-                            preferredName = preferredName
-                        )
-                        VfsUri.local(tempFile.absolutePath)
-                    }.getOrNull()
-                }
+                else -> runCatching {
+                    val tempFile = SharedUriPathResolver.copyToTemp(
+                        context = app,
+                        uri = uri,
+                        preferredName = result.fallbackDisplayName()
+                    )
+                    VfsUri.local(tempFile.absolutePath)
+                }.getOrNull()
             }
 
             if (resolvedUri == null) {
@@ -1448,7 +1107,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 return@launch
             }
 
-            val localFile = java.io.File(resolvedUri.path)
+            val localFile = File(resolvedUri.path)
             val node = runCatching { vfsManager.stat(resolvedUri) }.getOrNull() ?: VfsNode(
                 uri = resolvedUri,
                 name = localFile.name.ifEmpty { "file" },
@@ -1456,40 +1115,13 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 size = localFile.length(),
                 lastModified = localFile.lastModified()
             )
-
             openWithOpener(_uiState.value.activePane, node, opener)
         }
     }
 
     fun locateSharedUri(uri: android.net.Uri) {
-        val isTabbed = _uiState.value.layoutMode == WorkspaceLayoutMode.TABBED
         val targetSide = PaneSide.RIGHT
-        val targetId = _uiState.value.paneState(targetSide).instanceId
-
-        if (!isTabbed) {
-            refreshJobs.remove(targetId)?.cancel()
-            refreshTokens[targetId] = (refreshTokens[targetId] ?: 0L) + 1L
-        }
-
-        textEditorSession.hideTemporarily()
-        _uiState.update {
-            it.copy(
-                activePane = if (isTabbed) it.activePane else targetSide,
-                showSettings = false,
-                showSearch = false,
-                activeViewer = null,
-                showQuickSheet = false,
-                showPendingQueueSheet = false,
-                contextSheet = null,
-                dialog = FileDialogState.None,
-                isMultiSelectMode = false
-            )
-        }
-        if (!isTabbed) {
-            updatePaneById(targetId) {
-                it.copy(isLoading = true, isNavigating = true, error = null)
-            }
-        }
+        val [isTabbed, targetId] = prepareExternalNavigation(targetSide)
 
         viewModelScope.launch {
             val app = getApplication<Application>()
@@ -1506,66 +1138,26 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     val targetUri = VfsUri.local(result.path)
                     val node = runCatching { vfsManager.stat(targetUri) }.getOrNull()
                     if (node?.isDirectory == true) {
-                        if (_uiState.value.layoutMode == WorkspaceLayoutMode.TABBED) {
-                            addTab(uri = targetUri, activate = true)
-                        } else {
-                            navigate(targetSide, targetUri, recordHistory = true)
-                        }
+                        openUriInWorkspace(targetSide, targetUri)
                     } else {
                         val parentUri = vfsManager.parentOf(targetUri) ?: VfsUri.local("/")
-                        if (_uiState.value.layoutMode == WorkspaceLayoutMode.TABBED) {
-                            addTab(uri = parentUri, activate = true, highlightUri = targetUri)
-                        } else {
-                            navigate(
-                                targetSide,
-                                parentUri,
-                                recordHistory = true,
-                                highlightUri = targetUri
-                            )
-                        }
+                        openUriInWorkspace(targetSide, parentUri, highlightUri = targetUri)
                     }
                 }
-
-                is UriLocateResult.AccessDenied,
-                is UriLocateResult.VirtualStream,
-                is UriLocateResult.Unresolvable -> {
-                    val preferredName = when (result) {
-                        is UriLocateResult.AccessDenied ->
-                            result.displayName ?: java.io.File(result.path).name
-
-                        is UriLocateResult.VirtualStream -> result.displayName
-                        is UriLocateResult.Unresolvable -> result.displayName
-                    }
-
+                else -> {
                     runCatching {
                         SharedUriPathResolver.copyToTemp(
                             context = app,
                             uri = uri,
-                            preferredName = preferredName
+                            preferredName = result.fallbackDisplayName()
                         )
                     }.onSuccess { tempFile ->
                         val tempFileUri = VfsUri.local(tempFile.absolutePath)
                         val tempDirUri = VfsUri.local(tempFile.parentFile!!.absolutePath)
-                        if (_uiState.value.layoutMode == WorkspaceLayoutMode.TABBED) {
-                            addTab(uri = tempDirUri, activate = true, highlightUri = tempFileUri)
-                        } else {
-                            navigate(
-                                targetSide,
-                                tempDirUri,
-                                recordHistory = true,
-                                highlightUri = tempFileUri
-                            )
-                        }
+                        openUriInWorkspace(targetSide, tempDirUri, highlightUri = tempFileUri)
                         emitString(R.string.msg_locate_copied_to_temp)
                     }.onFailure { err ->
-                        if (!isTabbed) {
-                            updatePaneById(targetId) {
-                                it.copy(isLoading = false, isNavigating = false)
-                            }
-                            if (_uiState.value.paneStateById(targetId)?.entries.isNullOrEmpty()) {
-                                refreshPaneById(targetId, showSpinner = false)
-                            }
-                        }
+                        clearExternalNavigationLoading(isTabbed, targetId)
                         emitMessage(err.message ?: app.getString(R.string.msg_locate_failed))
                     }
                 }
@@ -1582,7 +1174,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         val mountUris = _uiState.value.mountedStorages.map { it.rootVfsUri }
         val targets = (listOf(storageRoot, rootFs) + detectedUris + mountUris).distinct()
 
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO) {
             val usages = linkedMapOf<VfsUri, DiskUsage>()
             for (uri in targets) {
                 runCatching { vfsManager.diskUsage(uri) }.getOrNull()?.let { usages[uri] = it }
@@ -1603,40 +1195,26 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     fun removeBookmarks(uris: Set<VfsUri>) {
         if (uris.isEmpty()) return
         val updated = _uiState.value.bookmarks.filterNot { it.uri in uris }
-        saveBookmarks(updated)
+        prefs.saveBookmarks(updated)
         _uiState.update { it.copy(bookmarks = updated) }
     }
 
     fun removeNavigationHistoryItem(uri: VfsUri) {
         val updated = _uiState.value.navigationHistory.filterNot { it == uri }
-        saveNavigationHistory(updated)
+        prefs.saveNavigationHistory(updated)
         _uiState.update { it.copy(navigationHistory = updated) }
     }
 
     fun clearNavigationHistory() {
-        saveNavigationHistory(emptyList())
+        prefs.saveNavigationHistory(emptyList())
         _uiState.update { it.copy(navigationHistory = emptyList()) }
     }
 
     private fun recordNavigationHistory(uri: VfsUri) {
         val updated =
             (listOf(uri) + _uiState.value.navigationHistory.filterNot { it == uri }).take(50)
-        saveNavigationHistory(updated)
+        prefs.saveNavigationHistory(updated)
         _uiState.update { it.copy(navigationHistory = updated) }
-    }
-
-    private fun loadNavigationHistory(): List<VfsUri> {
-        val raw = settingsPrefs.getString(KEY_NAV_HISTORY, null) ?: return emptyList()
-        return runCatching {
-            val arr = org.json.JSONArray(raw)
-            List(arr.length()) { idx -> VfsUri.parse(arr.getString(idx)) }
-        }.getOrDefault(emptyList())
-    }
-
-    private fun saveNavigationHistory(items: List<VfsUri>) {
-        val arr = org.json.JSONArray()
-        items.forEach { arr.put(it.toUriString()) }
-        settingsPrefs.edit { putString(KEY_NAV_HISTORY, arr.toString()) }
     }
 
     fun goToPath(side: PaneSide, rawInput: String) {
@@ -1644,31 +1222,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         if (trimmed.isEmpty()) return
         dismissDialog()
 
-        val currentUri = _uiState.value.paneState(side).uri
-        val storageRoot = Environment.getExternalStorageDirectory().absolutePath
-        val targetUri = when {
-            trimmed.contains("://") -> VfsUri.parse(trimmed)
-            trimmed == "~" -> VfsUri.local(storageRoot)
-            RemoteVfsProvider.tryResolveDisplayPath(trimmed, currentUri) != null ->
-                RemoteVfsProvider.tryResolveDisplayPath(trimmed, currentUri)!!
-
-            trimmed.startsWith("~/") -> VfsUri.local("$storageRoot/${trimmed.removePrefix("~/")}")
-            trimmed.startsWith("/") -> {
-                val normalized = java.io.File(trimmed).absolutePath
-                VfsUri.local(normalized)
-            }
-
-            currentUri.scheme == VfsUri.SCHEME_LOCAL -> {
-                VfsUri.local(java.io.File(currentUri.path, trimmed).absolutePath)
-            }
-
-            else -> {
-                val segments = vfsManager.parseRelativeSegments(trimmed)
-                segments?.fold(currentUri) { acc, seg -> vfsManager.resolve(acc, seg) }
-                    ?: VfsUri.local(trimmed)
-            }
-        }
-
+        val targetUri = resolvePathInput(trimmed, _uiState.value.paneState(side).uri)
         viewModelScope.launch {
             val node = runCatching { vfsManager.stat(targetUri) }.getOrNull()
             if (node == null) {
@@ -1701,7 +1255,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     fun saveRemoteStorage(config: RemoteStorageConfig) {
         val isNew = _uiState.value.remoteStorages.none { it.id == config.id }
         dismissDialog()
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO) {
             remoteVfsProvider.invalidateClient(config.id)
             val updated = remoteStorageStore.saveOrUpdate(config)
             _uiState.update { it.copy(remoteStorages = updated) }
@@ -1716,7 +1270,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun removeRemoteStorage(config: RemoteStorageConfig) {
         dismissDialog()
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO) {
             remoteVfsProvider.invalidateClient(config.id)
             val updated = remoteStorageStore.remove(config.id)
             val resetIds = applyStorageFallback(
@@ -1728,15 +1282,13 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    private fun isUriUnderRemoteConfig(uri: VfsUri, configId: String): Boolean {
-        return uri.scheme == VfsUri.SCHEME_REMOTE &&
-                uri.path.substringBefore('/') == configId
-    }
+    private fun isUriUnderRemoteConfig(uri: VfsUri, configId: String): Boolean =
+        uri.scheme == VfsUri.SCHEME_REMOTE && uri.path.substringBefore('/') == configId
 
     fun emitStringMessage(resId: Int) = emitString(resId)
 
     fun pruneDeadExternalStorages() {
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO) {
             val alive = mountedStorageStore.pruneDeadMounts()
             val aliveUris = alive.map { it.treeUri }.toSet()
             val resetIds = applyStorageFallback(
@@ -1748,7 +1300,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun mountExternalStorage(treeUri: android.net.Uri) {
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO) {
             val mounted = mountedStorageStore.add(treeUri)
             if (mounted == null) {
                 emitString(R.string.msg_external_mount_failed)
@@ -1756,16 +1308,14 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             }
             val updated = mountedStorageStore.load()
             _uiState.update { it.copy(mountedStorages = updated) }
-            if (_uiState.value.trashEnabled) {
-                refreshTrash()
-            }
+            if (_uiState.value.trashEnabled) refreshTrash()
             emitString(R.string.msg_external_mounted)
             navigate(_uiState.value.activePane, mounted.rootVfsUri)
         }
     }
 
     fun unmountExternalStorage(storage: MountedStorage) {
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO) {
             val updated = mountedStorageStore.remove(storage.treeUri)
             val aliveUris = updated.map { it.treeUri }.toSet()
             val resetIds = applyStorageFallback(
@@ -1773,9 +1323,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 isInvalid = { isUriUnderRemovedMount(it, aliveUris) }
             )
             refreshResetPanes(resetIds)
-            if (_uiState.value.trashEnabled) {
-                refreshTrash()
-            }
+            if (_uiState.value.trashEnabled) refreshTrash()
             emitString(R.string.msg_external_unmounted)
         }
     }
@@ -2070,7 +1618,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     }
                     return@onFailure
                 }
-                if (err is kotlinx.coroutines.CancellationException) throw err
+                if (err is CancellationException) throw err
                 if (refreshTokens[instanceId] != nextToken) return@onFailure
                 val parentUri = vfsManager.parentOf(targetUri)
                 val fallbackEntries = if (parentUri != null) {
@@ -2103,15 +1651,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    private fun homeKeyFor(side: PaneSide): String =
-        if (side == PaneSide.LEFT) KEY_LEFT_HOME_URI else KEY_RIGHT_HOME_URI
-
-    private fun loadHomeUri(side: PaneSide, fallback: VfsUri): VfsUri {
-        val raw = settingsPrefs.getString(homeKeyFor(side), null)?.takeIf { it.isNotBlank() }
-            ?: return fallback
-        return VfsUri.parse(raw)
-    }
-
     private fun safeFallbackHome(
         state: FileManagerUiState,
         side: PaneSide,
@@ -2131,7 +1670,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         } else {
             side
         }
-        settingsPrefs.edit { putString(homeKeyFor(targetSide), uri.toUriString()) }
+        prefs.saveHomeUri(targetSide, uri)
         _uiState.update { current ->
             if (targetSide == PaneSide.LEFT) current.copy(leftHomeUri = uri)
             else current.copy(rightHomeUri = uri)
@@ -2191,7 +1730,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun refreshExternalStorages(notifyChanges: Boolean = false) {
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO) {
             val previousDetected = _uiState.value.detectedExternalStorages
             val isPrivileged = backendManager.currentMode != BackendMode.NO_ROOT
             val currentDetected = externalStorageMonitor.scan(isPrivileged)
@@ -2263,7 +1802,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     val pendingConflict = FileTaskManager.pendingConflict
 
-    fun submitConflictDecision(decision: dev.cubewhy.freefilemanager.task.ConflictDecision) {
+    fun submitConflictDecision(decision: ConflictDecision) {
         FileTaskManager.submitConflictDecision(decision)
     }
 
@@ -2290,9 +1829,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         saveScrollPositionForId(_uiState.value.paneState(side).instanceId, uri, index, offset)
     }
 
-    private fun savedScrollPositionFor(instanceId: Int, uri: VfsUri): ScrollPosition {
-        return scrollPositions[instanceId]?.get(uri) ?: ScrollPosition()
-    }
+    private fun savedScrollPositionFor(instanceId: Int, uri: VfsUri): ScrollPosition =
+        scrollPositions[instanceId]?.get(uri) ?: ScrollPosition()
 
     fun toggleSelectBySwipe(side: PaneSide, node: VfsNode) {
         if (node.isParentEntry) return
@@ -2317,7 +1855,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun setQuickSheetTab(tab: QuickSheetTab) {
-        settingsPrefs.edit { putString(KEY_QUICK_SHEET_TAB, tab.name) }
+        prefs.quickSheetTab = tab
         _uiState.update {
             it.copy(
                 lastQuickSheetTab = tab,
@@ -2331,9 +1869,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         preselectedBookmark: VfsUri? = null
     ) {
         val resolvedTab = tab ?: _uiState.value.lastQuickSheetTab
-        if (tab != null) {
-            settingsPrefs.edit { putString(KEY_QUICK_SHEET_TAB, tab.name) }
-        }
+        if (tab != null) prefs.quickSheetTab = tab
         _uiState.update {
             it.copy(
                 showQuickSheet = true,
@@ -2351,53 +1887,30 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             return
         }
         dismissDialog()
-        val app = getApplication<Application>()
         val sourceDir = _uiState.value.paneState(side).uri
+        val sourcePaneId = _uiState.value.paneState(side).instanceId
         var renamedUri: VfsUri? = null
 
-        FileTaskManager.launchTask(
-            context = app,
-            title = app.getString(R.string.task_renaming),
+        launchFileTask(
+            titleRes = R.string.task_renaming,
             onComplete = {
                 refreshAffectedPanes(
                     affectedDirs = setOf(sourceDir),
-                    explicitIds = setOf(_uiState.value.paneState(side).instanceId),
+                    explicitIds = setOf(sourcePaneId),
                     highlightDestUri = sourceDir,
                     highlightUris = setOfNotNull(renamedUri)
                 )
-            },
-            onError = { err ->
-                refreshAll(showSpinner = false)
-                emitMessage(err.message ?: "Error")
-            },
-            onCancelled = {
-                refreshAll(showSpinner = false)
-                emitString(R.string.task_cancelled)
             }
         ) { report ->
             val conflictSession = ConflictSession()
-            val totalBytes = if (node.isDirectory) {
-                vfsManager.calculateTotalBytes(listOf(node))
-            } else {
-                node.size
-            }
-            var doneBytes = 0L
+            val totalBytes = if (node.isDirectory) vfsManager.calculateTotalBytes(listOf(node)) else node.size
+            val onProgress = byteProgressReporter(totalBytes, 1, report) { 0 }
             renamedUri = vfsManager.renameWithProgress(
                 source = node,
                 requestedName = trimmed,
-                conflictSession = conflictSession
-            ) { name, delta ->
-                doneBytes += delta
-                report(
-                    OperationProgress(
-                        currentItem = name,
-                        completedBytes = doneBytes,
-                        totalBytes = totalBytes,
-                        completedItems = 0,
-                        totalItems = 1
-                    )
-                )
-            }
+                conflictSession = conflictSession,
+                onProgress = onProgress
+            )
         }
     }
 
@@ -2408,7 +1921,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             isDirectory = node.isDirectory
         )
         val updated = (_uiState.value.bookmarks.filterNot { it.uri == bookmark.uri }) + bookmark
-        saveBookmarks(updated)
+        prefs.saveBookmarks(updated)
         _uiState.update { it.copy(bookmarks = updated) }
         emitString(R.string.msg_bookmark_added)
     }
@@ -2419,107 +1932,16 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             navigate(side, bookmark.uri)
             return
         }
-        val node = VfsNode(
-            uri = bookmark.uri,
-            name = bookmark.label,
-            isDirectory = false
+        onItemClick(
+            side,
+            VfsNode(uri = bookmark.uri, name = bookmark.label, isDirectory = false)
         )
-        onItemClick(side, node)
     }
 
     fun removeBookmark(bookmark: Bookmark) {
         val updated = _uiState.value.bookmarks.filterNot { it.uri == bookmark.uri }
-        saveBookmarks(updated)
+        prefs.saveBookmarks(updated)
         _uiState.update { it.copy(bookmarks = updated) }
-    }
-
-    private fun loadBookmarks(): List<Bookmark> {
-        val orderedRaw = bookmarkPrefs.getString(KEY_BOOKMARKS_ORDERED, null)
-        if (orderedRaw != null) {
-            return runCatching {
-                val arr = org.json.JSONArray(orderedRaw)
-                buildList {
-                    for (i in 0 until arr.length()) {
-                        val obj = arr.getJSONObject(i)
-                        val label = obj.optString("label")
-                        val uriRaw = obj.optString("uri")
-                        val isDir = obj.optBoolean("isDirectory", true)
-                        if (uriRaw.isNotEmpty()) {
-                            add(
-                                Bookmark(
-                                    label = label,
-                                    uri = VfsUri.parse(uriRaw),
-                                    isDirectory = isDir
-                                )
-                            )
-                        }
-                    }
-                }
-            }.getOrDefault(emptyList())
-        }
-
-        // Legacy fallback from unordered StringSet
-        val raw = bookmarkPrefs.getStringSet(KEY_BOOKMARKS, emptySet()).orEmpty()
-        return raw.mapNotNull { entry ->
-            val parts = entry.split('|', limit = 3)
-            when (parts.size) {
-                3 -> Bookmark(
-                    label = parts[0],
-                    isDirectory = parts[1] == "1",
-                    uri = VfsUri.parse(parts[2])
-                )
-
-                2 -> Bookmark(
-                    label = parts[0],
-                    isDirectory = true,
-                    uri = VfsUri.parse(parts[1])
-                )
-
-                else -> null
-            }
-        }.sortedBy { it.label.lowercase() }
-    }
-
-    private fun initDefaultBookmarks() {
-        if (bookmarkPrefs.getBoolean("is_default_initialized", false)) return
-
-        val downloadDir =
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-
-        if (downloadDir != null && downloadDir.exists() && downloadDir.isDirectory) {
-            val defaultBookmark = Bookmark(
-                label = downloadDir.name,
-                uri = VfsUri.local(downloadDir.path),
-                isDirectory = true
-            )
-
-            val existing = loadBookmarks()
-            val merged = (existing + defaultBookmark).distinctBy { it.uri.toUriString() }
-
-            saveBookmarks(merged)
-        }
-
-        bookmarkPrefs.edit {
-            putBoolean("is_default_initialized", true)
-        }
-    }
-
-    private fun saveBookmarks(list: List<Bookmark>) {
-        val deduped = list.distinctBy { it.uri.toUriString() }
-        val arr = org.json.JSONArray()
-        deduped.forEach { bookmark ->
-            arr.put(
-                org.json.JSONObject().apply {
-                    put("label", bookmark.label)
-                    put("uri", bookmark.uri.toUriString())
-                    put("isDirectory", bookmark.isDirectory)
-                }
-            )
-        }
-        bookmarkPrefs.edit {
-            putString(KEY_BOOKMARKS_ORDERED, arr.toString())
-            remove(KEY_BOOKMARKS)
-        }
     }
 
     fun showContextSheet(pane: PaneSide, node: VfsNode) {
@@ -2567,12 +1989,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             trimmed == "~" -> VfsUri.local(storageRoot)
             RemoteVfsProvider.tryResolveDisplayPath(trimmed, baseUri) != null ->
                 RemoteVfsProvider.tryResolveDisplayPath(trimmed, baseUri)!!
-
             trimmed.startsWith("~/") -> VfsUri.local("$storageRoot/${trimmed.removePrefix("~/")}")
-            trimmed.startsWith("/") -> VfsUri.local(java.io.File(trimmed).absolutePath)
+            trimmed.startsWith("/") -> VfsUri.local(File(trimmed).absolutePath)
             baseUri.scheme == VfsUri.SCHEME_LOCAL ->
-                VfsUri.local(java.io.File(baseUri.path, trimmed).absolutePath)
-
+                VfsUri.local(File(baseUri.path, trimmed).absolutePath)
             else -> {
                 val segments = vfsManager.parseRelativeSegments(trimmed)
                 segments?.fold(baseUri) { acc, seg -> vfsManager.resolve(acc, seg) }
@@ -2601,11 +2021,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             }
 
         val app = getApplication<Application>()
-        val highlightedDestUris = java.util.Collections.synchronizedSet(linkedSetOf<VfsUri>())
+        val highlightedDestUris = Collections.synchronizedSet(linkedSetOf<VfsUri>())
 
-        FileTaskManager.launchTask(
-            context = app,
-            title = app.getString(R.string.task_extracting),
+        launchFileTask(
+            titleRes = R.string.task_extracting,
             onComplete = {
                 refreshAffectedPanes(
                     affectedDirs = setOf(destUri),
@@ -2613,14 +2032,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     highlightUris = highlightedDestUris.toSet()
                 )
                 emitString(R.string.msg_extract_done)
-            },
-            onError = { err ->
-                refreshAll(showSpinner = false)
-                emitMessage(err.message ?: "Error")
-            },
-            onCancelled = {
-                refreshAll(showSpinner = false)
-                emitString(R.string.task_cancelled)
             }
         ) { report ->
             ensureDirectoryExists(destUri)
@@ -2629,7 +2040,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             }
 
             val entries = vfsManager.list(archiveRootUri).filterNot { it.isParentEntry }
-            if (entries.isEmpty()) return@launchTask
+            if (entries.isEmpty()) return@launchFileTask
 
             val beforeSnapshot = runCatching {
                 vfsManager.list(destUri).associate { it.uri to (it.size to it.lastModified) }
@@ -2637,21 +2048,12 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
             val conflictSession = ConflictSession()
             val totalBytes = vfsManager.calculateTotalBytes(entries)
-            var doneBytes = 0L
+            var currentIndex = 0
+            val onProgress = byteProgressReporter(totalBytes, entries.size, report) { currentIndex }
 
             for ([index, entry] in entries.withIndex()) {
-                vfsManager.copyWithProgress(entry, destUri, conflictSession) { name, delta ->
-                    doneBytes += delta
-                    report(
-                        OperationProgress(
-                            currentItem = name,
-                            completedBytes = doneBytes,
-                            totalBytes = totalBytes,
-                            completedItems = index,
-                            totalItems = entries.size
-                        )
-                    )
-                }
+                currentIndex = index
+                vfsManager.copyWithProgress(entry, destUri, conflictSession, onProgress)
             }
 
             highlightedDestUris.addAll(
@@ -2664,7 +2066,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         val existing = runCatching { vfsManager.stat(targetDir) }.getOrNull()
         if (existing != null) {
             if (!existing.isDirectory) {
-                throw java.io.IOException("Destination is an existing file: ${targetDir.displayPath()}")
+                throw IOException("Destination is an existing file: ${targetDir.displayPath()}")
             }
             return
         }
@@ -2673,16 +2075,16 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         var cursor = targetDir
         while (true) {
             val parent = vfsManager.parentOf(cursor)
-                ?: throw java.io.IOException("Destination parent does not exist: ${targetDir.displayPath()}")
+                ?: throw IOException("Destination parent does not exist: ${targetDir.displayPath()}")
             val name = cursor.displayPath().trimEnd('/').substringAfterLast('/')
             if (name.isEmpty()) {
-                throw java.io.IOException("Invalid destination directory: ${targetDir.displayPath()}")
+                throw IOException("Invalid destination directory: ${targetDir.displayPath()}")
             }
             missingChain.addFirst(parent to name)
             val parentStat = runCatching { vfsManager.stat(parent) }.getOrNull()
             if (parentStat != null) {
                 if (!parentStat.isDirectory) {
-                    throw java.io.IOException("Cannot create directory over existing file: ${parent.displayPath()}")
+                    throw IOException("Cannot create directory over existing file: ${parent.displayPath()}")
                 }
                 break
             }
@@ -2723,9 +2125,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 rightPane = if (changed) it.rightPane.copy(selectedUris = emptySet()) else it.rightPane
             )
         }
-        if (changed) {
-            refreshPane(side, showSpinner = false)
-        }
+        if (changed) refreshPane(side, showSpinner = false)
     }
 
     fun refreshAll(showSpinner: Boolean = false) {
@@ -2846,7 +2246,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
 
         if (node.uri.scheme == VfsUri.SCHEME_LOCAL) {
-            val magicBackend = archiveRegistry.findReadableByMagic(java.io.File(node.uri.path))
+            val magicBackend = archiveRegistry.findReadableByMagic(File(node.uri.path))
             if (magicBackend != null) {
                 navigate(side, VfsUri.archive(node.uri))
                 return
@@ -2917,7 +2317,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
 
         val [parentUri, linkName] = if (trimmedLink.startsWith("/")) {
-            val file = java.io.File(trimmedLink).absoluteFile
+            val file = File(trimmedLink).absoluteFile
             val parentPath = file.parent
             val name = file.name
             if (parentPath.isNullOrEmpty() || name.isEmpty() || name == "." || name == "..") {
@@ -2992,12 +2392,9 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         dismissContextSheet()
         when (opener) {
             is NavigationOpener -> {
-                if (_uiState.value.showSearch) {
-                    closeSearch()
-                }
+                if (_uiState.value.showSearch) closeSearch()
                 navigate(side, opener.targetUri(node))
             }
-
             is TextEditorFileOpener -> textEditorSession.openFile(node)
             is ViewerOpener -> {
                 val paneEntries = _uiState.value.displayedPaneState(side).entries
@@ -3144,22 +2541,12 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         if (targets.isEmpty()) return
         dismissDialog()
         exitMultiSelect()
-        val app = getApplication<Application>()
         val affectedDirs = targets.mapNotNull { vfsManager.parentOf(it.uri) }.toSet()
-        FileTaskManager.launchTask(
-            context = app,
-            title = app.getString(R.string.task_deleting),
+        launchFileTask(
+            titleRes = R.string.task_deleting,
             onComplete = {
                 textEditorSession.pruneDeletedBuffers()
                 refreshAffectedPanes(affectedDirs = affectedDirs)
-            },
-            onError = {
-                refreshAll(showSpinner = false)
-                emitMessage(it.message ?: "Error")
-            },
-            onCancelled = {
-                refreshAll(showSpinner = false)
-                emitString(R.string.task_cancelled)
             }
         ) { report ->
             targets.forEachIndexed { index, node ->
@@ -3177,32 +2564,17 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun copyToOppositePane(sourceSide: PaneSide, targets: List<VfsNode>) {
-        if (targets.isEmpty()) return
-        val state = _uiState.value
-        val sourcePane = state.paneState(sourceSide)
-        val destUri = state.paneState(sourceSide.opposite()).uri
-        dismissContextSheet()
-        exitMultiSelect()
-        if (!vfsManager.isWritable(destUri)) {
-            emitString(R.string.msg_read_only)
-            return
-        }
-        executeTransferOperations(
-            operations = listOf(
-                PendingFileOperation(
-                    0L,
-                    PendingOpType.COPY,
-                    sourcePane.uri,
-                    targets
-                )
-            ),
-            destUri = destUri,
-            sourceIdsToRefresh = setOf(sourcePane.instanceId)
-        )
-    }
+    fun copyToOppositePane(sourceSide: PaneSide, targets: List<VfsNode>) =
+        transferToOppositePane(PendingOpType.COPY, sourceSide, targets)
 
-    fun moveToOppositePane(sourceSide: PaneSide, targets: List<VfsNode>) {
+    fun moveToOppositePane(sourceSide: PaneSide, targets: List<VfsNode>) =
+        transferToOppositePane(PendingOpType.MOVE, sourceSide, targets)
+
+    private fun transferToOppositePane(
+        type: PendingOpType,
+        sourceSide: PaneSide,
+        targets: List<VfsNode>
+    ) {
         if (targets.isEmpty()) return
         val state = _uiState.value
         val sourcePane = state.paneState(sourceSide)
@@ -3214,14 +2586,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             return
         }
         executeTransferOperations(
-            operations = listOf(
-                PendingFileOperation(
-                    0L,
-                    PendingOpType.MOVE,
-                    sourcePane.uri,
-                    targets
-                )
-            ),
+            operations = listOf(PendingFileOperation(0L, type, sourcePane.uri, targets)),
             destUri = destUri,
             sourceIdsToRefresh = setOf(sourcePane.instanceId)
         )
@@ -3274,7 +2639,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             emitString(R.string.msg_read_only)
             return
         }
-        val app = getApplication<Application>()
         val workers = if (state.multithreadedCompression) {
             state.compressionThreads.coerceIn(1, state.maxCompressionThreads)
         } else {
@@ -3292,9 +2656,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             conflictSession = ConflictSession()
         )
         var createdArchiveUri: VfsUri? = null
-        FileTaskManager.launchTask(
-            context = app,
-            title = app.getString(R.string.task_compressing),
+        launchFileTask(
+            titleRes = R.string.task_compressing,
             onComplete = {
                 refreshAffectedPanes(
                     affectedDirs = setOf(targetDir),
@@ -3302,14 +2665,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     highlightDestUri = targetDir,
                     highlightUris = setOfNotNull(createdArchiveUri)
                 )
-            },
-            onError = {
-                refreshAll(showSpinner = false)
-                emitMessage(it.message ?: "Error")
-            },
-            onCancelled = {
-                refreshAll(showSpinner = false)
-                emitString(R.string.task_cancelled)
             }
         ) { report ->
             createdArchiveUri = backend.compress(request, vfsManager, report)
@@ -3350,9 +2705,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         return entries.sortedWith(comparator)
     }
 
-    fun canNavigateUp(side: PaneSide = _uiState.value.activePane): Boolean {
-        return vfsManager.parentOf(_uiState.value.paneState(side).uri) != null
-    }
+    fun canNavigateUp(side: PaneSide = _uiState.value.activePane): Boolean =
+        vfsManager.parentOf(_uiState.value.paneState(side).uri) != null
 
     fun toggleFilter() {
         _uiState.update {
@@ -3410,7 +2764,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     _uiState.update { it.copy(searchProgress = progress) }
                 }
             }.onFailure { err ->
-                val msg = if (err is java.util.regex.PatternSyntaxException) {
+                val msg = if (err is PatternSyntaxException) {
                     getApplication<Application>().getString(R.string.search_invalid_regex)
                 } else {
                     err.message ?: "Error"
@@ -3462,49 +2816,28 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     val pendingArchivePassword = ArchivePasswordManager.pendingPrompt
 
-    fun submitArchivePassword(password: String) {
-        ArchivePasswordManager.submitPassword(password)
-    }
-
-    fun cancelArchivePassword() {
-        ArchivePasswordManager.cancelPrompt()
-    }
+    fun submitArchivePassword(password: String) = ArchivePasswordManager.submitPassword(password)
+    fun cancelArchivePassword() = ArchivePasswordManager.cancelPrompt()
 
     val sshAuthSession = SshAuthInteractionManager.session
 
-    fun submitSshHostKeyDecision(trust: Boolean) {
-        SshAuthInteractionManager.submitHostKeyDecision(trust)
-    }
-
-    fun submitSshAuthChallenge(answers: Array<String>) {
-        SshAuthInteractionManager.submitChallenge(answers)
-    }
-
-    fun cancelSshAuth() {
-        SshAuthInteractionManager.cancelCurrent()
-    }
-
-    fun removeKnownSshHost(hostKeyId: String) {
-        sshKnownHostsStore.remove(hostKeyId)
-    }
-
-    fun clearKnownSshHosts() {
-        sshKnownHostsStore.clear()
-    }
+    fun submitSshHostKeyDecision(trust: Boolean) = SshAuthInteractionManager.submitHostKeyDecision(trust)
+    fun submitSshAuthChallenge(answers: Array<String>) = SshAuthInteractionManager.submitChallenge(answers)
+    fun cancelSshAuth() = SshAuthInteractionManager.cancelCurrent()
+    fun removeKnownSshHost(hostKeyId: String) = sshKnownHostsStore.remove(hostKeyId)
+    fun clearKnownSshHosts() = sshKnownHostsStore.clear()
 
     // --- Recycle Bin / Trash ---
 
     fun setTrashEnabled(enabled: Boolean) {
-        settingsPrefs.edit { putBoolean(KEY_TRASH_ENABLED, enabled) }
+        prefs.trashEnabled = enabled
         _uiState.update {
             it.copy(
                 trashEnabled = enabled,
                 showTrash = enabled && it.showTrash
             )
         }
-        if (enabled) {
-            refreshTrash()
-        }
+        if (enabled) refreshTrash()
     }
 
     fun openTrash() {
@@ -3580,18 +2913,15 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun canMoveToTrash(targets: List<VfsNode>): Boolean {
-        if (!_uiState.value.trashEnabled) return false
-        return trashManager.canUseTrash(targets, buildTrashStorageRoots())
-    }
+    fun canMoveToTrash(targets: List<VfsNode>): Boolean =
+        _uiState.value.trashEnabled && trashManager.canUseTrash(targets, buildTrashStorageRoots())
 
     fun refreshTrash() {
         if (!_uiState.value.trashEnabled) return
         val roots = buildTrashStorageRoots()
         _uiState.update { it.copy(isTrashLoading = true) }
         viewModelScope.launch {
-            val entries = runCatching { trashManager.listEntries(roots) }
-                .getOrDefault(emptyList())
+            val entries = runCatching { trashManager.listEntries(roots) }.getOrDefault(emptyList())
             _uiState.update {
                 it.copy(
                     trashEntries = entries,
@@ -3610,103 +2940,58 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             deleteEntries(targets)
             return
         }
-        val app = getApplication<Application>()
-        FileTaskManager.launchTask(
-            context = app,
-            title = app.getString(R.string.trash_task_moving),
+        launchFileTask(
+            titleRes = R.string.trash_task_moving,
+            refreshTrashOnFailure = true,
             onComplete = {
                 textEditorSession.pruneDeletedBuffers()
                 refreshAll(showSpinner = false)
                 refreshTrash()
                 emitString(R.string.trash_msg_moved)
-            },
-            onError = {
-                refreshAll(showSpinner = false)
-                refreshTrash()
-                emitMessage(it.message ?: "Error")
-            },
-            onCancelled = {
-                refreshAll(showSpinner = false)
-                refreshTrash()
-                emitString(R.string.task_cancelled)
             }
         ) { report ->
             val totalBytes = vfsManager.calculateTotalBytes(targets)
-            var doneBytes = 0L
-            for ((index, node) in targets.withIndex()) {
-                trashManager.moveToTrash(node, roots) { name, delta ->
-                    doneBytes += delta
-                    report(
-                        OperationProgress(
-                            currentItem = name,
-                            completedBytes = doneBytes,
-                            totalBytes = totalBytes,
-                            completedItems = index,
-                            totalItems = targets.size
-                        )
-                    )
-                }
+            var currentIndex = 0
+            val onProgress = byteProgressReporter(totalBytes, targets.size, report) { currentIndex }
+            for ([index, node] in targets.withIndex()) {
+                currentIndex = index
+                trashManager.moveToTrash(node, roots, onProgress)
             }
         }
     }
 
     fun restoreTrashEntries(entries: List<TrashEntry>) {
         if (entries.isEmpty()) return
-        val app = getApplication<Application>()
-        FileTaskManager.launchTask(
-            context = app,
-            title = app.getString(R.string.trash_task_restoring),
+        launchFileTask(
+            titleRes = R.string.trash_task_restoring,
+            refreshAllOnFailure = false,
+            refreshTrashOnFailure = true,
             onComplete = {
                 refreshTrash()
                 refreshAll(showSpinner = false)
                 emitString(R.string.trash_msg_restored)
-            },
-            onError = {
-                refreshTrash()
-                emitMessage(it.message ?: "Error")
-            },
-            onCancelled = {
-                refreshTrash()
-                emitString(R.string.task_cancelled)
             }
         ) { report ->
             val conflictSession = ConflictSession()
             val totalBytes = entries.sumOf { it.size.coerceAtLeast(0L) }
-            var doneBytes = 0L
-            for ((index, entry) in entries.withIndex()) {
-                trashManager.restore(entry, conflictSession) { name, delta ->
-                    doneBytes += delta
-                    report(
-                        OperationProgress(
-                            currentItem = name,
-                            completedBytes = doneBytes,
-                            totalBytes = totalBytes,
-                            completedItems = index,
-                            totalItems = entries.size
-                        )
-                    )
-                }
+            var currentIndex = 0
+            val onProgress = byteProgressReporter(totalBytes, entries.size, report) { currentIndex }
+            for ([index, entry] in entries.withIndex()) {
+                currentIndex = index
+                trashManager.restore(entry, conflictSession, onProgress)
             }
         }
     }
 
     fun deleteTrashEntriesPermanently(entries: List<TrashEntry>) {
         if (entries.isEmpty()) return
-        val app = getApplication<Application>()
-        FileTaskManager.launchTask(
-            context = app,
-            title = app.getString(R.string.task_deleting),
+        launchFileTask(
+            titleRes = R.string.task_deleting,
+            refreshAllOnFailure = false,
+            refreshTrashOnFailure = true,
             onComplete = {
                 textEditorSession.pruneDeletedBuffers()
                 refreshTrash()
-            },
-            onError = {
-                refreshTrash()
-                emitMessage(it.message ?: "Error")
-            },
-            onCancelled = {
-                refreshTrash()
-                emitString(R.string.task_cancelled)
             }
         ) { report ->
             entries.forEachIndexed { index, entry ->
@@ -3735,31 +3020,5 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         Thread {
             SharedUriPathResolver.cleanupTempDir(cacheDir)
         }.start()
-    }
-
-    companion object {
-        private const val KEY_BOOKMARKS = "custom_bookmarks"
-        private const val KEY_LEFT_HOME_URI = "home_uri"
-        private const val KEY_RIGHT_HOME_URI = "right_home_uri"
-        private const val KEY_NAV_HISTORY = "nav_history"
-        private const val KEY_QUICK_SHEET_TAB = "quick_sheet_tab"
-        private const val KEY_REMOTE_CHECKSUM = "calculate_checksum_remotely"
-        private const val KEY_BOOKMARKS_ORDERED = "custom_bookmarks_ordered_v1"
-        private const val KEY_EXTERNAL_STORAGE_ORDER = "external_storage_order_v1"
-        private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
-        private const val KEY_IGNORED_UPDATE_TAG = "ignored_update_tag"
-        private const val KEY_AUTO_BACKUP_ON_SAVE = "auto_backup_on_save"
-        private const val KEY_AUTO_BACKUP_ON_REMOTE = "auto_backup_on_remote"
-        const val KEY_BACK_BUTTON_BEHAVIOR = "back_button_behavior"
-        private const val KEY_REMOTE_SEARCH = "remote_search_enabled"
-        private const val KEY_MULTITHREADED_COMPRESSION = "multithreaded_compression"
-        private const val KEY_COMPRESSION_THREADS = "compression_threads"
-        private const val KEY_WORKSPACE_LAYOUT_MODE = "workspace_layout_mode"
-        private const val KEY_TRASH_ENABLED = "trash_enabled"
-        private const val KEY_EDITOR_THEME_MODE = "editor_theme_mode"
-        private const val KEY_EDITOR_THEME_LIGHT = "editor_theme_light"
-        private const val KEY_EDITOR_THEME_DARK = "editor_theme_dark"
-        private const val KEY_EDITOR_THEME_FIXED = "editor_theme_fixed"
-        private const val KEY_EDITOR_THEME_FOLLOW_APP_BG = "editor_theme_follow_app_bg"
     }
 }
