@@ -89,7 +89,7 @@ fun FreeFileManagerScreen(
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshBackendAvailability()
-        viewModel.refreshExternalStorages(notifyChanges = false)
+        viewModel.storage.refreshExternalStorages(notifyChanges = false)
         viewModel.textEditorSession.pruneDeletedBuffers()
         viewModel.refreshAll(showSpinner = false)
     }
@@ -102,7 +102,7 @@ fun FreeFileManagerScreen(
 
     LaunchedEffect(drawerState.isOpen) {
         if (drawerState.isOpen) {
-            viewModel.refreshExternalStorages(notifyChanges = false)
+            viewModel.storage.refreshExternalStorages(notifyChanges = false)
             viewModel.trash.refreshIfEnabled()
         } else {
             isDrawerEditMode = false

@@ -8,14 +8,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.cubewhy.freefilemanager.FreeFileManagerApp
 import dev.cubewhy.freefilemanager.R
-import dev.cubewhy.freefilemanager.archive.ArchiveBackend
 import dev.cubewhy.freefilemanager.archive.ArchivePasswordCancelledException
 import dev.cubewhy.freefilemanager.archive.ArchivePasswordManager
 import dev.cubewhy.freefilemanager.archive.ArchiveUtils
-import dev.cubewhy.freefilemanager.archive.CompressionAlgorithm
-import dev.cubewhy.freefilemanager.archive.CompressionRequest
 import dev.cubewhy.freefilemanager.archive.ExternalArchiveResolver
-import dev.cubewhy.freefilemanager.archive.OperationProgress
 import dev.cubewhy.freefilemanager.backend.BackendMode
 import dev.cubewhy.freefilemanager.editor.EditorSessionStore
 import dev.cubewhy.freefilemanager.editor.EditorThemeMode
@@ -27,28 +23,20 @@ import dev.cubewhy.freefilemanager.server.FileServerManager
 import dev.cubewhy.freefilemanager.server.FileServerService
 import dev.cubewhy.freefilemanager.task.ActiveTaskState
 import dev.cubewhy.freefilemanager.task.ConflictDecision
-import dev.cubewhy.freefilemanager.task.ConflictSession
 import dev.cubewhy.freefilemanager.task.FileTaskManager
 import dev.cubewhy.freefilemanager.ui.components.QuickSheetTab
 import dev.cubewhy.freefilemanager.util.SharedUriPathResolver
-import dev.cubewhy.freefilemanager.util.SystemFileActions
 import dev.cubewhy.freefilemanager.util.UpdateCheckResult
 import dev.cubewhy.freefilemanager.util.UpdateChecker
 import dev.cubewhy.freefilemanager.util.UriLocateResult
 import dev.cubewhy.freefilemanager.vfs.ArchiveVfsProvider
 import dev.cubewhy.freefilemanager.vfs.AutoBackupPolicy
 import dev.cubewhy.freefilemanager.vfs.Bookmark
-import dev.cubewhy.freefilemanager.vfs.CreatePathCheck
-import dev.cubewhy.freefilemanager.vfs.DetectedExternalStorage
-import dev.cubewhy.freefilemanager.vfs.DiskUsage
-import dev.cubewhy.freefilemanager.vfs.ExternalStorageMonitor
 import dev.cubewhy.freefilemanager.vfs.LocalVfsProvider
-import dev.cubewhy.freefilemanager.vfs.MountedStorage
 import dev.cubewhy.freefilemanager.vfs.SafVfsProvider
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import dev.cubewhy.freefilemanager.vfs.VfsUri
 import dev.cubewhy.freefilemanager.vfs.remote.KnownSshHost
-import dev.cubewhy.freefilemanager.vfs.remote.RemoteStorageConfig
 import dev.cubewhy.freefilemanager.vfs.remote.RemoteVfsProvider
 import dev.cubewhy.freefilemanager.vfs.remote.SshAuthCancelledException
 import dev.cubewhy.freefilemanager.vfs.remote.protocols.SshAuthInteractionManager
@@ -83,6 +71,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     val vfsManager = container.vfsManager
     val fileOpenerRegistry = FileOpenerRegistry()
 
+    private val mountedStorageStore = container.mountedStorageStore
+    private val remoteVfsProvider = container.remoteVfsProvider
+    private val remoteStorageStore = container.remoteStorageStore
+
     val fileOps = FileOpsController(
         application = application,
         vfsManager = vfsManager,
@@ -100,14 +92,34 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         onEmitMessage = { emitMessage(it) },
         onEmitString = { emitString(it) }
     )
-    val trash = TrashController(
+    val storage: StorageController = StorageController(
+        application = application,
+        vfsManager = vfsManager,
+        backendManager = backendManager,
+        mountedStorageStore = mountedStorageStore,
+        remoteStorageStore = remoteStorageStore,
+        remoteVfsProvider = remoteVfsProvider,
+        prefs = prefs,
+        scope = viewModelScope,
+        onDismissDialog = { dismissDialog() },
+        onNavigateActivePane = { navigate(_uiState.value.activePane, it) },
+        onRefreshAll = { refreshAll(showSpinner = false) },
+        onRefreshTrashIfEnabled = { trash.refreshIfEnabled() },
+        onStorageInvalidated = { isInvalid ->
+            val resetIds = applyStorageFallback(isInvalid)
+            refreshResetPanes(resetIds)
+        },
+        onEmitMessage = { emitMessage(it) },
+        onEmitString = { emitString(it) }
+    )
+    val trash: TrashController = TrashController(
         application = application,
         vfsManager = vfsManager,
         backendManager = backendManager,
         prefs = prefs,
         scope = viewModelScope,
-        detectedExternalStorages = { _uiState.value.detectedExternalStorages },
-        mountedStorages = { _uiState.value.mountedStorages },
+        detectedExternalStorages = { storage.state.value.detectedExternalStorages },
+        mountedStorages = { storage.state.value.mountedStorages },
         onDismissDialog = { dismissDialog() },
         onExitMultiSelect = { exitMultiSelect() },
         onPruneDeletedBuffers = { textEditorSession.pruneDeletedBuffers() },
@@ -138,11 +150,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     val archiveRegistry = container.archiveRegistry
     val remoteProtocolRegistry = container.remoteProtocolRegistry
-    private val remoteStorageStore = container.remoteStorageStore
     private val sshKnownHostsStore = container.sshKnownHostsStore
     val sshKnownHosts: StateFlow<List<KnownSshHost>> = sshKnownHostsStore.hosts
-    private val remoteVfsProvider = container.remoteVfsProvider
-    private val mountedStorageStore = container.mountedStorageStore
     val textEditorSession = TextEditorSession(
         context = application,
         vfsManager = vfsManager,
@@ -151,7 +160,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         onFilesChanged = { refreshAll(showSpinner = false) },
         store = EditorSessionStore(application)
     )
-    private val externalStorageMonitor = ExternalStorageMonitor(application)
 
     val thumbnailLoader = ThumbnailLoader(
         context = application,
@@ -236,10 +244,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 bookmarks = prefs.loadBookmarks(),
                 editorThemeSettings = prefs.loadEditorThemeSettings(),
                 backButtonBehavior = prefs.backButtonBehavior,
-                mountedStorages = mountedStorageStore.load(),
-                externalStorageOrder = prefs.loadExternalStorageOrder(),
                 navigationHistory = prefs.loadNavigationHistory(),
-                remoteStorages = remoteStorageStore.load(),
                 calculateChecksumRemotely = prefs.calculateChecksumRemotely,
                 autoCheckUpdates = prefs.autoCheckUpdates,
                 customSuPath = backendManager.customSuPath,
@@ -255,14 +260,9 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         )
         uiState = _uiState.asStateFlow()
 
-        externalStorageMonitor.startObserving {
-            refreshExternalStorages(notifyChanges = true)
-        }
-        refreshExternalStorages(notifyChanges = false)
-        pruneDeadExternalStorages()
+        storage.start()
         refreshBackendAvailability()
         refreshAll()
-        refreshDrawerDiskUsages()
 
         if (_uiState.value.autoCheckUpdates) {
             checkForUpdates(manual = false)
@@ -675,72 +675,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update { it.copy(bookmarks = reordered) }
     }
 
-    fun reorderRemoteStorages(reordered: List<RemoteStorageConfig>) {
-        val orderedIds = reordered.map { it.id }
-        if (orderedIds == _uiState.value.remoteStorages.map { it.id }) return
-        _uiState.update { it.copy(remoteStorages = reordered) }
-        viewModelScope.launch(Dispatchers.IO) {
-            val persisted = remoteStorageStore.reorder(orderedIds)
-            _uiState.update { it.copy(remoteStorages = persisted) }
-        }
-    }
-
-    fun reorderExternalStorages(reordered: List<ExternalStorageEntry>) {
-        val activeKeys = reordered.map { it.orderKey }
-        val activeKeySet = activeKeys.toSet()
-        val existingOrder = _uiState.value.externalStorageOrder
-        val mergedOrder = buildList {
-            var activeIdx = 0
-            for (key in existingOrder) {
-                if (key in activeKeySet) {
-                    if (activeIdx < activeKeys.size) add(activeKeys[activeIdx++])
-                } else if (key.startsWith("detected:")) {
-                    add(key)
-                }
-            }
-            while (activeIdx < activeKeys.size) {
-                add(activeKeys[activeIdx++])
-            }
-        }.distinct()
-
-        if (mergedOrder == existingOrder) return
-        prefs.saveExternalStorageOrder(mergedOrder)
-
-        val manualSafUris = reordered
-            .filterIsInstance<ExternalStorageEntry.ManualSaf>()
-            .map { it.storage.treeUri }
-        val currentMounts = _uiState.value.mountedStorages
-        val reorderedMounts = if (manualSafUris.isNotEmpty()) {
-            val manualSet = manualSafUris.toSet()
-            val byUri = currentMounts.associateBy { it.treeUri }
-            buildList {
-                var manualIdx = 0
-                for (mount in currentMounts) {
-                    if (mount.treeUri in manualSet) {
-                        byUri[manualSafUris[manualIdx++]]?.let { add(it) }
-                    } else {
-                        add(mount)
-                    }
-                }
-            }
-        } else {
-            currentMounts
-        }
-
-        _uiState.update {
-            it.copy(
-                externalStorageOrder = mergedOrder,
-                mountedStorages = reorderedMounts
-            )
-        }
-
-        if (manualSafUris.isNotEmpty()) {
-            viewModelScope.launch(Dispatchers.IO) {
-                mountedStorageStore.reorder(reorderedMounts.map { it.treeUri })
-            }
-        }
-    }
-
     fun setCalculateChecksumRemotely(enabled: Boolean) {
         prefs.calculateChecksumRemotely = enabled
         _uiState.update { it.copy(calculateChecksumRemotely = enabled) }
@@ -992,22 +926,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     // --- Drawer, History & Remote/External Storage ---
 
-    fun refreshDrawerDiskUsages() {
-        val storageRoot = VfsUri.local(Environment.getExternalStorageDirectory().absolutePath)
-        val rootFs = VfsUri.local("/")
-        val detectedUris = _uiState.value.detectedExternalStorages.map { it.vfsUri }
-        val mountUris = _uiState.value.mountedStorages.map { it.rootVfsUri }
-        val targets = (listOf(storageRoot, rootFs) + detectedUris + mountUris).distinct()
-
-        viewModelScope.launch(Dispatchers.IO) {
-            val usages = linkedMapOf<VfsUri, DiskUsage>()
-            for (uri in targets) {
-                runCatching { vfsManager.diskUsage(uri) }.getOrNull()?.let { usages[uri] = it }
-            }
-            _uiState.update { it.copy(partitionUsages = usages) }
-        }
-    }
-
     fun dismissQuickSheet() {
         _uiState.update {
             it.copy(
@@ -1073,100 +991,12 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    suspend fun testRemoteStorage(config: RemoteStorageConfig): Result<Unit> = runCatching {
-        remoteVfsProvider.testConnection(config)
-    }
-
-    fun saveRemoteStorage(config: RemoteStorageConfig) {
-        val isNew = _uiState.value.remoteStorages.none { it.id == config.id }
-        dismissDialog()
-        viewModelScope.launch(Dispatchers.IO) {
-            remoteVfsProvider.invalidateClient(config.id)
-            val updated = remoteStorageStore.saveOrUpdate(config)
-            _uiState.update { it.copy(remoteStorages = updated) }
-            emitString(if (isNew) R.string.msg_remote_added else R.string.msg_remote_updated)
-            if (isNew) {
-                navigate(_uiState.value.activePane, config.rootVfsUri)
-            } else {
-                refreshAll(showSpinner = false)
-            }
-        }
-    }
-
-    fun removeRemoteStorage(config: RemoteStorageConfig) {
-        dismissDialog()
-        viewModelScope.launch(Dispatchers.IO) {
-            remoteVfsProvider.invalidateClient(config.id)
-            val updated = remoteStorageStore.remove(config.id)
-            val resetIds = applyStorageFallback(
-                updateState = { it.copy(remoteStorages = updated) },
-                isInvalid = { isUriUnderRemoteConfig(it, config.id) }
-            )
-            refreshResetPanes(resetIds)
-            emitString(R.string.msg_remote_removed)
-        }
-    }
-
-    private fun isUriUnderRemoteConfig(uri: VfsUri, configId: String): Boolean =
-        uri.scheme == VfsUri.SCHEME_REMOTE && uri.path.substringBefore('/') == configId
-
     fun emitStringMessage(resId: Int) = emitString(resId)
 
-    fun pruneDeadExternalStorages() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val alive = mountedStorageStore.pruneDeadMounts()
-            val aliveUris = alive.map { it.treeUri }.toSet()
-            val resetIds = applyStorageFallback(
-                updateState = { it.copy(mountedStorages = alive) },
-                isInvalid = { isUriUnderRemovedMount(it, aliveUris) }
-            )
-            refreshResetPanes(resetIds)
-        }
-    }
-
-    fun mountExternalStorage(treeUri: android.net.Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val mounted = mountedStorageStore.add(treeUri)
-            if (mounted == null) {
-                emitString(R.string.msg_external_mount_failed)
-                return@launch
-            }
-            val updated = mountedStorageStore.load()
-            _uiState.update { it.copy(mountedStorages = updated) }
-            trash.refreshIfEnabled()
-            emitString(R.string.msg_external_mounted)
-            navigate(_uiState.value.activePane, mounted.rootVfsUri)
-        }
-    }
-
-    fun unmountExternalStorage(storage: MountedStorage) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val updated = mountedStorageStore.remove(storage.treeUri)
-            val aliveUris = updated.map { it.treeUri }.toSet()
-            val resetIds = applyStorageFallback(
-                updateState = { it.copy(mountedStorages = updated) },
-                isInvalid = { isUriUnderRemovedMount(it, aliveUris) }
-            )
-            refreshResetPanes(resetIds)
-            trash.refreshIfEnabled()
-            emitString(R.string.msg_external_unmounted)
-        }
-    }
-
-    private fun isUriUnderRemovedMount(uri: VfsUri, aliveTreeUris: Set<String>): Boolean {
-        if (uri.scheme != VfsUri.SCHEME_SAF) return false
-        val encodedTree = uri.path.substringBefore('/')
-        val decodedTree = android.net.Uri.decode(encodedTree)
-        return decodedTree !in aliveTreeUris
-    }
-
-    private fun applyStorageFallback(
-        updateState: (FileManagerUiState) -> FileManagerUiState,
-        isInvalid: (VfsUri) -> Boolean
-    ): Set<Int> {
+    private fun applyStorageFallback(isInvalid: (VfsUri) -> Boolean): Set<Int> {
         var resetIds: Set<Int> = emptySet()
         _uiState.update { state ->
-            val [next, affected] = updateState(state).fallbackRemovedPanes(isInvalid)
+            val [next, affected] = state.fallbackRemovedPanes(isInvalid)
             resetIds = affected
             next
         }
@@ -1540,7 +1370,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             if (!granted && mode != BackendMode.NO_ROOT) {
                 emitString(R.string.backend_permission_denied)
             }
-            refreshExternalStorages(notifyChanges = false)
+            storage.refreshExternalStorages(notifyChanges = false)
             refreshAll(showSpinner = false)
         }
     }
@@ -1552,77 +1382,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             }
             _uiState.update { it.copy(backendAvailability = map) }
         }
-    }
-
-    fun refreshExternalStorages(notifyChanges: Boolean = false) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val previousDetected = _uiState.value.detectedExternalStorages
-            val isPrivileged = backendManager.currentMode != BackendMode.NO_ROOT
-            val currentDetected = externalStorageMonitor.scan(isPrivileged)
-            val aliveSafMounts = mountedStorageStore.pruneDeadMounts()
-
-            val prevById = previousDetected.associateBy { it.id }
-            val currById = currentDetected.associateBy { it.id }
-            val added = currentDetected.filter { it.id !in prevById }
-            val removed = previousDetected.filter { it.id !in currById }
-            val removedPaths = removed.map { it.path }
-            val aliveSafUris = aliveSafMounts.map { it.treeUri }.toSet()
-
-            val resetIds = applyStorageFallback(
-                updateState = {
-                    it.copy(
-                        detectedExternalStorages = currentDetected,
-                        mountedStorages = aliveSafMounts
-                    )
-                },
-                isInvalid = { isUriUnderRemovedStorage(it, aliveSafUris, removedPaths) }
-            )
-            refreshResetPanes(resetIds)
-            refreshDrawerDiskUsages()
-
-            if ((added.isNotEmpty() || removed.isNotEmpty())) {
-                trash.refreshIfEnabled()
-            }
-
-            if (notifyChanges) {
-                val app = getApplication<Application>()
-                added.forEach { vol ->
-                    emitMessage(app.getString(R.string.msg_external_storage_connected, vol.label))
-                }
-                removed.forEach { vol ->
-                    emitMessage(app.getString(R.string.msg_external_storage_removed, vol.label))
-                }
-            }
-        }
-    }
-
-    fun openDetectedExternalStorage(storage: DetectedExternalStorage): Intent? {
-        if (storage.canAccessDirectly) {
-            navigate(_uiState.value.activePane, storage.vfsUri)
-            return null
-        }
-        val boundSaf = _uiState.value.mountedStorages.firstOrNull { mount ->
-            ExternalStorageMonitor.isSafMountForVolumeRoot(storage, mount)
-        }
-        if (boundSaf != null) {
-            navigate(_uiState.value.activePane, boundSaf.rootVfsUri)
-            return null
-        }
-        return externalStorageMonitor.createSafGrantIntent(storage)
-    }
-
-    private fun isUriUnderRemovedStorage(
-        uri: VfsUri,
-        aliveSafTreeUris: Set<String>,
-        removedLocalPaths: List<String>
-    ): Boolean {
-        if (isUriUnderRemovedMount(uri, aliveSafTreeUris)) return true
-        if (uri.scheme == VfsUri.SCHEME_LOCAL) {
-            return removedLocalPaths.any { root ->
-                uri.path == root || uri.path.startsWith("$root/")
-            }
-        }
-        return false
     }
 
     val pendingConflict = FileTaskManager.pendingConflict
@@ -2094,7 +1853,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     override fun onCleared() {
         thumbnailLoader.clear()
-        externalStorageMonitor.stopObserving()
+        storage.stop()
         search.stop()
         textEditorSession.persistNow()
         SshAuthInteractionManager.cancelCurrent()

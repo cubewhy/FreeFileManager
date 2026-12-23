@@ -50,12 +50,13 @@ internal fun rememberDirectoryPickerRoots(
     viewModel: FileManagerViewModel
 ): List<DirectoryPickerRoot> {
     val uiState by viewModel.uiState.collectAsState()
+    val storageState by viewModel.storage.state.collectAsState()
     val storageRoot = Environment.getExternalStorageDirectory().absolutePath
     val internalUri = remember(storageRoot) { VfsUri.local(storageRoot) }
     val rootUri = remember { VfsUri.local("/") }
     val internalLabel = stringResource(R.string.bookmark_internal_storage)
     val rootLabel = stringResource(R.string.bookmark_root)
-    val orderedExternalStorages = uiState.orderedExternalStorages
+    val orderedExternalStorages = storageState.orderedExternalStorages
 
     return remember(
         internalUri,
@@ -63,8 +64,8 @@ internal fun rememberDirectoryPickerRoots(
         internalLabel,
         rootLabel,
         orderedExternalStorages,
-        uiState.mountedStorages,
-        uiState.remoteStorages
+        storageState.mountedStorages,
+        storageState.remoteStorages
     ) {
         buildList {
             add(
@@ -89,7 +90,7 @@ internal fun rememberDirectoryPickerRoots(
                 when (entry) {
                     is ExternalStorageEntry.Detected -> {
                         val storage = entry.storage
-                        val boundSaf = uiState.mountedStorages.firstOrNull { mount ->
+                        val boundSaf = storageState.mountedStorages.firstOrNull { mount ->
                             ExternalStorageMonitor.isSafMountForVolumeRoot(storage, mount)
                         }
                         val targetUri = when {
@@ -128,7 +129,7 @@ internal fun rememberDirectoryPickerRoots(
                     }
                 }
             }
-            uiState.remoteStorages.forEach { remote ->
+            storageState.remoteStorages.forEach { remote ->
                 add(
                     DirectoryPickerRoot(
                         id = "remote:${remote.id}",
@@ -519,10 +520,10 @@ internal fun FileManagerDialogs(
             initial = dialog.editing,
             registry = viewModel.remoteProtocolRegistry,
             onDismiss = { viewModel.dismissDialog() },
-            onTestConnection = { config -> viewModel.testRemoteStorage(config) },
-            onSave = { config -> viewModel.saveRemoteStorage(config) },
+            onTestConnection = { config -> viewModel.storage.testRemoteStorage(config) },
+            onSave = { config -> viewModel.storage.saveRemoteStorage(config) },
             onDelete = if (dialog.editing != null) {
-                { config -> viewModel.removeRemoteStorage(config) }
+                { config -> viewModel.storage.removeRemoteStorage(config) }
             } else {
                 null
             }

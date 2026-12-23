@@ -99,6 +99,7 @@ internal fun FileManagerDrawerContent(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val trashState by viewModel.trash.state.collectAsState()
+    val storageState by viewModel.storage.state.collectAsState()
     val editorState by viewModel.textEditorSession.state.collectAsState()
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
@@ -107,11 +108,11 @@ internal fun FileManagerDrawerContent(
     val drawerReorderState = rememberLazyListReorderState(listState = drawerListState)
 
     var localExternalEntries by rememberSyncedReorderList(
-        uiState.orderedExternalStorages,
+        storageState.orderedExternalStorages,
         drawerReorderState.isDragging
     )
     var localRemoteStorages by rememberSyncedReorderList(
-        uiState.remoteStorages,
+        storageState.remoteStorages,
         drawerReorderState.isDragging
     )
     var localBookmarks by rememberSyncedReorderList(
@@ -133,14 +134,14 @@ internal fun FileManagerDrawerContent(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
-            result.data?.data?.let(viewModel::mountExternalStorage)
+            result.data?.data?.let(viewModel.storage::mountExternalStorage)
         }
     }
 
     val mountExternalLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { treeUri ->
-        treeUri?.let(viewModel::mountExternalStorage)
+        treeUri?.let(viewModel.storage::mountExternalStorage)
     }
 
     val storageRoot = Environment.getExternalStorageDirectory().absolutePath
@@ -208,7 +209,7 @@ internal fun FileManagerDrawerContent(
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Text(stringResource(R.string.bookmark_internal_storage))
-                            uiState.partitionUsages[internalUri]?.let { PartitionUsageBar(it) }
+                            storageState.partitionUsages[internalUri]?.let { PartitionUsageBar(it) }
                         }
                     }
                 }
@@ -221,7 +222,7 @@ internal fun FileManagerDrawerContent(
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Text(stringResource(R.string.bookmark_root))
-                            uiState.partitionUsages[rootUri]?.let { PartitionUsageBar(it) }
+                            storageState.partitionUsages[rootUri]?.let { PartitionUsageBar(it) }
                         }
                     }
                 }
@@ -256,19 +257,19 @@ internal fun FileManagerDrawerContent(
                                 localExternalEntries = localExternalEntries.swapped(from, to)
                             },
                             onDragEnd = {
-                                viewModel.reorderExternalStorages(localExternalEntries)
+                                viewModel.storage.reorderExternalStorages(localExternalEntries)
                             }
                         )
 
                         when (entry) {
                             is ExternalStorageEntry.Detected -> {
                                 val storage = entry.storage
-                                val boundSaf = uiState.mountedStorages.firstOrNull { mount ->
+                                val boundSaf = storageState.mountedStorages.firstOrNull { mount ->
                                     ExternalStorageMonitor.isSafMountForVolumeRoot(storage, mount)
                                 }
                                 val needsGrant = !storage.canAccessDirectly && boundSaf == null
-                                val usage = uiState.partitionUsages[storage.vfsUri]
-                                    ?: boundSaf?.let { uiState.partitionUsages[it.rootVfsUri] }
+                                val usage = storageState.partitionUsages[storage.vfsUri]
+                                    ?: boundSaf?.let { storageState.partitionUsages[it.rootVfsUri] }
 
                                 DrawerReorderableRow(
                                     modifier = itemModifier,
@@ -278,7 +279,7 @@ internal fun FileManagerDrawerContent(
                                     dragHandleModifier = dragHandleModifier,
                                     onClick = {
                                         val grantIntent =
-                                            viewModel.openDetectedExternalStorage(storage)
+                                            viewModel.storage.openDetectedExternalStorage(storage)
                                         closeDrawer()
                                         grantIntent?.let(grantExternalVolumeLauncher::launch)
                                     },
@@ -334,14 +335,14 @@ internal fun FileManagerDrawerContent(
                                         DrawerTwoLineLabel(
                                             title = storage.label,
                                             subtitle = storage.rootVfsUri.displayPath(),
-                                            usage = uiState.partitionUsages[storage.rootVfsUri]
+                                            usage = storageState.partitionUsages[storage.rootVfsUri]
                                         )
                                     },
                                     trailingAction = {
                                         SmallDrawerActionButton(
                                             icon = Icons.Default.Close,
                                             contentDescription = stringResource(R.string.action_unmount),
-                                            onClick = { viewModel.unmountExternalStorage(storage) }
+                                            onClick = { viewModel.storage.unmountExternalStorage(storage) }
                                         )
                                     },
                                     alwaysShowTrailingAction = false
@@ -385,7 +386,7 @@ internal fun FileManagerDrawerContent(
                                 onSwap = { from, to ->
                                     localRemoteStorages = localRemoteStorages.swapped(from, to)
                                 },
-                                onDragEnd = { viewModel.reorderRemoteStorages(localRemoteStorages) }
+                                onDragEnd = { viewModel.storage.reorderRemoteStorages(localRemoteStorages) }
                             ),
                             onClick = { navigateAndClose(remote.rootVfsUri) },
                             onLongClick = enterDrawerEditMode,

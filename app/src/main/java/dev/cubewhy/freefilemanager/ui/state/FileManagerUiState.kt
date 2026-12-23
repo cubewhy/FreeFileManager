@@ -144,16 +144,11 @@ data class FileManagerUiState(
     val activeViewer: ActiveViewer? = null,
     val showSettings: Boolean = false,
     val editorThemeSettings: EditorThemeSettings = EditorThemeSettings(),
-    val mountedStorages: List<MountedStorage> = emptyList(),
-    val partitionUsages: Map<VfsUri, DiskUsage> = emptyMap(),
     val navigationHistory: List<VfsUri> = emptyList(),
     val showQuickSheet: Boolean = false,
     val quickSheetInitialTab: QuickSheetTab = QuickSheetTab.HISTORY,
     val quickSheetPreselectedBookmark: VfsUri? = null,
     val lastQuickSheetTab: QuickSheetTab = QuickSheetTab.HISTORY,
-    val detectedExternalStorages: List<DetectedExternalStorage> = emptyList(),
-    val externalStorageOrder: List<String> = emptyList(),
-    val remoteStorages: List<RemoteStorageConfig> = emptyList(),
     val calculateChecksumRemotely: Boolean = true,
     val autoCheckUpdates: Boolean = true,
     val isCheckingUpdate: Boolean = false,
@@ -167,27 +162,6 @@ data class FileManagerUiState(
     val maxCompressionThreads: Int = ArchiveUtils.maxWorkerCount(),
     val compressionThreads: Int = ArchiveUtils.defaultWorkerCount(),
 ) {
-    val orderedExternalStorages: List<ExternalStorageEntry>
-        get() {
-            val manualOnlySafMounts = mountedStorages.filterNot { mount ->
-                detectedExternalStorages.any { detected ->
-                    ExternalStorageMonitor.isSafMountForVolumeRoot(detected, mount)
-                }
-            }
-            val entries: List<ExternalStorageEntry> =
-                detectedExternalStorages.map { ExternalStorageEntry.Detected(it) } +
-                        manualOnlySafMounts.map { ExternalStorageEntry.ManualSaf(it) }
-            if (externalStorageOrder.isEmpty()) return entries
-            val rankMap = externalStorageOrder.withIndex().associate { it.value to it.index }
-            return entries.withIndex()
-                .sortedWith(
-                    compareBy<IndexedValue<ExternalStorageEntry>> {
-                        rankMap[it.value.orderKey] ?: Int.MAX_VALUE
-                    }.thenBy { it.index }
-                )
-                .map { it.value }
-        }
-
     val activeTabState: PaneState?
         get() = tabs.firstOrNull { it.instanceId == activeTabId } ?: tabs.firstOrNull()
 
