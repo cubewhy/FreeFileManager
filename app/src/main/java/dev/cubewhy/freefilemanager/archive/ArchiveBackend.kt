@@ -10,6 +10,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import org.tukaani.xz.LZMA2Options
 import java.io.File
 import java.io.FileInputStream
 import java.io.FilterOutputStream
@@ -171,6 +172,18 @@ interface ArchiveBackend {
         throw UnsupportedOperationException("Archive backend '$id' does not support compression")
     }
 
+    fun resolveLocalVolumeFiles(archiveFile: File): List<File> {
+        if (!isPotentialSplitVolume(archiveFile.name)) return listOf(archiveFile)
+        val parentDir = archiveFile.parentFile ?: return listOf(archiveFile)
+        val siblings = parentDir.listFiles()?.filter { it.isFile }?.map { it.name }.orEmpty()
+        val volumeNames = resolveVolumeNames(archiveFile.name, siblings)
+        return if (volumeNames.isEmpty()) {
+            listOf(archiveFile)
+        } else {
+            volumeNames.map { File(parentDir, it) }
+        }
+    }
+
     fun canModify(archiveFile: File): Boolean = capabilities.canModifyInPlace
 
     fun matchesMagic(header: ByteArray, length: Int, file: File): Boolean = false
@@ -328,6 +341,15 @@ class ArchiveRegistry {
 }
 
 internal object ArchiveUtils {
+    fun createSafeLzma2Options(level: Int): LZMA2Options {
+        val clamped = level.coerceIn(1, 9)
+        if (clamped <= 7) return LZMA2Options(clamped)
+        return LZMA2Options(7).apply {
+            niceLen = if (clamped == 8) 128 else LZMA2Options.NICE_LEN_MAX
+            depthLimit = if (clamped == 8) 128 else 0
+        }
+    }
+
     fun maxWorkerCount(): Int =
         (Runtime.getRuntime().availableProcessors() - 1).coerceAtLeast(1)
 
@@ -590,7 +612,7 @@ internal object ArchiveUtils {
         vfsManager: VfsManager
     ): String {
         val dot = originalBase.lastIndexOf('.')
-        val (rawStem, ext) = if (dot > 0) {
+        val [rawStem, ext] = if (dot > 0) {
             originalBase.substring(0, dot) to originalBase.substring(dot)
         } else {
             originalBase to ""
@@ -598,7 +620,7 @@ internal object ArchiveUtils {
 
         val match = AUTO_RENAME_SUFFIX_REGEX.matchEntire(rawStem)
         val parsedIndex = match?.groupValues?.get(2)?.toIntOrNull()
-        val (baseStem, startIndex) = if (match != null && parsedIndex != null) {
+        val [baseStem, startIndex] = if (match != null && parsedIndex != null) {
             match.groupValues[1] to (parsedIndex + 1)
         } else {
             rawStem to 1

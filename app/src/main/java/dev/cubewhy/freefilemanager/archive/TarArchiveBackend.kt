@@ -77,18 +77,6 @@ class TarArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         return ArchiveUtils.collectNumericVolumes(baseName, siblingFileNames)
     }
 
-    private fun resolveLocalVolumeFiles(archiveFile: File): List<File> {
-        if (!isPotentialSplitVolume(archiveFile.name)) return listOf(archiveFile)
-        val parentDir = archiveFile.parentFile ?: return listOf(archiveFile)
-        val siblings = parentDir.listFiles()?.filter { it.isFile }?.map { it.name }.orEmpty()
-        val volumeNames = resolveVolumeNames(archiveFile.name, siblings)
-        return if (volumeNames.isEmpty()) {
-            listOf(archiveFile)
-        } else {
-            volumeNames.map { File(parentDir, it) }
-        }
-    }
-
     override suspend fun readEntries(
         archiveFile: File,
         archiveName: String,

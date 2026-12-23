@@ -143,18 +143,6 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         return ordered
     }
 
-    private fun resolveLocalVolumeFiles(archiveFile: File): List<File> {
-        if (!isPotentialSplitVolume(archiveFile.name)) return listOf(archiveFile)
-        val parentDir = archiveFile.parentFile ?: return listOf(archiveFile)
-        val siblings = parentDir.listFiles()?.filter { it.isFile }?.map { it.name }.orEmpty()
-        val volumeNames = resolveVolumeNames(archiveFile.name, siblings)
-        return if (volumeNames.isEmpty()) {
-            listOf(archiveFile)
-        } else {
-            volumeNames.map { File(parentDir, it) }
-        }
-    }
-
     private fun isPkwareSplitSet(volumeFiles: List<File>): Boolean =
         volumeFiles.size > 1 && PKWARE_SPLIT_PART_REGEX.matches(volumeFiles.first().name)
 

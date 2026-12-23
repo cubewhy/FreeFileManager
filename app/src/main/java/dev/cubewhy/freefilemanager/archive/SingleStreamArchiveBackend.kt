@@ -85,18 +85,6 @@ class SingleStreamArchiveBackend(
         return ArchiveUtils.collectNumericVolumes(baseName, siblingFileNames)
     }
 
-    private fun resolveLocalVolumeFiles(archiveFile: File): List<File> {
-        if (!isPotentialSplitVolume(archiveFile.name)) return listOf(archiveFile)
-        val parentDir = archiveFile.parentFile ?: return listOf(archiveFile)
-        val siblings = parentDir.listFiles()?.filter { it.isFile }?.map { it.name }.orEmpty()
-        val volumeNames = resolveVolumeNames(archiveFile.name, siblings)
-        return if (volumeNames.isEmpty()) {
-            listOf(archiveFile)
-        } else {
-            volumeNames.map { File(parentDir, it) }
-        }
-    }
-
     override suspend fun readEntries(
         archiveFile: File,
         archiveName: String,
@@ -247,15 +235,6 @@ class SingleStreamArchiveBackend(
     }
 
     companion object {
-        private fun createSafeLzma2Options(level: Int): LZMA2Options {
-            val clamped = level.coerceIn(1, 9)
-            if (clamped <= 7) return LZMA2Options(clamped)
-            return LZMA2Options(7).apply {
-                niceLen = if (clamped == 8) 128 else LZMA2Options.NICE_LEN_MAX
-                depthLimit = if (clamped == 8) 128 else 0
-            }
-        }
-
         fun gzip(cacheDir: File) = SingleStreamArchiveBackend(
             id = "gz",
             displayName = "Gzip (.gz)",
@@ -317,7 +296,7 @@ class SingleStreamArchiveBackend(
             algorithm = CompressionAlgorithm.XZ,
             levelSpec = CompressionLevelSpec(min = 1, max = 9, defaultLevel = 7),
             wrapInput = { XZCompressorInputStream(it) },
-            wrapOutput = { out, level, _, _, _ -> XZOutputStream(out, createSafeLzma2Options(level ?: 7)) },
+            wrapOutput = { out, level, _, _, _ -> XZOutputStream(out, ArchiveUtils.createSafeLzma2Options(level ?: 7)) },
             magicMatcher = { h, len -> ArchiveUtils.hasPrefix(h, len, 0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00) }
         )
 

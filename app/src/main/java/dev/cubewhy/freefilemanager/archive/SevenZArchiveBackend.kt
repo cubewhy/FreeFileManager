@@ -13,7 +13,6 @@ import org.apache.commons.compress.archivers.sevenz.SevenZMethod
 import org.apache.commons.compress.archivers.sevenz.SevenZMethodConfiguration
 import org.apache.commons.compress.archivers.sevenz.SevenZOutputFile
 import org.apache.commons.compress.utils.MultiReadOnlySeekableByteChannel
-import org.tukaani.xz.LZMA2Options
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.FilterInputStream
@@ -58,18 +57,6 @@ class SevenZArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         return ArchiveUtils.collectNumericVolumes(baseName, siblingFileNames)
     }
 
-    private fun resolveLocalVolumeFiles(archiveFile: File): List<File> {
-        if (!isPotentialSplitVolume(archiveFile.name)) return listOf(archiveFile)
-        val parentDir = archiveFile.parentFile ?: return listOf(archiveFile)
-        val siblings = parentDir.listFiles()?.filter { it.isFile }?.map { it.name }.orEmpty()
-        val volumeNames = resolveVolumeNames(archiveFile.name, siblings)
-        return if (volumeNames.isEmpty()) {
-            listOf(archiveFile)
-        } else {
-            volumeNames.map { File(parentDir, it) }
-        }
-    }
-
     private fun openSevenZFile(archiveFile: File, password: String?): SevenZFile {
         val volumeFiles = resolveLocalVolumeFiles(archiveFile)
         var channel: SeekableByteChannel? = null
@@ -79,7 +66,7 @@ class SevenZArchiveBackend(private val cacheDir: File) : ArchiveBackend {
                 channel = MultiReadOnlySeekableByteChannel.forFiles(*volumeFiles.toTypedArray())
                 builder.setSeekableByteChannel(channel)
             } else {
-                builder.setFile(volumeFiles.first())
+                builder.file = volumeFiles.first()
             }
             if (password != null) {
                 builder.setPassword(password.toCharArray())
@@ -228,7 +215,7 @@ class SevenZArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         }
         val tempFile = File.createTempFile("compress_", ".7z", cacheDir)
         try {
-            val (items, totalBytes) = ArchiveUtils.collectFiles(vfsManager, request.sources)
+            val [items, totalBytes] = ArchiveUtils.collectFiles(vfsManager, request.sources)
             var processedBytes = 0L
             var processedItems = 0
 
@@ -240,11 +227,11 @@ class SevenZArchiveBackend(private val cacheDir: File) : ArchiveBackend {
             val methodConfig = when (request.algorithm) {
                 CompressionAlgorithm.LZMA2 -> SevenZMethodConfiguration(
                     SevenZMethod.LZMA2,
-                    createSafeLzma2Options(level ?: 7)
+                    ArchiveUtils.createSafeLzma2Options(level ?: 7)
                 )
                 CompressionAlgorithm.LZMA -> SevenZMethodConfiguration(
                     SevenZMethod.LZMA,
-                    createSafeLzmaOptions(level ?: 7)
+                    ArchiveUtils.createSafeLzma2Options(level ?: 7)
                 )
                 CompressionAlgorithm.DEFLATE -> SevenZMethodConfiguration(
                     SevenZMethod.DEFLATE,
@@ -261,7 +248,7 @@ class SevenZArchiveBackend(private val cacheDir: File) : ArchiveBackend {
             SevenZOutputFile(tempFile, passwordChars).use { out ->
                 out.setContentMethods(listOf(methodConfig))
                 val buffer = ByteArray(64 * 1024)
-                for ((node, relPath) in items) {
+                for ([node, relPath] in items) {
                     currentCoroutineContext().ensureActive()
                     val entry = SevenZArchiveEntry().apply {
                         name = relPath
@@ -303,24 +290,6 @@ class SevenZArchiveBackend(private val cacheDir: File) : ArchiveBackend {
             )
         } finally {
             tempFile.delete()
-        }
-    }
-
-    private fun createSafeLzma2Options(level: Int): LZMA2Options {
-        val clamped = level.coerceIn(1, 9)
-        if (clamped <= 7) return LZMA2Options(clamped)
-        return LZMA2Options(7).apply {
-            niceLen = if (clamped == 8) 128 else LZMA2Options.NICE_LEN_MAX
-            depthLimit = if (clamped == 8) 128 else 0
-        }
-    }
-
-    private fun createSafeLzmaOptions(level: Int): LZMA2Options {
-        val clamped = level.coerceIn(1, 9)
-        if (clamped <= 7) return LZMA2Options(clamped)
-        return LZMA2Options(7).apply {
-            niceLen = if (clamped == 8) 128 else LZMA2Options.NICE_LEN_MAX
-            depthLimit = if (clamped == 8) 128 else 0
         }
     }
 
