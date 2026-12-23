@@ -114,3 +114,56 @@ internal fun RemoteSwitchRow(
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
+
+@Composable
+internal fun RemoteUsernameField(
+    value: String,
+    onValueChange: (String) -> Unit
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(stringResource(R.string.remote_username)) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth()
+    )
+}
+
+@Composable
+internal fun RemoteCredentialsSection(
+    anonymous: Boolean,
+    username: String,
+    password: String,
+    onAnonymousChange: (Boolean) -> Unit,
+    onUsernameChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit
+) {
+    RemoteSwitchRow(
+        label = stringResource(R.string.remote_anonymous),
+        checked = anonymous,
+        onCheckedChange = onAnonymousChange
+    )
+    if (!anonymous) {
+        RemoteUsernameField(value = username, onValueChange = onUsernameChange)
+        SecretTextField(
+            value = password,
+            label = stringResource(R.string.remote_password),
+            onValueChange = onPasswordChange
+        )
+    }
+}
+
+@Composable
+internal fun RemoteBasePathField(
+    value: String,
+    onValueChange: (String) -> Unit
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(stringResource(R.string.remote_base_path)) },
+        placeholder = { Text("/") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth()
+    )
+}

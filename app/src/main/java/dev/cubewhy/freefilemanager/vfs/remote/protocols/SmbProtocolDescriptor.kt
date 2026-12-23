@@ -58,6 +58,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
+import kotlin.time.Duration.Companion.milliseconds
 
 data class SmbOptions(
     val host: String = "",
@@ -120,18 +121,14 @@ object SmbProtocolDescriptor : RemoteProtocolDescriptor<SmbOptions> {
     override fun createClient(displayName: String, options: SmbOptions, cacheDir: File): RemoteClient =
         SmbRemoteClient(displayName, options)
 
-    @OptIn(ExperimentalLayoutApi::class)
     @Composable
     override fun ConfigFields(options: SmbOptions, onChange: (SmbOptions) -> Unit) {
-        val context = LocalContext.current
         val scope = rememberCoroutineScope()
         val latestOptions by rememberUpdatedState(options)
         val latestOnChange by rememberUpdatedState(onChange)
-
-        var isScanningHosts by remember { mutableStateOf(false) }
-        var hasScannedHosts by remember { mutableStateOf(false) }
-        var discoveredHosts by remember { mutableStateOf<List<DiscoveredSmbHost>>(emptyList()) }
-        var scanJob by remember { mutableStateOf<Job?>(null) }
+        val sharesFailedFallback by rememberUpdatedState(
+            stringResource(R.string.remote_smb_shares_failed)
+        )
 
         var isDetectingShares by remember { mutableStateOf(false) }
         var detectedShares by remember { mutableStateOf<List<SmbShareInfo>>(emptyList()) }
@@ -140,33 +137,13 @@ object SmbProtocolDescriptor : RemoteProtocolDescriptor<SmbOptions> {
         var shareJob by remember { mutableStateOf<Job?>(null) }
 
         DisposableEffect(Unit) {
-            onDispose {
-                scanJob?.cancel()
-                shareJob?.cancel()
-            }
+            onDispose { shareJob?.cancel() }
         }
 
-        fun startHostScan() {
-            scanJob?.cancel()
-            discoveredHosts = emptyList()
-            hasScannedHosts = true
-            isScanningHosts = true
-            scanJob = scope.launch {
-                val collector = launch {
-                    SmbDiscovery.discover(context).collect { list ->
-                        discoveredHosts = list
-                    }
-                }
-                delay(6_000L)
-                collector.cancel()
-                isScanningHosts = false
-            }
-        }
-
-        fun stopHostScan() {
-            scanJob?.cancel()
-            scanJob = null
-            isScanningHosts = false
+        fun clearShareDetection() {
+            detectedShares = emptyList()
+            shareDetectError = null
+            shareDetectEmpty = false
         }
 
         fun detectShares(targetOptions: SmbOptions, silentOnError: Boolean = false) {
@@ -188,102 +165,24 @@ object SmbProtocolDescriptor : RemoteProtocolDescriptor<SmbOptions> {
                 }.onFailure { err ->
                     detectedShares = emptyList()
                     if (!silentOnError) {
-                        shareDetectError = err.message
-                            ?: context.getString(R.string.remote_smb_shares_failed)
+                        shareDetectError = err.message ?: sharesFailedFallback
                     }
                 }
             }
         }
 
-        OutlinedButton(
-            onClick = { if (isScanningHosts) stopHostScan() else startHostScan() },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            if (isScanningHosts) {
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(stringResource(R.string.remote_smb_scanning))
-                Spacer(modifier = Modifier.width(8.dp))
-                Icon(
-                    imageVector = Icons.Default.Stop,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
+        SmbHostDiscoverySection(
+            onSelectHost = { item ->
+                val updated = options.copy(
+                    host = item.host,
+                    port = item.port,
+                    share = if (options.host == item.host) options.share else ""
                 )
-            } else {
-                Icon(
-                    imageVector = Icons.Default.WifiFind,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(stringResource(R.string.remote_smb_discover))
+                onChange(updated)
+                clearShareDetection()
+                detectShares(updated, silentOnError = true)
             }
-        }
-
-        if (discoveredHosts.isNotEmpty()) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    discoveredHosts.forEachIndexed { index, item ->
-                        if (index > 0) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    stopHostScan()
-                                    val updated = options.copy(
-                                        host = item.host,
-                                        port = item.port,
-                                        share = if (options.host == item.host) options.share else ""
-                                    )
-                                    onChange(updated)
-                                    detectedShares = emptyList()
-                                    shareDetectError = null
-                                    shareDetectEmpty = false
-                                    detectShares(updated, silentOnError = true)
-                                }
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Computer,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = item.name ?: item.host,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${item.host}:${item.port}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        } else if (hasScannedHosts && !isScanningHosts) {
-            Text(
-                text = stringResource(R.string.remote_smb_no_devices),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+        )
 
         HostPortRow(
             host = options.host,
@@ -291,83 +190,21 @@ object SmbProtocolDescriptor : RemoteProtocolDescriptor<SmbOptions> {
             hostPlaceholder = "192.168.1.10",
             onHostChange = { newHost ->
                 onChange(options.copy(host = newHost))
-                if (newHost.trim() != options.host.trim()) {
-                    detectedShares = emptyList()
-                    shareDetectError = null
-                    shareDetectEmpty = false
-                }
+                if (newHost.trim() != options.host.trim()) clearShareDetection()
             },
             onPortChange = { onChange(options.copy(port = it)) }
         )
 
-        OutlinedTextField(
-            value = options.share,
-            onValueChange = { onChange(options.copy(share = it)) },
-            label = { Text(stringResource(R.string.remote_smb_share)) },
-            placeholder = { Text("Public") },
-            singleLine = true,
-            trailingIcon = {
-                if (isDetectingShares) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp
-                    )
-                } else {
-                    IconButton(
-                        onClick = { detectShares(options, silentOnError = false) },
-                        enabled = options.host.isNotBlank() && options.port in 1..65535
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = stringResource(R.string.remote_smb_detect_shares)
-                        )
-                    }
-                }
-            },
-            modifier = Modifier.fillMaxWidth()
+        SmbShareSection(
+            share = options.share,
+            canDetect = options.host.isNotBlank() && options.port in 1..65535,
+            isDetecting = isDetectingShares,
+            detectedShares = detectedShares,
+            isEmpty = shareDetectEmpty,
+            error = shareDetectError,
+            onShareChange = { onChange(options.copy(share = it)) },
+            onDetectClick = { detectShares(options, silentOnError = false) }
         )
-
-        if (detectedShares.isNotEmpty()) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                detectedShares.forEach { shareInfo ->
-                    val selected = options.share.trim().equals(shareInfo.name, ignoreCase = true)
-                    FilterChip(
-                        selected = selected,
-                        onClick = { onChange(options.copy(share = shareInfo.name)) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.FolderShared,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = shareInfo.name,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    )
-                }
-            }
-        } else if (shareDetectEmpty) {
-            Text(
-                text = stringResource(R.string.remote_smb_no_shares),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        } else if (shareDetectError != null) {
-            Text(
-                text = shareDetectError.orEmpty(),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
-            )
-        }
 
         OutlinedTextField(
             value = options.domain,
@@ -376,32 +213,202 @@ object SmbProtocolDescriptor : RemoteProtocolDescriptor<SmbOptions> {
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
-        RemoteSwitchRow(
-            label = stringResource(R.string.remote_anonymous),
-            checked = options.anonymous,
-            onCheckedChange = { onChange(options.copy(anonymous = it)) }
+        RemoteCredentialsSection(
+            anonymous = options.anonymous,
+            username = options.username,
+            password = options.password,
+            onAnonymousChange = { onChange(options.copy(anonymous = it)) },
+            onUsernameChange = { onChange(options.copy(username = it)) },
+            onPasswordChange = { onChange(options.copy(password = it)) }
         )
-        if (!options.anonymous) {
-            OutlinedTextField(
-                value = options.username,
-                onValueChange = { onChange(options.copy(username = it)) },
-                label = { Text(stringResource(R.string.remote_username)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            SecretTextField(
-                value = options.password,
-                label = stringResource(R.string.remote_password),
-                onValueChange = { onChange(options.copy(password = it)) }
-            )
-        }
-        OutlinedTextField(
+        RemoteBasePathField(
             value = options.basePath,
-            onValueChange = { onChange(options.copy(basePath = it)) },
-            label = { Text(stringResource(R.string.remote_base_path)) },
-            placeholder = { Text("/") },
-            singleLine = true,
+            onValueChange = { onChange(options.copy(basePath = it)) }
+        )
+    }
+}
+
+@Composable
+private fun SmbHostDiscoverySection(
+    onSelectHost: (DiscoveredSmbHost) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var isScanning by remember { mutableStateOf(false) }
+    var hasScanned by remember { mutableStateOf(false) }
+    var discoveredHosts by remember { mutableStateOf<List<DiscoveredSmbHost>>(emptyList()) }
+    var scanJob by remember { mutableStateOf<Job?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose { scanJob?.cancel() }
+    }
+
+    fun stopScan() {
+        scanJob?.cancel()
+        scanJob = null
+        isScanning = false
+    }
+
+    fun startScan() {
+        scanJob?.cancel()
+        discoveredHosts = emptyList()
+        hasScanned = true
+        isScanning = true
+        scanJob = scope.launch {
+            val collector = launch {
+                SmbDiscovery.discover(context).collect { discoveredHosts = it }
+            }
+            delay(6_000L.milliseconds)
+            collector.cancel()
+            isScanning = false
+        }
+    }
+
+    OutlinedButton(
+        onClick = { if (isScanning) stopScan() else startScan() },
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        if (isScanning) {
+            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(stringResource(R.string.remote_smb_scanning))
+            Spacer(modifier = Modifier.width(8.dp))
+            Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+        } else {
+            Icon(Icons.Default.WifiFind, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(stringResource(R.string.remote_smb_discover))
+        }
+    }
+
+    if (discoveredHosts.isNotEmpty()) {
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
             modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                discoveredHosts.forEachIndexed { index, item ->
+                    if (index > 0) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                stopScan()
+                                onSelectHost(item)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Computer,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = item.name ?: item.host,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${item.host}:${item.port}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    } else if (hasScanned && !isScanning) {
+        Text(
+            text = stringResource(R.string.remote_smb_no_devices),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SmbShareSection(
+    share: String,
+    canDetect: Boolean,
+    isDetecting: Boolean,
+    detectedShares: List<SmbShareInfo>,
+    isEmpty: Boolean,
+    error: String?,
+    onShareChange: (String) -> Unit,
+    onDetectClick: () -> Unit
+) {
+    OutlinedTextField(
+        value = share,
+        onValueChange = onShareChange,
+        label = { Text(stringResource(R.string.remote_smb_share)) },
+        placeholder = { Text("Public") },
+        singleLine = true,
+        trailingIcon = {
+            if (isDetecting) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+            } else {
+                IconButton(onClick = onDetectClick, enabled = canDetect) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = stringResource(R.string.remote_smb_detect_shares)
+                    )
+                }
+            }
+        },
+        modifier = Modifier.fillMaxWidth()
+    )
+
+    if (detectedShares.isNotEmpty()) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            detectedShares.forEach { shareInfo ->
+                FilterChip(
+                    selected = share.trim().equals(shareInfo.name, ignoreCase = true),
+                    onClick = { onShareChange(shareInfo.name) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.FolderShared,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = shareInfo.name,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
+            }
+        }
+    } else if (isEmpty) {
+        Text(
+            text = stringResource(R.string.remote_smb_no_shares),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    } else if (error != null) {
+        Text(
+            text = error,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error
         )
     }
 }

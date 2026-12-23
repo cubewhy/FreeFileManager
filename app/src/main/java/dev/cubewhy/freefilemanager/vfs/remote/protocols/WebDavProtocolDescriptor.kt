@@ -110,32 +110,17 @@ object WebDavProtocolDescriptor : RemoteProtocolDescriptor<WebDavOptions> {
                 onChange(options.copy(useHttps = https, port = nextPort))
             }
         )
-        RemoteSwitchRow(
-            label = stringResource(R.string.remote_anonymous),
-            checked = options.anonymous,
-            onCheckedChange = { onChange(options.copy(anonymous = it)) }
+        RemoteCredentialsSection(
+            anonymous = options.anonymous,
+            username = options.username,
+            password = options.password,
+            onAnonymousChange = { onChange(options.copy(anonymous = it)) },
+            onUsernameChange = { onChange(options.copy(username = it)) },
+            onPasswordChange = { onChange(options.copy(password = it)) }
         )
-        if (!options.anonymous) {
-            OutlinedTextField(
-                value = options.username,
-                onValueChange = { onChange(options.copy(username = it)) },
-                label = { Text(stringResource(R.string.remote_username)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            SecretTextField(
-                value = options.password,
-                label = stringResource(R.string.remote_password),
-                onValueChange = { onChange(options.copy(password = it)) }
-            )
-        }
-        OutlinedTextField(
+        RemoteBasePathField(
             value = options.basePath,
-            onValueChange = { onChange(options.copy(basePath = it)) },
-            label = { Text(stringResource(R.string.remote_base_path)) },
-            placeholder = { Text("/") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
+            onValueChange = { onChange(options.copy(basePath = it)) }
         )
         if (options.useHttps) {
             RemoteSwitchRow(

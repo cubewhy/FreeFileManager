@@ -124,12 +124,9 @@ object SftpProtocolDescriptor : RemoteProtocolDescriptor<SftpOptions> {
             onHostChange = { onChange(options.copy(host = it)) },
             onPortChange = { onChange(options.copy(port = it)) }
         )
-        OutlinedTextField(
+        RemoteUsernameField(
             value = options.username,
-            onValueChange = { onChange(options.copy(username = it)) },
-            label = { Text(stringResource(R.string.remote_username)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
+            onValueChange = { onChange(options.copy(username = it)) }
         )
 
         val useKey = options.auth is SftpAuth.PrivateKey
@@ -179,13 +176,9 @@ object SftpProtocolDescriptor : RemoteProtocolDescriptor<SftpOptions> {
             }
         }
 
-        OutlinedTextField(
+        RemoteBasePathField(
             value = options.basePath,
-            onValueChange = { onChange(options.copy(basePath = it)) },
-            label = { Text(stringResource(R.string.remote_base_path)) },
-            placeholder = { Text("/") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
+            onValueChange = { onChange(options.copy(basePath = it)) }
         )
     }
 }
