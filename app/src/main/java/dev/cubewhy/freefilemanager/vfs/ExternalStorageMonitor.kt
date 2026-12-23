@@ -4,7 +4,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.storage.StorageManager
@@ -14,6 +13,7 @@ import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import java.io.File
 import java.util.Locale
+import androidx.core.net.toUri
 
 enum class ExternalStorageKind {
     SD_CARD,
@@ -32,7 +32,7 @@ data class DetectedExternalStorage(
     val vfsUri: VfsUri get() = VfsUri.local(path)
 }
 
-class ExternalStorageMonitor(private val context: Context) {
+class ExternalStorageMonitor(context: Context) {
     private val appContext = context.applicationContext
     private val storageManager = appContext.getSystemService(StorageManager::class.java)
 
@@ -72,7 +72,6 @@ class ExternalStorageMonitor(private val context: Context) {
             )
         }
 
-        // 兜底：部分设备/Root 环境下未进入 storageVolumes 但已挂载在 /storage 下的可移动卷
         val knownPaths = result.values.map { it.path }.toSet()
         fallbackRoots.forEach { path ->
             if (path in knownPaths) return@forEach
@@ -229,7 +228,7 @@ class ExternalStorageMonitor(private val context: Context) {
             mount: MountedStorage
         ): Boolean {
             val uuid = storage.uuid ?: return false
-            val treeUri = runCatching { Uri.parse(mount.treeUri) }.getOrNull() ?: return false
+            val treeUri = runCatching { mount.treeUri.toUri() }.getOrNull() ?: return false
             if (treeUri.authority != "com.android.externalstorage.documents") return false
             val treeDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
                 ?: return false
