@@ -46,9 +46,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material.icons.filled.Unarchive
-import androidx.compose.material.icons.filled.ViewColumn
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -298,7 +296,7 @@ internal fun FileManagerTopBar(
                             text = { Text(stringResource(R.string.action_search)) },
                             onClick = {
                                 topMenuExpanded = false
-                                viewModel.openSearch()
+                                viewModel.search.open()
                             }
                         )
                         DropdownMenuItem(
@@ -614,7 +612,7 @@ private class PathDiffHolder(initialPath: String) {
     fun update(newPath: String): PathDiffState {
         val prevPath = state.fullPath
         if (prevPath != newPath) {
-            val (prefix, oldSuffix, newSuffix) = splitPathCommonPrefix(prevPath, newPath)
+            val [prefix, oldSuffix, newSuffix] = splitPathCommonPrefix(prevPath, newPath)
             state = PathDiffState(
                 fullPath = newPath,
                 commonPrefix = prefix,

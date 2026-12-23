@@ -152,6 +152,7 @@ internal fun FileManagerOverlays(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val trashState by viewModel.trash.state.collectAsState()
+    val searchState by viewModel.search.state.collectAsState()
     val editorState by viewModel.textEditorSession.state.collectAsState()
     val knownSshHosts by viewModel.sshKnownHosts.collectAsState()
 
@@ -237,27 +238,27 @@ internal fun FileManagerOverlays(
         }
     }
 
-    if (uiState.showSearch) {
+    if (searchState.isVisible) {
         PredictiveBackContainer(
             enabled = uiState.activeViewer == null &&
                     !editorState.isVisible &&
                     uiState.dialog == FileDialogState.None,
-            onBack = { viewModel.closeSearch() }
+            onBack = { viewModel.search.close() }
         ) {
             SearchScreen(
                 rootUri = uiState.activePaneState.uri,
                 includeHidden = uiState.showHidden,
-                history = uiState.searchHistory,
-                progress = uiState.searchProgress,
+                history = searchState.history,
+                progress = searchState.progress,
                 openerRegistry = viewModel.fileOpenerRegistry,
                 thumbnailLoader = viewModel.thumbnailLoader,
-                onStartSearch = { viewModel.startSearch(it) },
-                onStopSearch = { viewModel.stopSearch() },
-                onRemoveHistoryItem = { viewModel.removeSearchHistoryItem(it) },
-                onClearHistory = { viewModel.clearSearchHistory() },
-                onOpenHit = { viewModel.openSearchHit(it) },
-                onLocateHit = { viewModel.locateSearchHit(it) },
-                onBack = { viewModel.closeSearch() }
+                onStartSearch = { viewModel.search.start(it) },
+                onStopSearch = { viewModel.search.stop() },
+                onRemoveHistoryItem = { viewModel.search.removeHistoryItem(it) },
+                onClearHistory = { viewModel.search.clearHistory() },
+                onOpenHit = { viewModel.search.openHit(it) },
+                onLocateHit = { viewModel.search.locateHit(it) },
+                onBack = { viewModel.search.close() }
             )
         }
     }

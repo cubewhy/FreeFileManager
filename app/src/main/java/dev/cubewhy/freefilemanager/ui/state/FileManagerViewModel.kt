@@ -92,6 +92,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     private val prefs = FileManagerPrefs(application)
     val backendManager = container.backendManager
     val vfsManager = container.vfsManager
+    val fileOpenerRegistry = FileOpenerRegistry()
+
     val trash = TrashController(
         application = application,
         vfsManager = vfsManager,
@@ -108,6 +110,25 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         onEmitMessage = { emitMessage(it) },
         onEmitString = { emitString(it) }
     )
+    val search = SearchController(
+        application = application,
+        vfsManager = vfsManager,
+        fileOpenerRegistry = fileOpenerRegistry,
+        scope = viewModelScope,
+        onNavigate = { uri, highlightUri ->
+            navigate(_uiState.value.activePane, uri, recordHistory = true, highlightUri = highlightUri)
+        },
+        onClearFilter = {
+            _uiState.update { it.copy(isFilterVisible = false, filterQuery = "") }
+        },
+        onOpenWithOpener = { node, opener ->
+            openWithOpener(_uiState.value.activePane, node, opener)
+        },
+        onShowOpenWithDialog = { node ->
+            _uiState.update { it.copy(dialog = FileDialogState.OpenWith(it.activePane, node)) }
+        },
+        onEmitString = { emitString(it) }
+    )
     val archiveRegistry = container.archiveRegistry
     val remoteProtocolRegistry = container.remoteProtocolRegistry
     private val remoteStorageStore = container.remoteStorageStore
@@ -115,7 +136,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     val sshKnownHosts: StateFlow<List<KnownSshHost>> = sshKnownHostsStore.hosts
     private val remoteVfsProvider = container.remoteVfsProvider
     private val mountedStorageStore = container.mountedStorageStore
-    val fileOpenerRegistry = FileOpenerRegistry()
     val textEditorSession = TextEditorSession(
         context = application,
         vfsManager = vfsManager,
@@ -139,10 +159,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     private val _uiState: MutableStateFlow<FileManagerUiState>
     val uiState: StateFlow<FileManagerUiState>
-
-    private val searchEngine = VfsSearchEngine(vfsManager)
-    private val searchHistoryStore = SearchHistoryStore(application)
-    private var searchJob: Job? = null
 
     private val refreshJobs = mutableMapOf<Int, Job>()
     private val refreshTokens = mutableMapOf<Int, Long>()
@@ -177,7 +193,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 isShizukuAvailable = { _uiState.value.backendAvailability[BackendMode.SHIZUKU] == true },
                 onOpenAsArchive = { apkNode ->
                     closeViewer()
-                    if (_uiState.value.showSearch) closeSearch()
+                    if (search.state.value.isVisible) search.close()
                     navigate(_uiState.value.activePane, VfsUri.archive(apkNode.uri))
                 }
             )
@@ -215,7 +231,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 backButtonBehavior = prefs.backButtonBehavior,
                 mountedStorages = mountedStorageStore.load(),
                 externalStorageOrder = prefs.loadExternalStorageOrder(),
-                searchHistory = searchHistoryStore.load(),
                 navigationHistory = prefs.loadNavigationHistory(),
                 remoteStorages = remoteStorageStore.load(),
                 calculateChecksumRemotely = prefs.calculateChecksumRemotely,
@@ -725,7 +740,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             it.copy(
                 showServer = true,
                 showSettings = false,
-                showSearch = false,
                 activeViewer = null,
                 showQuickSheet = false,
                 showPendingQueueSheet = false,
@@ -943,7 +957,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             it.copy(
                 activePane = if (isTabbed) it.activePane else targetSide,
                 showSettings = false,
-                showSearch = false,
                 activeViewer = null,
                 showQuickSheet = false,
                 showPendingQueueSheet = false,
@@ -1080,7 +1093,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update {
             it.copy(
                 showSettings = false,
-                showSearch = false,
                 activeViewer = null,
                 showQuickSheet = false,
                 showPendingQueueSheet = false,
@@ -2179,11 +2191,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         updatePane(side) { it.copy(highlightRequest = null) }
     }
 
-    fun removeSearchHistoryItem(query: String) {
-        val updated = searchHistoryStore.remove(query)
-        _uiState.update { it.copy(searchHistory = updated) }
-    }
-
     suspend fun validateCreatePath(side: PaneSide, rawInput: String): CreatePathCheck {
         val parentUri = _uiState.value.paneState(side).uri
         return runCatching { vfsManager.validateCreatePath(parentUri, rawInput) }
@@ -2210,20 +2217,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 emitMessage(it.message ?: "Error")
             }
         }
-    }
-
-    fun locateSearchHit(hit: SearchHit) {
-        stopSearch()
-        val side = _uiState.value.activePane
-        val targetDir = vfsManager.parentOf(hit.node.uri) ?: hit.node.uri
-        _uiState.update {
-            it.copy(
-                showSearch = false,
-                isFilterVisible = false,
-                filterQuery = ""
-            )
-        }
-        navigate(side, targetDir, recordHistory = true, highlightUri = hit.node.uri)
     }
 
     fun onItemClick(side: PaneSide, node: VfsNode) {
@@ -2402,7 +2395,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         dismissContextSheet()
         when (opener) {
             is NavigationOpener -> {
-                if (_uiState.value.showSearch) closeSearch()
+                if (search.state.value.isVisible) search.close()
                 navigate(side, opener.targetUri(node))
             }
             is TextEditorFileOpener -> textEditorSession.openFile(node)
@@ -2742,86 +2735,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         addBookmark(VfsNode(uri = currentUri, name = name, isDirectory = true))
     }
 
-    // --- Search ---
-
-    fun openSearch() {
-        _uiState.update {
-            it.copy(
-                showSearch = true,
-                searchHistory = searchHistoryStore.load()
-            )
-        }
-    }
-
-    fun closeSearch() {
-        stopSearch()
-        _uiState.update { it.copy(showSearch = false) }
-    }
-
-    fun startSearch(request: SearchRequest) {
-        stopSearch()
-        val recordedQuery = request.nameQuery.ifBlank { request.contentQuery }
-        val updatedHistory = searchHistoryStore.record(recordedQuery)
-        _uiState.update {
-            it.copy(
-                searchHistory = updatedHistory,
-                searchProgress = SearchProgressState(isRunning = true)
-            )
-        }
-        searchJob = viewModelScope.launch {
-            runCatching {
-                searchEngine.search(request).collect { progress ->
-                    _uiState.update { it.copy(searchProgress = progress) }
-                }
-            }.onFailure { err ->
-                val msg = if (err is PatternSyntaxException) {
-                    getApplication<Application>().getString(R.string.search_invalid_regex)
-                } else {
-                    err.message ?: "Error"
-                }
-                _uiState.update {
-                    it.copy(searchProgress = it.searchProgress.copy(isRunning = false, error = msg))
-                }
-            }
-        }
-    }
-
-    fun stopSearch() {
-        searchJob?.cancel()
-        searchJob = null
-        _uiState.update {
-            it.copy(searchProgress = it.searchProgress.copy(isRunning = false))
-        }
-    }
-
-    fun clearSearchHistory() {
-        searchHistoryStore.clear()
-        _uiState.update { it.copy(searchHistory = emptyList()) }
-    }
-
-    fun openSearchHit(hit: SearchHit) {
-        val side = _uiState.value.activePane
-        val node = hit.node
-
-        if (node.isBrokenSymlink) {
-            emitString(R.string.msg_broken_symlink)
-            return
-        }
-
-        if (node.isDirectory || node.isParentEntry) {
-            closeSearch()
-            navigate(side, node.uri)
-            return
-        }
-
-        val opener = fileOpenerRegistry.findDefaultOpener(node)
-        if (opener != null) {
-            openWithOpener(side, node, opener)
-        } else {
-            _uiState.update { it.copy(dialog = FileDialogState.OpenWith(side, node)) }
-        }
-    }
-
     // --- Archive Password & SSH Auth ---
 
     val pendingArchivePassword = ArchivePasswordManager.pendingPrompt
@@ -2840,7 +2753,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     override fun onCleared() {
         thumbnailLoader.clear()
         externalStorageMonitor.stopObserving()
-        stopSearch()
+        search.stop()
         textEditorSession.persistNow()
         SshAuthInteractionManager.cancelCurrent()
         ArchivePasswordManager.clearSession()

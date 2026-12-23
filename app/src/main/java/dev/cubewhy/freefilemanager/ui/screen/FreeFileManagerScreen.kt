@@ -70,6 +70,7 @@ fun FreeFileManagerScreen(
     val haptic = LocalHapticFeedback.current
     val uiState by viewModel.uiState.collectAsState()
     val trashState by viewModel.trash.state.collectAsState()
+    val searchState by viewModel.search.state.collectAsState()
     val editorState by viewModel.textEditorSession.state.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -115,7 +116,7 @@ fun FreeFileManagerScreen(
 
     val activePaneState = uiState.activePaneState
     val hasOverlay = uiState.showSettings ||
-            uiState.showSearch ||
+            searchState.isVisible ||
             uiState.showServer ||
             trashState.isVisible ||
             uiState.activeViewer != null ||
