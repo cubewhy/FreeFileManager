@@ -11,7 +11,6 @@ import dev.cubewhy.freefilemanager.vfs.DetectedExternalStorage
 import dev.cubewhy.freefilemanager.vfs.DiskUsage
 import dev.cubewhy.freefilemanager.vfs.ExternalStorageMonitor
 import dev.cubewhy.freefilemanager.vfs.MountedStorage
-import dev.cubewhy.freefilemanager.vfs.TrashEntry
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import dev.cubewhy.freefilemanager.vfs.VfsUri
 import dev.cubewhy.freefilemanager.vfs.remote.RemoteStorageConfig
@@ -172,10 +171,6 @@ data class FileManagerUiState(
     val multithreadedCompression: Boolean = true,
     val maxCompressionThreads: Int = ArchiveUtils.maxWorkerCount(),
     val compressionThreads: Int = ArchiveUtils.defaultWorkerCount(),
-    val trashEnabled: Boolean = false,
-    val showTrash: Boolean = false,
-    val trashEntries: List<TrashEntry> = emptyList(),
-    val isTrashLoading: Boolean = false,
 ) {
     val orderedExternalStorages: List<ExternalStorageEntry>
         get() {

@@ -69,6 +69,7 @@ fun FreeFileManagerScreen(
 ) {
     val haptic = LocalHapticFeedback.current
     val uiState by viewModel.uiState.collectAsState()
+    val trashState by viewModel.trash.state.collectAsState()
     val editorState by viewModel.textEditorSession.state.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -100,9 +101,7 @@ fun FreeFileManagerScreen(
     LaunchedEffect(drawerState.isOpen) {
         if (drawerState.isOpen) {
             viewModel.refreshExternalStorages(notifyChanges = false)
-            if (uiState.trashEnabled) {
-                viewModel.refreshTrash()
-            }
+            viewModel.trash.refreshIfEnabled()
         } else {
             isDrawerEditMode = false
         }
@@ -118,7 +117,7 @@ fun FreeFileManagerScreen(
     val hasOverlay = uiState.showSettings ||
             uiState.showSearch ||
             uiState.showServer ||
-            uiState.showTrash ||
+            trashState.isVisible ||
             uiState.activeViewer != null ||
             editorState.isVisible
 

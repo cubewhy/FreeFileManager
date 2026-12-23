@@ -420,7 +420,7 @@ internal fun FileManagerBottomBar(
                     BottomActionItem(
                         icon = Icons.Default.Delete,
                         contentDescription = stringResource(R.string.action_delete),
-                        onLongClick = if (selected.isNotEmpty() && viewModel.canMoveToTrash(selected)) {
+                        onLongClick = if (selected.isNotEmpty() && viewModel.trash.canMoveToTrash(selected)) {
                             {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 viewModel.openDialog(

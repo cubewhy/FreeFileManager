@@ -82,6 +82,7 @@ import dev.cubewhy.freefilemanager.ui.state.ExternalStorageEntry
 import dev.cubewhy.freefilemanager.ui.state.FileDialogState
 import dev.cubewhy.freefilemanager.ui.state.FileManagerUiState
 import dev.cubewhy.freefilemanager.ui.state.FileManagerViewModel
+import dev.cubewhy.freefilemanager.ui.state.TrashUiState
 import dev.cubewhy.freefilemanager.util.ByteSizeFormatter
 import dev.cubewhy.freefilemanager.vfs.DiskUsage
 import dev.cubewhy.freefilemanager.vfs.ExternalStorageKind
@@ -97,6 +98,7 @@ internal fun FileManagerDrawerContent(
     onEditModeChange: (Boolean) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val trashState by viewModel.trash.state.collectAsState()
     val editorState by viewModel.textEditorSession.state.collectAsState()
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
@@ -493,12 +495,12 @@ internal fun FileManagerDrawerContent(
 
                 item(key = "footer_actions") {
                     DrawerFooterActions(
-                        uiState = uiState,
+                        trashState = trashState,
                         editorState = editorState,
                         isEditMode = isEditMode,
                         onOpenTrash = {
                             closeDrawer()
-                            viewModel.openTrash()
+                            viewModel.trash.open()
                         },
                         onOpenEditor = {
                             closeDrawer()
@@ -684,7 +686,7 @@ private fun SmallDrawerActionButton(
 
 @Composable
 private fun DrawerFooterActions(
-    uiState: FileManagerUiState,
+    trashState: TrashUiState,
     editorState: TextEditorUiState,
     isEditMode: Boolean,
     onOpenTrash: () -> Unit,
@@ -701,19 +703,19 @@ private fun DrawerFooterActions(
     ) {
         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
-        if (uiState.trashEnabled) {
+        if (trashState.enabled) {
             NavigationDrawerItem(
                 icon = {
                     Icon(
-                        if (uiState.trashEntries.isNotEmpty()) Icons.Default.Delete else Icons.Default.DeleteOutline,
+                        if (trashState.entries.isNotEmpty()) Icons.Default.Delete else Icons.Default.DeleteOutline,
                         contentDescription = null
                     )
                 },
                 label = { Text(stringResource(R.string.trash_title)) },
-                badge = if (uiState.trashEntries.isNotEmpty()) {
+                badge = if (trashState.entries.isNotEmpty()) {
                     {
                         Text(
-                            text = uiState.trashEntries.size.toString(),
+                            text = trashState.entries.size.toString(),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

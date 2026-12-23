@@ -151,6 +151,7 @@ internal fun FileManagerOverlays(
     directoryPickerRoots: List<DirectoryPickerRoot>
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val trashState by viewModel.trash.state.collectAsState()
     val editorState by viewModel.textEditorSession.state.collectAsState()
     val knownSshHosts by viewModel.sshKnownHosts.collectAsState()
 
@@ -177,7 +178,7 @@ internal fun FileManagerOverlays(
                 maxCompressionThreads = uiState.maxCompressionThreads,
                 knownSshHosts = knownSshHosts,
                 layoutMode = uiState.layoutMode,
-                trashEnabled = uiState.trashEnabled,
+                trashEnabled = trashState.enabled,
                 editorThemeSettings = uiState.editorThemeSettings,
 
                 onRemoveKnownSshHost = { viewModel.removeKnownSshHost(it) },
@@ -192,7 +193,7 @@ internal fun FileManagerOverlays(
                 onToggleAutoBackupOnRemote = { viewModel.setAutoBackupOnRemote(it) },
                 onToggleRemoteSearch = { viewModel.setRemoteSearchEnabled(it) },
                 onToggleMultithreadedCompression = { viewModel.setMultithreadedCompression(it) },
-                onToggleTrash = { viewModel.setTrashEnabled(it) },
+                onToggleTrash = { viewModel.trash.setEnabled(it) },
                 onSetCompressionThreads = { viewModel.setCompressionThreads(it) },
                 onSelectBackButtonBehavior = { viewModel.setBackButtonBehavior(it) },
                 onSelectLayoutMode = { viewModel.setWorkspaceLayoutMode(it) },
@@ -207,18 +208,18 @@ internal fun FileManagerOverlays(
         }
     }
 
-    if (uiState.showTrash) {
-        PredictiveBackContainer(onBack = { viewModel.closeTrash() }) {
+    if (trashState.isVisible) {
+        PredictiveBackContainer(onBack = { viewModel.trash.close() }) {
             TrashScreen(
-                entries = uiState.trashEntries,
-                isLoading = uiState.isTrashLoading,
+                entries = trashState.entries,
+                isLoading = trashState.isLoading,
                 openerRegistry = viewModel.fileOpenerRegistry,
                 thumbnailLoader = viewModel.thumbnailLoader,
-                onRefresh = { viewModel.refreshTrash() },
-                onRestore = { viewModel.restoreTrashEntries(it) },
-                onDeletePermanently = { viewModel.deleteTrashEntriesPermanently(it) },
-                onEmptyTrash = { viewModel.deleteTrashEntriesPermanently(it) },
-                onBack = { viewModel.closeTrash() }
+                onRefresh = { viewModel.trash.refresh() },
+                onRestore = { viewModel.trash.restore(it) },
+                onDeletePermanently = { viewModel.trash.deletePermanently(it) },
+                onEmptyTrash = { viewModel.trash.deletePermanently(it) },
+                onBack = { viewModel.trash.close() }
             )
         }
     }
@@ -334,7 +335,7 @@ internal fun FileManagerContextSheet(viewModel: FileManagerViewModel) {
             onDelete = {
                 viewModel.openDialog(FileDialogState.DeleteConfirm(sheet.pane, listOf(sheet.node)))
             },
-            onDeletePermanently = if (viewModel.canMoveToTrash(listOf(sheet.node))) {
+            onDeletePermanently = if (viewModel.trash.canMoveToTrash(listOf(sheet.node))) {
                 {
                     viewModel.openDialog(
                         FileDialogState.DeleteConfirm(
@@ -430,7 +431,7 @@ internal fun FileManagerDialogs(
         )
 
         is FileDialogState.DeleteConfirm -> {
-            val useTrash = !dialog.forcePermanent && viewModel.canMoveToTrash(dialog.targets)
+            val useTrash = !dialog.forcePermanent && viewModel.trash.canMoveToTrash(dialog.targets)
             ConfirmDeleteDialog(
                 targets = dialog.targets,
                 openerRegistry = viewModel.fileOpenerRegistry,
@@ -439,7 +440,7 @@ internal fun FileManagerDialogs(
                 onDismiss = { viewModel.dismissDialog() },
                 onConfirm = {
                     if (useTrash) {
-                        viewModel.moveToTrash(dialog.targets)
+                        viewModel.trash.moveToTrash(dialog.targets)
                     } else {
                         viewModel.deleteEntries(dialog.targets)
                     }
