@@ -1,7 +1,6 @@
 package dev.cubewhy.freefilemanager.picker
 
 import android.app.Application
-import android.content.Context
 import android.os.Environment
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudQueue
@@ -23,18 +22,24 @@ import dev.cubewhy.freefilemanager.search.SearchProgressState
 import dev.cubewhy.freefilemanager.search.SearchRequest
 import dev.cubewhy.freefilemanager.search.VfsSearchEngine
 import dev.cubewhy.freefilemanager.ui.components.DirectoryPickerRoot
+import dev.cubewhy.freefilemanager.ui.components.beginBack
+import dev.cubewhy.freefilemanager.ui.components.beginForward
+import dev.cubewhy.freefilemanager.ui.components.beginNavigation
+import dev.cubewhy.freefilemanager.ui.components.cancelLoadingState
+import dev.cubewhy.freefilemanager.ui.components.resolveVfsPathInput
+import dev.cubewhy.freefilemanager.ui.components.sortVfsEntries
 import dev.cubewhy.freefilemanager.ui.state.BackButtonBehavior
 import dev.cubewhy.freefilemanager.ui.state.FileManagerPrefs
-import dev.cubewhy.freefilemanager.ui.state.FileManagerViewModel
 import dev.cubewhy.freefilemanager.ui.state.HighlightRequest
 import dev.cubewhy.freefilemanager.ui.state.PaneState
 import dev.cubewhy.freefilemanager.ui.state.ScrollPosition
 import dev.cubewhy.freefilemanager.ui.state.SortMode
+import dev.cubewhy.freefilemanager.vfs.DetectedExternalStorage
 import dev.cubewhy.freefilemanager.vfs.ExternalStorageKind
 import dev.cubewhy.freefilemanager.vfs.ExternalStorageMonitor
+import dev.cubewhy.freefilemanager.vfs.MountedStorage
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import dev.cubewhy.freefilemanager.vfs.VfsUri
-import dev.cubewhy.freefilemanager.vfs.remote.RemoteVfsProvider
 import dev.cubewhy.freefilemanager.vfs.remote.SshAuthCancelledException
 import dev.cubewhy.freefilemanager.vfs.remote.protocols.SshAuthInteractionManager
 import dev.cubewhy.freefilemanager.viewer.ArchiveOpener
@@ -54,7 +59,6 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.io.File
 import java.util.regex.PatternSyntaxException
 
 data class VfsPickerUiState(
@@ -84,18 +88,8 @@ data class VfsPickerUiState(
 }
 
 class VfsPickerViewModel(application: Application) : AndroidViewModel(application) {
-    private val settingsPrefs =
-        application.getSharedPreferences("ffm_settings", Context.MODE_PRIVATE)
-
-    private val backButtonBehavior: BackButtonBehavior
-        get() {
-            val raw = settingsPrefs.getString(
-                FileManagerPrefs.KEY_BACK_BUTTON_BEHAVIOR,
-                BackButtonBehavior.HISTORY_STACK.name
-            )
-            return runCatching { BackButtonBehavior.valueOf(raw ?: "") }
-                .getOrDefault(BackButtonBehavior.HISTORY_STACK)
-        }
+    private val prefs = FileManagerPrefs(application)
+    private val backButtonBehavior: BackButtonBehavior get() = prefs.backButtonBehavior
 
     private val container = FreeFileManagerApp.container(application)
     val vfsManager = container.vfsManager
@@ -153,87 +147,90 @@ class VfsPickerViewModel(application: Application) : AndroidViewModel(applicatio
     fun loadStorageRoots() {
         viewModelScope.launch(Dispatchers.IO) {
             val app = getApplication<Application>()
-            val internalUri = VfsUri.local(Environment.getExternalStorageDirectory().absolutePath)
-            val rootUri = VfsUri.local("/")
             val isPrivileged = container.backendManager.currentMode != BackendMode.NO_ROOT
             val detected = ExternalStorageMonitor(app).scan(isPrivileged)
             val mounted = container.mountedStorageStore.load()
-            val remotes = container.remoteStorageStore.load()
 
-            val roots = buildList {
-                add(
-                    DirectoryPickerRoot(
-                        id = "internal",
-                        label = app.getString(R.string.bookmark_internal_storage),
-                        subtitle = internalUri.displayPath(),
-                        uri = internalUri,
-                        icon = Icons.Default.Folder
-                    )
-                )
-                add(
-                    DirectoryPickerRoot(
-                        id = "root",
-                        label = app.getString(R.string.bookmark_root),
-                        subtitle = rootUri.displayPath(),
-                        uri = rootUri,
-                        icon = Icons.Default.Folder
-                    )
-                )
-                detected.forEach { storage ->
-                    val boundSaf = mounted.firstOrNull {
-                        ExternalStorageMonitor.isSafMountForVolumeRoot(storage, it)
-                    }
-                    val target = when {
-                        storage.canAccessDirectly -> storage.vfsUri
-                        boundSaf != null -> boundSaf.rootVfsUri
-                        else -> null
-                    }
-                    if (target != null) {
-                        add(
-                            DirectoryPickerRoot(
-                                id = "detected:${storage.id}",
-                                label = storage.label,
-                                subtitle = storage.path,
-                                uri = target,
-                                icon = if (storage.kind == ExternalStorageKind.USB) {
-                                    Icons.Default.Usb
-                                } else {
-                                    Icons.Default.SdStorage
-                                }
-                            )
-                        )
-                    }
-                }
-                mounted.filterNot { mount ->
-                    detected.any { ExternalStorageMonitor.isSafMountForVolumeRoot(it, mount) }
-                }.forEach { mount ->
-                    add(
-                        DirectoryPickerRoot(
-                            id = "saf:${mount.treeUri}",
-                            label = mount.label,
-                            subtitle = mount.rootVfsUri.displayPath(),
-                            uri = mount.rootVfsUri,
-                            icon = Icons.Default.SdStorage
-                        )
-                    )
-                }
-                remotes.forEach { remote ->
-                    add(
-                        DirectoryPickerRoot(
-                            id = "remote:${remote.id}",
-                            label = remote.displayName,
-                            subtitle = remote.subtitle,
-                            uri = remote.rootVfsUri,
-                            icon = container.remoteProtocolRegistry
-                                .findById(remote.protocolId)?.icon
-                                ?: Icons.Default.CloudQueue
-                        )
-                    )
-                }
-            }
+            val roots = buildLocalRoots(app) + buildExternalRoots(detected, mounted) + buildRemoteRoots()
             _uiState.update { it.copy(storageRoots = roots) }
         }
     }
+
+    private fun buildLocalRoots(app: Application): List<DirectoryPickerRoot> {
+        val internalUri = VfsUri.local(Environment.getExternalStorageDirectory().absolutePath)
+        val rootUri = VfsUri.local("/")
+        return listOf(
+            DirectoryPickerRoot(
+                id = "internal",
+                label = app.getString(R.string.bookmark_internal_storage),
+                subtitle = internalUri.displayPath(),
+                uri = internalUri,
+                icon = Icons.Default.Folder
+            ),
+            DirectoryPickerRoot(
+                id = "root",
+                label = app.getString(R.string.bookmark_root),
+                subtitle = rootUri.displayPath(),
+                uri = rootUri,
+                icon = Icons.Default.Folder
+            )
+        )
+    }
+
+    private fun buildExternalRoots(
+        detected: List<DetectedExternalStorage>,
+        mounted: List<MountedStorage>
+    ): List<DirectoryPickerRoot> = buildList {
+        detected.forEach { storage ->
+            val boundSaf = mounted.firstOrNull {
+                ExternalStorageMonitor.isSafMountForVolumeRoot(storage, it)
+            }
+            val target = when {
+                storage.canAccessDirectly -> storage.vfsUri
+                boundSaf != null -> boundSaf.rootVfsUri
+                else -> null
+            } ?: return@forEach
+
+            add(
+                DirectoryPickerRoot(
+                    id = "detected:${storage.id}",
+                    label = storage.label,
+                    subtitle = storage.path,
+                    uri = target,
+                    icon = if (storage.kind == ExternalStorageKind.USB) {
+                        Icons.Default.Usb
+                    } else {
+                        Icons.Default.SdStorage
+                    }
+                )
+            )
+        }
+        mounted.filterNot { mount ->
+            detected.any { ExternalStorageMonitor.isSafMountForVolumeRoot(it, mount) }
+        }.forEach { mount ->
+            add(
+                DirectoryPickerRoot(
+                    id = "saf:${mount.treeUri}",
+                    label = mount.label,
+                    subtitle = mount.rootVfsUri.displayPath(),
+                    uri = mount.rootVfsUri,
+                    icon = Icons.Default.SdStorage
+                )
+            )
+        }
+    }
+
+    private fun buildRemoteRoots(): List<DirectoryPickerRoot> =
+        container.remoteStorageStore.load().map { remote ->
+            DirectoryPickerRoot(
+                id = "remote:${remote.id}",
+                label = remote.displayName,
+                subtitle = remote.subtitle,
+                uri = remote.rootVfsUri,
+                icon = container.remoteProtocolRegistry.findById(remote.protocolId)?.icon
+                    ?: Icons.Default.CloudQueue
+            )
+        }
 
     fun navigate(
         uri: VfsUri,
@@ -242,34 +239,21 @@ class VfsPickerViewModel(application: Application) : AndroidViewModel(applicatio
         restoreScroll: Boolean = false
     ) {
         val highlights = setOfNotNull(highlightUri)
-        val current = _uiState.value.pane.uri
-        if (current == uri) {
+        if (_uiState.value.pane.uri == uri) {
             refresh(showSpinner = false, highlightUris = highlights)
             return
         }
+        val targetScroll = if (restoreScroll && highlightUri == null) {
+            scrollPositions[uri] ?: ScrollPosition()
+        } else {
+            ScrollPosition()
+        }
         _uiState.update { state ->
-            val pane = state.pane
-            val nextBack = if (recordHistory) (pane.backStack + current).takeLast(50) else pane.backStack
-            val targetScroll = if (restoreScroll && highlightUri == null) {
-                scrollPositions[uri] ?: ScrollPosition()
-            } else {
-                ScrollPosition()
-            }
             state.copy(
                 isMultiSelectMode = false,
                 isFilterVisible = false,
                 filterQuery = "",
-                pane = pane.copy(
-                    uri = uri,
-                    backStack = nextBack,
-                    forwardStack = if (recordHistory) emptyList() else pane.forwardStack,
-                    isLoading = true,
-                    isNavigating = true,
-                    selectedUris = emptySet(),
-                    highlightRequest = null,
-                    initialScroll = targetScroll,
-                    error = null
-                )
+                pane = state.pane.beginNavigation(uri, recordHistory, targetScroll)
             )
         }
         refresh(showSpinner = false, isNavigation = true, highlightUris = highlights)
@@ -280,42 +264,26 @@ class VfsPickerViewModel(application: Application) : AndroidViewModel(applicatio
         return pane.canGoBack || vfsManager.parentOf(pane.uri) != null
     }
 
-
     fun navigateBack() {
-        val pane = _uiState.value.pane
-        val prev = pane.backStack.lastOrNull() ?: return
+        val prev = _uiState.value.pane.backStack.lastOrNull() ?: return
         val targetScroll = scrollPositions[prev] ?: ScrollPosition()
         _uiState.update { state ->
+            val updated = state.pane.beginBack(targetScroll) ?: return@update state
             state.copy(
                 isMultiSelectMode = false,
                 isFilterVisible = false,
                 filterQuery = "",
-                pane = state.pane.copy(
-                    uri = prev,
-                    backStack = state.pane.backStack.dropLast(1),
-                    forwardStack = (state.pane.forwardStack + state.pane.uri).takeLast(50),
-                    isLoading = true,
-                    isNavigating = true,
-                    selectedUris = emptySet(),
-                    highlightRequest = null,
-                    initialScroll = targetScroll,
-                    error = null
-                )
+                pane = updated
             )
         }
         refresh(showSpinner = false, isNavigation = true)
     }
 
+    fun canNavigateUp(): Boolean = vfsManager.parentOf(_uiState.value.pane.uri) != null
 
-    fun canNavigateUp(): Boolean {
-        return vfsManager.parentOf(_uiState.value.pane.uri) != null
-    }
-
-    fun canHandleSystemBack(): Boolean {
-        return when (backButtonBehavior) {
-            BackButtonBehavior.HISTORY_STACK -> _uiState.value.pane.canGoBack
-            BackButtonBehavior.PARENT_DIRECTORY -> canNavigateUp()
-        }
+    fun canHandleSystemBack(): Boolean = when (backButtonBehavior) {
+        BackButtonBehavior.HISTORY_STACK -> _uiState.value.pane.canGoBack
+        BackButtonBehavior.PARENT_DIRECTORY -> canNavigateUp()
     }
 
     fun handleSystemBack() {
@@ -333,27 +301,16 @@ class VfsPickerViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-
     fun navigateForward() {
-        val pane = _uiState.value.pane
-        val next = pane.forwardStack.lastOrNull() ?: return
+        val next = _uiState.value.pane.forwardStack.lastOrNull() ?: return
         val targetScroll = scrollPositions[next] ?: ScrollPosition()
         _uiState.update { state ->
+            val updated = state.pane.beginForward(targetScroll) ?: return@update state
             state.copy(
                 isMultiSelectMode = false,
                 isFilterVisible = false,
                 filterQuery = "",
-                pane = state.pane.copy(
-                    uri = next,
-                    backStack = (state.pane.backStack + state.pane.uri).takeLast(50),
-                    forwardStack = state.pane.forwardStack.dropLast(1),
-                    isLoading = true,
-                    isNavigating = true,
-                    selectedUris = emptySet(),
-                    highlightRequest = null,
-                    initialScroll = targetScroll,
-                    error = null
-                )
+                pane = updated
             )
         }
         refresh(showSpinner = false, isNavigation = true)
@@ -387,7 +344,7 @@ class VfsPickerViewModel(application: Application) : AndroidViewModel(applicatio
             runCatching {
                 val raw = vfsManager.list(targetUri)
                 val filtered = if (_uiState.value.showHidden) raw else raw.filterNot { it.name.startsWith(".") }
-                val sorted = sortEntries(filtered, _uiState.value.sortMode)
+                val sorted = sortVfsEntries(filtered, _uiState.value.sortMode)
                 val parentUri = vfsManager.parentOf(targetUri)
                 if (parentUri != null) {
                     listOf(VfsNode(parentUri, "..", isDirectory = true, isParentEntry = true)) + sorted
@@ -422,8 +379,7 @@ class VfsPickerViewModel(application: Application) : AndroidViewModel(applicatio
             }.onFailure { err ->
                 if (err is ArchivePasswordCancelledException || err is SshAuthCancelledException) {
                     if (refreshToken != token) return@onFailure
-                    val prev = _uiState.value.pane.backStack.lastOrNull()
-                    if (isNavigation && prev != null) {
+                    if (isNavigation && _uiState.value.pane.backStack.isNotEmpty()) {
                         navigateBack()
                     } else {
                         _uiState.update {
@@ -513,27 +469,9 @@ class VfsPickerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun goToPath(rawInput: String) {
-        val trimmed = rawInput.trim()
-        if (trimmed.isEmpty()) return
+        if (rawInput.isBlank()) return
         setShowGoToPathDialog(false)
-
-        val currentUri = _uiState.value.pane.uri
-        val storageRoot = Environment.getExternalStorageDirectory().absolutePath
-        val targetUri = when {
-            trimmed.contains("://") -> VfsUri.parse(trimmed)
-            trimmed == "~" -> VfsUri.local(storageRoot)
-            RemoteVfsProvider.tryResolveDisplayPath(trimmed, currentUri) != null ->
-                RemoteVfsProvider.tryResolveDisplayPath(trimmed, currentUri)!!
-            trimmed.startsWith("~/") -> VfsUri.local("$storageRoot/${trimmed.removePrefix("~/")}")
-            trimmed.startsWith("/") -> VfsUri.local(File(trimmed).absolutePath)
-            currentUri.scheme == VfsUri.SCHEME_LOCAL ->
-                VfsUri.local(File(currentUri.path, trimmed).absolutePath)
-            else -> {
-                val segments = vfsManager.parseRelativeSegments(trimmed)
-                segments?.fold(currentUri) { acc, seg -> vfsManager.resolve(acc, seg) }
-                    ?: VfsUri.local(trimmed)
-            }
-        }
+        val targetUri = resolveVfsPathInput(rawInput, _uiState.value.pane.uri, vfsManager)
 
         viewModelScope.launch {
             val node = runCatching { vfsManager.stat(targetUri) }.getOrNull()
@@ -625,26 +563,7 @@ class VfsPickerViewModel(application: Application) : AndroidViewModel(applicatio
         refreshJob?.cancel()
         refreshJob = null
         refreshToken++
-
-        _uiState.update { state ->
-            val current = state.pane
-            val shouldRevertUri = current.isNavigating && current.uri != current.entriesUri
-            val nextBackStack =
-                if (shouldRevertUri && current.backStack.lastOrNull() == current.entriesUri) {
-                    current.backStack.dropLast(1)
-                } else {
-                    current.backStack
-                }
-            state.copy(
-                pane = current.copy(
-                    uri = if (shouldRevertUri) current.entriesUri else current.uri,
-                    backStack = nextBackStack,
-                    isLoading = false,
-                    isNavigating = false,
-                    isRefreshing = false
-                )
-            )
-        }
+        _uiState.update { it.copy(pane = it.pane.cancelLoadingState()) }
     }
 
     fun locateSearchHit(hit: SearchHit) {
@@ -676,16 +595,6 @@ class VfsPickerViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun saveScrollPosition(uri: VfsUri, index: Int, offset: Int) {
         scrollPositions[uri] = ScrollPosition(index, offset)
-    }
-
-    private fun sortEntries(entries: List<VfsNode>, mode: SortMode): List<VfsNode> {
-        val comparator = when (mode) {
-            SortMode.NAME_ASC -> compareBy<VfsNode> { !it.isDirectory }.thenBy { it.name.lowercase() }
-            SortMode.NAME_DESC -> compareBy<VfsNode> { !it.isDirectory }.thenByDescending { it.name.lowercase() }
-            SortMode.SIZE_DESC -> compareBy<VfsNode> { !it.isDirectory }.thenByDescending { it.size }
-            SortMode.DATE_DESC -> compareBy<VfsNode> { !it.isDirectory }.thenByDescending { it.lastModified }
-        }
-        return entries.sortedWith(comparator)
     }
 
     override fun onCleared() {

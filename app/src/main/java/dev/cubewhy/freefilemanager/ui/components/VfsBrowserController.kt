@@ -44,6 +44,92 @@ fun sortVfsEntries(entries: List<VfsNode>, mode: SortMode): List<VfsNode> {
     return entries.sortedWith(comparator)
 }
 
+fun resolveVfsPathInput(
+    rawInput: String,
+    baseUri: VfsUri,
+    vfsManager: VfsManager
+): VfsUri {
+    val trimmed = rawInput.trim()
+    val storageRoot = Environment.getExternalStorageDirectory().absolutePath
+    return when {
+        trimmed.contains("://") -> VfsUri.parse(trimmed)
+        trimmed == "~" -> VfsUri.local(storageRoot)
+        RemoteVfsProvider.tryResolveDisplayPath(trimmed, baseUri) != null ->
+            RemoteVfsProvider.tryResolveDisplayPath(trimmed, baseUri)!!
+        trimmed.startsWith("~/") -> VfsUri.local("$storageRoot/${trimmed.removePrefix("~/")}")
+        trimmed.startsWith("/") -> VfsUri.local(File(trimmed).absolutePath)
+        baseUri.scheme == VfsUri.SCHEME_LOCAL ->
+            VfsUri.local(File(baseUri.path, trimmed).absolutePath)
+        else -> {
+            val segments = vfsManager.parseRelativeSegments(trimmed)
+            segments?.fold(baseUri) { acc, seg -> vfsManager.resolve(acc, seg) }
+                ?: VfsUri.local(trimmed)
+        }
+    }
+}
+
+fun PaneState.beginNavigation(
+    targetUri: VfsUri,
+    recordHistory: Boolean,
+    initialScroll: ScrollPosition = ScrollPosition()
+): PaneState = copy(
+    uri = targetUri,
+    backStack = if (recordHistory) (backStack + uri).takeLast(50) else backStack,
+    forwardStack = if (recordHistory) emptyList() else forwardStack,
+    isLoading = true,
+    isNavigating = true,
+    selectedUris = emptySet(),
+    highlightRequest = null,
+    initialScroll = initialScroll,
+    error = null
+)
+
+fun PaneState.beginBack(initialScroll: ScrollPosition = ScrollPosition()): PaneState? {
+    val prev = backStack.lastOrNull() ?: return null
+    return copy(
+        uri = prev,
+        backStack = backStack.dropLast(1),
+        forwardStack = (forwardStack + uri).takeLast(50),
+        isLoading = true,
+        isNavigating = true,
+        selectedUris = emptySet(),
+        highlightRequest = null,
+        initialScroll = initialScroll,
+        error = null
+    )
+}
+
+fun PaneState.beginForward(initialScroll: ScrollPosition = ScrollPosition()): PaneState? {
+    val next = forwardStack.lastOrNull() ?: return null
+    return copy(
+        uri = next,
+        backStack = (backStack + uri).takeLast(50),
+        forwardStack = forwardStack.dropLast(1),
+        isLoading = true,
+        isNavigating = true,
+        selectedUris = emptySet(),
+        highlightRequest = null,
+        initialScroll = initialScroll,
+        error = null
+    )
+}
+
+fun PaneState.cancelLoadingState(): PaneState {
+    val shouldRevertUri = isNavigating && uri != entriesUri
+    val nextBackStack = if (shouldRevertUri && backStack.lastOrNull() == entriesUri) {
+        backStack.dropLast(1)
+    } else {
+        backStack
+    }
+    return copy(
+        uri = if (shouldRevertUri) entriesUri else uri,
+        backStack = nextBackStack,
+        isLoading = false,
+        isNavigating = false,
+        isRefreshing = false
+    )
+}
+
 @Stable
 class VfsBrowserController(
     initialDir: VfsUri,
@@ -83,64 +169,28 @@ class VfsBrowserController(
         restoreScroll: Boolean = false
     ) {
         val highlights = setOfNotNull(highlightUri)
-        val current = pane.uri
-        if (current == uri) {
+        if (pane.uri == uri) {
             refresh(showSpinner = false, highlightUris = highlights)
             return
         }
-
-        val nextBack = if (recordHistory) (pane.backStack + current).takeLast(50) else pane.backStack
         val targetScroll = if (restoreScroll && highlightUri == null) {
             scrollPositions[uri] ?: ScrollPosition()
         } else {
             ScrollPosition()
         }
-
-        pane = pane.copy(
-            uri = uri,
-            backStack = nextBack,
-            forwardStack = if (recordHistory) emptyList() else pane.forwardStack,
-            isLoading = true,
-            isNavigating = true,
-            selectedUris = emptySet(),
-            highlightRequest = null,
-            initialScroll = targetScroll,
-            error = null
-        )
+        pane = pane.beginNavigation(uri, recordHistory, targetScroll)
         refresh(showSpinner = false, isNavigation = true, highlightUris = highlights)
     }
 
     fun navigateBack() {
         val prev = pane.backStack.lastOrNull() ?: return
-        val targetScroll = scrollPositions[prev] ?: ScrollPosition()
-        pane = pane.copy(
-            uri = prev,
-            backStack = pane.backStack.dropLast(1),
-            forwardStack = (pane.forwardStack + pane.uri).takeLast(50),
-            isLoading = true,
-            isNavigating = true,
-            selectedUris = emptySet(),
-            highlightRequest = null,
-            initialScroll = targetScroll,
-            error = null
-        )
+        pane = pane.beginBack(scrollPositions[prev] ?: ScrollPosition()) ?: return
         refresh(showSpinner = false, isNavigation = true)
     }
 
     fun navigateForward() {
         val next = pane.forwardStack.lastOrNull() ?: return
-        val targetScroll = scrollPositions[next] ?: ScrollPosition()
-        pane = pane.copy(
-            uri = next,
-            backStack = (pane.backStack + pane.uri).takeLast(50),
-            forwardStack = pane.forwardStack.dropLast(1),
-            isLoading = true,
-            isNavigating = true,
-            selectedUris = emptySet(),
-            highlightRequest = null,
-            initialScroll = targetScroll,
-            error = null
-        )
+        pane = pane.beginForward(scrollPositions[next] ?: ScrollPosition()) ?: return
         refresh(showSpinner = false, isNavigation = true)
     }
 
@@ -195,8 +245,7 @@ class VfsBrowserController(
             }.onFailure { err ->
                 if (err is ArchivePasswordCancelledException || err is SshAuthCancelledException) {
                     if (refreshToken != token) return@onFailure
-                    val prev = pane.backStack.lastOrNull()
-                    if (isNavigation && prev != null) {
+                    if (isNavigation && pane.backStack.isNotEmpty()) {
                         navigateBack()
                     } else {
                         pane = pane.copy(isRefreshing = false, isLoading = false, isNavigating = false)
@@ -229,46 +278,12 @@ class VfsBrowserController(
         refreshJob?.cancel()
         refreshJob = null
         refreshToken++
-
-        val shouldRevertUri = pane.isNavigating && pane.uri != pane.entriesUri
-        val nextBackStack =
-            if (shouldRevertUri && pane.backStack.lastOrNull() == pane.entriesUri) {
-                pane.backStack.dropLast(1)
-            } else {
-                pane.backStack
-            }
-        pane = pane.copy(
-            uri = if (shouldRevertUri) pane.entriesUri else pane.uri,
-            backStack = nextBackStack,
-            isLoading = false,
-            isNavigating = false,
-            isRefreshing = false
-        )
+        pane = pane.cancelLoadingState()
     }
 
     fun goToPath(rawInput: String, onNotFound: () -> Unit = {}) {
-        val trimmed = rawInput.trim()
-        if (trimmed.isEmpty()) return
-
-        val currentUri = pane.uri
-        val storageRoot = Environment.getExternalStorageDirectory().absolutePath
-        val targetUri = when {
-            trimmed.contains("://") -> VfsUri.parse(trimmed)
-            trimmed == "~" -> VfsUri.local(storageRoot)
-            RemoteVfsProvider.tryResolveDisplayPath(trimmed, currentUri) != null ->
-                RemoteVfsProvider.tryResolveDisplayPath(trimmed, currentUri)!!
-
-            trimmed.startsWith("~/") -> VfsUri.local("$storageRoot/${trimmed.removePrefix("~/")}")
-            trimmed.startsWith("/") -> VfsUri.local(File(trimmed).absolutePath)
-            currentUri.scheme == VfsUri.SCHEME_LOCAL ->
-                VfsUri.local(File(currentUri.path, trimmed).absolutePath)
-
-            else -> {
-                val segments = vfsManager.parseRelativeSegments(trimmed)
-                segments?.fold(currentUri) { acc, seg -> vfsManager.resolve(acc, seg) }
-                    ?: VfsUri.local(trimmed)
-            }
-        }
+        if (rawInput.isBlank()) return
+        val targetUri = resolveVfsPathInput(rawInput, pane.uri, vfsManager)
 
         scope.launch {
             val node = runCatching { vfsManager.stat(targetUri) }.getOrNull()
