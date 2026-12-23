@@ -473,7 +473,7 @@ internal fun FileManagerTopBar(
             }
         }
 
-        val hiddenTask = activeTask?.takeIf { it.isHidden }
+        val hiddenTask = activeTask?.takeIf { it.shouldShowBanner }
         if (hiddenTask != null) {
             BackgroundTaskBanner(
                 task = hiddenTask,

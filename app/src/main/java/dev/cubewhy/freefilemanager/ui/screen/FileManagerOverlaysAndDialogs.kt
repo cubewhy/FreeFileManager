@@ -413,7 +413,7 @@ internal fun FileManagerDialogs(
             onCancelTask = { viewModel.cancelCurrentTask() }
         )
     } else if (visibleSshAuth == null) {
-        val visibleTask = activeTask?.takeIf { !it.isHidden }
+        val visibleTask = activeTask?.takeIf { it.shouldShowDialog }
         if (visibleTask != null) {
             TaskProgressDialog(
                 task = visibleTask,
