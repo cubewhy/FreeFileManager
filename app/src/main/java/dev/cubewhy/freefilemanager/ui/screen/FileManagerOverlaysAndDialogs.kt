@@ -328,8 +328,8 @@ internal fun FileManagerContextSheet(viewModel: FileManagerViewModel) {
             canOpenInNewTab = isTabbed && viewModel.canOpenInNewTab(sheet.node),
             isBookmarked = isBookmarked,
             onDismiss = { viewModel.dismissContextSheet() },
-            onCopy = { viewModel.copyAction(sheet.pane, listOf(sheet.node)) },
-            onMove = { viewModel.moveAction(sheet.pane, listOf(sheet.node)) },
+            onCopy = { viewModel.fileOps.copyAction(sheet.pane, listOf(sheet.node)) },
+            onMove = { viewModel.fileOps.moveAction(sheet.pane, listOf(sheet.node)) },
             onRename = {
                 viewModel.openDialog(FileDialogState.Rename(sheet.pane, sheet.node))
             },
@@ -361,13 +361,13 @@ internal fun FileManagerContextSheet(viewModel: FileManagerViewModel) {
                 viewModel.dismissContextSheet()
                 viewModel.toggleBookmark(sheet.node)
             },
-            onShare = { viewModel.shareNode(sheet.node) },
+            onShare = { viewModel.fileOps.shareNode(sheet.node) },
             onChecksum = {
                 viewModel.openDialog(FileDialogState.Checksum(sheet.node))
             },
             onGoToTarget = { viewModel.navigateToSymlinkTarget(sheet.pane, sheet.node) },
             onCreateSymlink = {
-                viewModel.createSymlinkToOppositePane(sheet.pane, sheet.node)
+                viewModel.fileOps.createSymlinkToOppositePane(sheet.pane, sheet.node)
             },
             onCreateSymlinkCustom = {
                 viewModel.openDialog(
@@ -426,9 +426,9 @@ internal fun FileManagerDialogs(
         FileDialogState.None -> Unit
         is FileDialogState.Create -> CreateEntryDialog(
             existingEntries = uiState.paneState(dialog.pane).entries,
-            onValidatePath = { input -> viewModel.validateCreatePath(dialog.pane, input) },
+            onValidatePath = { input -> viewModel.fileOps.validateCreatePath(dialog.pane, input) },
             onDismiss = { viewModel.dismissDialog() },
-            onCreate = { name, isDir -> viewModel.createEntry(dialog.pane, name, isDir) }
+            onCreate = { name, isDir -> viewModel.fileOps.createEntry(dialog.pane, name, isDir) }
         )
 
         is FileDialogState.DeleteConfirm -> {
@@ -443,7 +443,7 @@ internal fun FileManagerDialogs(
                     if (useTrash) {
                         viewModel.trash.moveToTrash(dialog.targets)
                     } else {
-                        viewModel.deleteEntries(dialog.targets)
+                        viewModel.fileOps.deleteEntries(dialog.targets)
                     }
                 }
             )
@@ -460,13 +460,13 @@ internal fun FileManagerDialogs(
                     opener
                 )
             },
-            onOpenWithSystem = { viewModel.openWithSystem(dialog.node) }
+            onOpenWithSystem = { viewModel.fileOps.openWithSystem(dialog.node) }
         )
 
         is FileDialogState.Rename -> RenameDialog(
             node = dialog.node,
             onDismiss = { viewModel.dismissDialog() },
-            onConfirm = { newName -> viewModel.renameEntry(dialog.pane, dialog.node, newName) }
+            onConfirm = { newName -> viewModel.fileOps.renameEntry(dialog.pane, dialog.node, newName) }
         )
 
         is FileDialogState.Compress -> CompressDialog(
@@ -474,7 +474,7 @@ internal fun FileManagerDialogs(
             backends = viewModel.archiveRegistry.compressibleBackends(dialog.targets),
             onDismiss = { viewModel.dismissDialog() },
             onConfirm = { backend, name, algorithm, compressionLevel, password, splitBytes ->
-                viewModel.compressEntries(
+                viewModel.fileOps.compressEntries(
                     side = dialog.pane,
                     targets = dialog.targets,
                     backend = backend,
@@ -493,14 +493,14 @@ internal fun FileManagerDialogs(
             initialTargetPath = dialog.initialTargetPath,
             onDismiss = { viewModel.dismissDialog() },
             onConfirm = { linkName, targetPath ->
-                viewModel.createSymlink(dialog.pane, linkName, targetPath)
+                viewModel.fileOps.createSymlink(dialog.pane, linkName, targetPath)
             }
         )
 
         is FileDialogState.Chmod -> ChmodDialog(
             node = dialog.node,
             onDismiss = { viewModel.dismissDialog() },
-            onConfirm = { mode, recursive -> viewModel.chmodEntry(dialog.node, mode, recursive) }
+            onConfirm = { mode, recursive -> viewModel.fileOps.chmodEntry(dialog.node, mode, recursive) }
         )
 
         is FileDialogState.GoToPath -> GoToPathDialog(
@@ -531,7 +531,7 @@ internal fun FileManagerDialogs(
         is FileDialogState.Checksum -> ChecksumDialog(
             node = dialog.node,
             onCalculate = { algorithm, onProgress ->
-                viewModel.calculateChecksum(dialog.node, algorithm, onProgress)
+                viewModel.fileOps.calculateChecksum(dialog.node, algorithm, onProgress)
             },
             onDismiss = { viewModel.dismissDialog() },
             onCopied = { algorithm ->
@@ -554,7 +554,7 @@ internal fun FileManagerDialogs(
             },
             onDismiss = { viewModel.dismissDialog() },
             onConfirm = { rawPath, pickedUri ->
-                viewModel.extractArchive(
+                viewModel.fileOps.extractArchive(
                     sourceSide = dialog.pane,
                     archiveRootUri = dialog.archiveRootUri,
                     rawDestination = rawPath,

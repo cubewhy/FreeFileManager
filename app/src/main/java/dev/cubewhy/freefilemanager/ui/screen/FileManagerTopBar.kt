@@ -98,6 +98,7 @@ internal fun FileManagerTopBar(
     onOpenDrawer: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val fileOpsState by viewModel.fileOps.state.collectAsState()
     val activeTask by viewModel.taskState.collectAsState()
     val activePaneState = uiState.activePaneState
     val context = LocalContext.current
@@ -249,13 +250,13 @@ internal fun FileManagerTopBar(
                             contentDescription = stringResource(R.string.cd_topbar_menu)
                         )
                     }
-                    if (uiState.layoutMode == WorkspaceLayoutMode.TABBED && !uiState.pendingQueue.isEmpty) {
-                        IconButton(onClick = { viewModel.openPendingQueueSheet() }) {
+                    if (uiState.layoutMode == WorkspaceLayoutMode.TABBED && !fileOpsState.pendingQueue.isEmpty) {
+                        IconButton(onClick = { viewModel.fileOps.openPendingQueueSheet() }) {
                             BadgedBox(
                                 badge = {
                                     Badge {
                                         Text(
-                                            text = uiState.pendingQueue.totalNodeCount.let {
+                                            text = fileOpsState.pendingQueue.totalNodeCount.let {
                                                 if (it > 99) "99+" else it.toString()
                                             }
                                         )
@@ -411,7 +412,7 @@ internal fun FileManagerTopBar(
                                 text = { Text(stringResource(R.string.action_extract_archive)) },
                                 onClick = {
                                     topMenuExpanded = false
-                                    viewModel.openExtractArchiveDialog(uiState.activePane)
+                                    viewModel.fileOps.openExtractArchiveDialog(uiState.activePane)
                                 }
                             )
                         }

@@ -69,6 +69,7 @@ fun FreeFileManagerScreen(
 ) {
     val haptic = LocalHapticFeedback.current
     val uiState by viewModel.uiState.collectAsState()
+    val fileOpsState by viewModel.fileOps.state.collectAsState()
     val trashState by viewModel.trash.state.collectAsState()
     val searchState by viewModel.search.state.collectAsState()
     val editorState by viewModel.textEditorSession.state.collectAsState()
@@ -442,16 +443,16 @@ fun FreeFileManagerScreen(
 
     FileManagerContextSheet(viewModel = viewModel)
 
-    if (uiState.showPendingQueueSheet) {
+    if (fileOpsState.showPendingQueueSheet) {
         PendingQueueBottomSheet(
-            queue = uiState.pendingQueue,
+            queue = fileOpsState.pendingQueue,
             destinationUri = uiState.activePaneState.uri,
             openerRegistry = viewModel.fileOpenerRegistry,
             thumbnailLoader = viewModel.thumbnailLoader,
-            onDismiss = { viewModel.dismissPendingQueueSheet() },
-            onRemoveItem = { opId, nodeUri -> viewModel.removePendingNode(opId, nodeUri) },
-            onClearAll = { viewModel.clearPendingQueue() },
-            onPasteAll = { viewModel.executePendingQueue() }
+            onDismiss = { viewModel.fileOps.dismissPendingQueueSheet() },
+            onRemoveItem = { opId, nodeUri -> viewModel.fileOps.removePendingNode(opId, nodeUri) },
+            onClearAll = { viewModel.fileOps.clearPendingQueue() },
+            onPasteAll = { viewModel.fileOps.executePendingQueue() }
         )
     }
 

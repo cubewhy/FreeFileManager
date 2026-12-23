@@ -128,8 +128,6 @@ data class FileManagerUiState(
     val rightPane: PaneState,
     val tabs: List<PaneState> = emptyList(),
     val activeTabId: Int = -1,
-    val pendingQueue: PendingQueueState = PendingQueueState(),
-    val showPendingQueueSheet: Boolean = false,
     val leftHomeUri: VfsUri,
     val rightHomeUri: VfsUri,
     val sortMode: SortMode = SortMode.NAME_ASC,

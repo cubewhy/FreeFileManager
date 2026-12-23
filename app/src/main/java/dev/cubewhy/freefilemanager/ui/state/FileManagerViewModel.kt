@@ -23,11 +23,6 @@ import dev.cubewhy.freefilemanager.editor.EditorThemeSettings
 import dev.cubewhy.freefilemanager.editor.TextEditorOpener
 import dev.cubewhy.freefilemanager.editor.TextEditorSession
 import dev.cubewhy.freefilemanager.hex.HexViewerOpener
-import dev.cubewhy.freefilemanager.search.SearchHistoryStore
-import dev.cubewhy.freefilemanager.search.SearchHit
-import dev.cubewhy.freefilemanager.search.SearchProgressState
-import dev.cubewhy.freefilemanager.search.SearchRequest
-import dev.cubewhy.freefilemanager.search.VfsSearchEngine
 import dev.cubewhy.freefilemanager.server.FileServerManager
 import dev.cubewhy.freefilemanager.server.FileServerService
 import dev.cubewhy.freefilemanager.task.ActiveTaskState
@@ -35,9 +30,6 @@ import dev.cubewhy.freefilemanager.task.ConflictDecision
 import dev.cubewhy.freefilemanager.task.ConflictSession
 import dev.cubewhy.freefilemanager.task.FileTaskManager
 import dev.cubewhy.freefilemanager.ui.components.QuickSheetTab
-import dev.cubewhy.freefilemanager.util.ChecksumAlgorithm
-import dev.cubewhy.freefilemanager.util.ChecksumCalculator
-import dev.cubewhy.freefilemanager.util.ChecksumResult
 import dev.cubewhy.freefilemanager.util.SharedUriPathResolver
 import dev.cubewhy.freefilemanager.util.SystemFileActions
 import dev.cubewhy.freefilemanager.util.UpdateCheckResult
@@ -83,9 +75,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
-import java.io.IOException
-import java.util.Collections
-import java.util.regex.PatternSyntaxException
 
 class FileManagerViewModel(application: Application) : AndroidViewModel(application) {
     private val container = FreeFileManagerApp.container(application)
@@ -94,6 +83,23 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     val vfsManager = container.vfsManager
     val fileOpenerRegistry = FileOpenerRegistry()
 
+    val fileOps = FileOpsController(
+        application = application,
+        vfsManager = vfsManager,
+        scope = viewModelScope,
+        uiState = { _uiState.value },
+        onDismissDialog = { dismissDialog() },
+        onDismissContextSheet = { dismissContextSheet() },
+        onOpenDialog = { openDialog(it) },
+        onExitMultiSelect = { exitMultiSelect() },
+        onPruneDeletedBuffers = { textEditorSession.pruneDeletedBuffers() },
+        onRefreshAll = { refreshAll(showSpinner = false) },
+        onRefreshAffectedPanes = { dirs, ids, dest, highlights ->
+            refreshAffectedPanes(dirs, ids, dest, highlights)
+        },
+        onEmitMessage = { emitMessage(it) },
+        onEmitString = { emitString(it) }
+    )
     val trash = TrashController(
         application = application,
         vfsManager = vfsManager,
@@ -106,7 +112,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         onExitMultiSelect = { exitMultiSelect() },
         onPruneDeletedBuffers = { textEditorSession.pruneDeletedBuffers() },
         onRefreshPanes = { refreshAll(showSpinner = false) },
-        onFallbackDelete = { deleteEntries(it) },
+        onFallbackDelete = { fileOps.deleteEntries(it) },
         onEmitMessage = { emitMessage(it) },
         onEmitString = { emitString(it) }
     )
@@ -129,6 +135,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         },
         onEmitString = { emitString(it) }
     )
+
     val archiveRegistry = container.archiveRegistry
     val remoteProtocolRegistry = container.remoteProtocolRegistry
     private val remoteStorageStore = container.remoteStorageStore
@@ -262,55 +269,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    // --- Task & Progress Helpers ---
-
-    private fun byteProgressReporter(
-        totalBytes: Long,
-        totalItems: Int,
-        report: (OperationProgress) -> Unit,
-        completedItemsProvider: () -> Int
-    ): (String, Long) -> Unit {
-        var doneBytes = 0L
-        return { name, delta ->
-            doneBytes += delta
-            report(
-                OperationProgress(
-                    currentItem = name,
-                    completedBytes = doneBytes,
-                    totalBytes = totalBytes,
-                    completedItems = completedItemsProvider(),
-                    totalItems = totalItems
-                )
-            )
-        }
-    }
-
-    private fun launchFileTask(
-        titleRes: Int,
-        refreshAllOnFailure: Boolean = true,
-        refreshTrashOnFailure: Boolean = false,
-        onComplete: () -> Unit,
-        block: suspend ((OperationProgress) -> Unit) -> Unit
-    ) {
-        val app = getApplication<Application>()
-        FileTaskManager.launchTask(
-            context = app,
-            title = app.getString(titleRes),
-            onComplete = onComplete,
-            onError = { err ->
-                if (refreshAllOnFailure) refreshAll(showSpinner = false)
-                if (refreshTrashOnFailure) trash.refreshIfEnabled()
-                emitMessage(err.message ?: "Error")
-            },
-            onCancelled = {
-                if (refreshAllOnFailure) refreshAll(showSpinner = false)
-                if (refreshTrashOnFailure) trash.refreshIfEnabled()
-                emitString(R.string.task_cancelled)
-            },
-            block = block
-        )
-    }
-
     // --- Editor ---
 
     private fun updateEditorThemeSettings(transform: (EditorThemeSettings) -> EditorThemeSettings) {
@@ -342,10 +300,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
         val refreshIds = mutableListOf<Int>()
         _uiState.update { state ->
+            fileOps.dismissPendingQueueSheet()
             val cleared = state.copy(
                 layoutMode = mode,
                 isMultiSelectMode = false,
-                showPendingQueueSheet = false,
                 contextSheet = null,
                 leftPane = state.leftPane.copy(selectedUris = emptySet()),
                 rightPane = state.rightPane.copy(selectedUris = emptySet()),
@@ -544,149 +502,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             ): Boolean = size > 200
         }
 
-    // --- Task Queue (Tabbed Mode) ---
-
-    fun copyAction(sourceSide: PaneSide, targets: List<VfsNode>) {
-        if (_uiState.value.layoutMode == WorkspaceLayoutMode.TABBED) {
-            enqueueOperation(PendingOpType.COPY, sourceSide, targets)
-        } else {
-            copyToOppositePane(sourceSide, targets)
-        }
-    }
-
-    fun moveAction(sourceSide: PaneSide, targets: List<VfsNode>) {
-        if (_uiState.value.layoutMode == WorkspaceLayoutMode.TABBED) {
-            enqueueOperation(PendingOpType.MOVE, sourceSide, targets)
-        } else {
-            moveToOppositePane(sourceSide, targets)
-        }
-    }
-
-    fun removePendingNode(operationId: Long, nodeUri: VfsUri) {
-        _uiState.update { state ->
-            val nextQueue = state.pendingQueue.removeNode(operationId, nodeUri)
-            state.copy(
-                pendingQueue = nextQueue,
-                showPendingQueueSheet = !nextQueue.isEmpty && state.showPendingQueueSheet
-            )
-        }
-    }
-
-    private fun enqueueOperation(
-        type: PendingOpType,
-        sourceSide: PaneSide,
-        targets: List<VfsNode>
-    ) {
-        if (targets.isEmpty()) return
-        val sourceDir = _uiState.value.paneState(sourceSide).uri
-        dismissContextSheet()
-        exitMultiSelect()
-        _uiState.update { state ->
-            state.copy(pendingQueue = state.pendingQueue.enqueue(type, sourceDir, targets))
-        }
-        val app = getApplication<Application>()
-        val msgRes = if (type == PendingOpType.COPY) R.string.msg_queued_copy else R.string.msg_queued_move
-        emitMessage(app.getString(msgRes, targets.size))
-    }
-
-    fun clearPendingQueue() {
-        _uiState.update {
-            it.copy(
-                pendingQueue = it.pendingQueue.clear(),
-                showPendingQueueSheet = false
-            )
-        }
-    }
-
-    fun openPendingQueueSheet() {
-        _uiState.update { it.copy(showPendingQueueSheet = true) }
-    }
-
-    fun dismissPendingQueueSheet() {
-        _uiState.update { it.copy(showPendingQueueSheet = false) }
-    }
-
-    fun executePendingQueue() {
-        val state = _uiState.value
-        val operations = state.pendingQueue.items
-        if (operations.isEmpty()) return
-
-        val destUri = state.activePaneState.uri
-        if (!vfsManager.isWritable(destUri)) {
-            emitString(R.string.msg_read_only)
-            return
-        }
-
-        _uiState.update {
-            it.copy(
-                pendingQueue = it.pendingQueue.clear(),
-                showPendingQueueSheet = false
-            )
-        }
-        executeTransferOperations(
-            operations = operations,
-            destUri = destUri,
-            sourceIdsToRefresh = emptySet()
-        )
-    }
-
-    private fun executeTransferOperations(
-        operations: List<PendingFileOperation>,
-        destUri: VfsUri,
-        sourceIdsToRefresh: Set<Int>
-    ) {
-        val hasCopy = operations.any { it.type == PendingOpType.COPY }
-        val hasMove = operations.any { it.type == PendingOpType.MOVE }
-        val titleRes = when {
-            hasCopy && hasMove -> R.string.task_processing_queue
-            hasMove -> R.string.task_moving
-            else -> R.string.task_copying
-        }
-
-        val highlightedDestUris = Collections.synchronizedSet(linkedSetOf<VfsUri>())
-        val affectedDirs = (operations.map { it.sourceDir } + destUri).toSet()
-
-        launchFileTask(
-            titleRes = titleRes,
-            onComplete = {
-                if (hasMove) textEditorSession.pruneDeletedBuffers()
-                refreshAffectedPanes(
-                    affectedDirs = affectedDirs,
-                    explicitIds = sourceIdsToRefresh,
-                    highlightDestUri = destUri,
-                    highlightUris = highlightedDestUris.toSet()
-                )
-            }
-        ) { report ->
-            val beforeSnapshot = runCatching {
-                vfsManager.list(destUri).associate { it.uri to (it.size to it.lastModified) }
-            }.getOrDefault(emptyMap())
-            val conflictSession = ConflictSession()
-            val allNodes = operations.flatMap { it.items }
-            val totalBytes = vfsManager.calculateTotalBytes(allNodes)
-            var completedItems = 0
-            val onProgress = byteProgressReporter(totalBytes, allNodes.size, report) { completedItems }
-
-            for (op in operations) {
-                for (node in op.items) {
-                    when (op.type) {
-                        PendingOpType.COPY ->
-                            vfsManager.copyWithProgress(node, destUri, conflictSession, onProgress)
-                        PendingOpType.MOVE ->
-                            vfsManager.moveWithProgress(node, destUri, conflictSession, onProgress = onProgress)
-                    }
-                    completedItems++
-                }
-            }
-
-            val allFromDifferentDir = operations.all { it.sourceDir != destUri }
-            val syntheticSource = if (allFromDifferentDir) operations.first().sourceDir else destUri
-            highlightedDestUris.addAll(
-                detectChangedDestUris(destUri, syntheticSource, allNodes, beforeSnapshot)
-            )
-        }
-    }
-
     // --- Settings ---
 
     fun setMultithreadedCompression(enabled: Boolean) {
@@ -737,12 +552,12 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     fun openServerFromNotification() {
         textEditorSession.hideTemporarily()
         _uiState.update {
+            fileOps.dismissPendingQueueSheet()
             it.copy(
                 showServer = true,
                 showSettings = false,
                 activeViewer = null,
                 showQuickSheet = false,
-                showPendingQueueSheet = false,
                 contextSheet = null,
                 dialog = FileDialogState.None
             )
@@ -931,18 +746,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update { it.copy(calculateChecksumRemotely = enabled) }
     }
 
-    suspend fun calculateChecksum(
-        node: VfsNode,
-        algorithm: ChecksumAlgorithm,
-        onProgress: (bytesRead: Long, totalBytes: Long) -> Unit
-    ): ChecksumResult = ChecksumCalculator.calculate(
-        vfsManager = vfsManager,
-        node = node,
-        algorithm = algorithm,
-        preferRemote = _uiState.value.calculateChecksumRemotely,
-        onProgress = onProgress
-    )
-
     // --- Intents & External Openers ---
 
     private fun prepareExternalNavigation(targetSide: PaneSide = PaneSide.RIGHT): Pair<Boolean, Int> {
@@ -954,12 +757,12 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
         textEditorSession.hideTemporarily()
         _uiState.update {
+            fileOps.dismissPendingQueueSheet()
             it.copy(
                 activePane = if (isTabbed) it.activePane else targetSide,
                 showSettings = false,
                 activeViewer = null,
                 showQuickSheet = false,
-                showPendingQueueSheet = false,
                 contextSheet = null,
                 dialog = FileDialogState.None,
                 isMultiSelectMode = false
@@ -1091,11 +894,11 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             textEditorSession.hideTemporarily()
         }
         _uiState.update {
+            fileOps.dismissPendingQueueSheet()
             it.copy(
                 showSettings = false,
                 activeViewer = null,
                 showQuickSheet = false,
-                showPendingQueueSheet = false,
                 contextSheet = null,
                 dialog = FileDialogState.None,
                 isMultiSelectMode = false
@@ -1828,25 +1631,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         FileTaskManager.submitConflictDecision(decision)
     }
 
-    fun chmodEntry(node: VfsNode, mode: Int, recursive: Boolean) {
-        dismissDialog()
-        viewModelScope.launch {
-            runCatching {
-                vfsManager.chmod(node.uri, mode, recursive)
-                val updated = vfsManager.stat(node.uri)
-                val isSymlink = updated?.permissions?.startsWith("l") == true
-                val actualMode = updated?.octalMode?.toIntOrNull(8)
-                if (!isSymlink && actualMode != null && (actualMode and 0xFFF) != (mode and 0xFFF)) {
-                    emitString(R.string.msg_chmod_ignored_by_fs)
-                }
-            }.onSuccess {
-                refreshAll(showSpinner = false)
-            }.onFailure {
-                emitMessage(it.message ?: "Error")
-            }
-        }
-    }
-
     fun saveScrollPosition(side: PaneSide, uri: VfsUri, index: Int, offset: Int) {
         saveScrollPositionForId(_uiState.value.paneState(side).instanceId, uri, index, offset)
     }
@@ -1902,40 +1686,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun renameEntry(side: PaneSide, node: VfsNode, newName: String) {
-        val trimmed = newName.trim()
-        if (trimmed.isEmpty() || trimmed == node.name) {
-            dismissDialog()
-            return
-        }
-        dismissDialog()
-        val sourceDir = _uiState.value.paneState(side).uri
-        val sourcePaneId = _uiState.value.paneState(side).instanceId
-        var renamedUri: VfsUri? = null
-
-        launchFileTask(
-            titleRes = R.string.task_renaming,
-            onComplete = {
-                refreshAffectedPanes(
-                    affectedDirs = setOf(sourceDir),
-                    explicitIds = setOf(sourcePaneId),
-                    highlightDestUri = sourceDir,
-                    highlightUris = setOfNotNull(renamedUri)
-                )
-            }
-        ) { report ->
-            val conflictSession = ConflictSession()
-            val totalBytes = if (node.isDirectory) vfsManager.calculateTotalBytes(listOf(node)) else node.size
-            val onProgress = byteProgressReporter(totalBytes, 1, report) { 0 }
-            renamedUri = vfsManager.renameWithProgress(
-                source = node,
-                requestedName = trimmed,
-                conflictSession = conflictSession,
-                onProgress = onProgress
-            )
-        }
-    }
-
     fun addBookmark(node: VfsNode) {
         val bookmark = Bookmark(
             label = node.name,
@@ -1975,34 +1725,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update { it.copy(contextSheet = null) }
     }
 
-    private fun resolveOutermostArchiveParent(archiveUri: VfsUri): VfsUri? {
-        var cursor = archiveUri
-        while (cursor.scheme == VfsUri.SCHEME_ARCHIVE) {
-            val split = cursor.path.lastIndexOf(VfsUri.ARCHIVE_SEPARATOR)
-            if (split < 0) return null
-            cursor = VfsUri.parse(cursor.path.substring(0, split))
-        }
-        return vfsManager.parentOf(cursor)
-    }
-
-    fun openExtractArchiveDialog(side: PaneSide = _uiState.value.activePane) {
-        val currentUri = _uiState.value.paneState(side).uri
-        if (currentUri.scheme != VfsUri.SCHEME_ARCHIVE) return
-        val split = currentUri.path.lastIndexOf(VfsUri.ARCHIVE_SEPARATOR)
-        if (split < 0) return
-        val hostUri = VfsUri.parse(currentUri.path.substring(0, split))
-        val archiveRootUri = VfsUri.archive(hostUri)
-        val defaultDestUri = resolveOutermostArchiveParent(currentUri)
-            ?: _uiState.value.paneState(side.opposite()).uri
-        openDialog(
-            FileDialogState.ExtractArchive(
-                pane = side,
-                archiveRootUri = archiveRootUri,
-                initialDestUri = defaultDestUri
-            )
-        )
-    }
-
     fun resolvePathInput(rawInput: String, baseUri: VfsUri): VfsUri {
         val trimmed = rawInput.trim()
         val storageRoot = Environment.getExternalStorageDirectory().absolutePath
@@ -2020,119 +1742,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 segments?.fold(baseUri) { acc, seg -> vfsManager.resolve(acc, seg) }
                     ?: VfsUri.local(trimmed)
             }
-        }
-    }
-
-    fun extractArchive(
-        sourceSide: PaneSide,
-        archiveRootUri: VfsUri,
-        rawDestination: String,
-        pickedDestinationUri: VfsUri?
-    ) {
-        val trimmed = rawDestination.trim()
-        if (trimmed.isEmpty()) return
-        dismissDialog()
-
-        val baseUri = resolveOutermostArchiveParent(archiveRootUri)
-            ?: _uiState.value.paneState(sourceSide.opposite()).uri
-        val destUri =
-            if (pickedDestinationUri != null && pickedDestinationUri.displayPath() == trimmed) {
-                pickedDestinationUri
-            } else {
-                resolvePathInput(trimmed, baseUri)
-            }
-
-        val app = getApplication<Application>()
-        val highlightedDestUris = Collections.synchronizedSet(linkedSetOf<VfsUri>())
-
-        launchFileTask(
-            titleRes = R.string.task_extracting,
-            onComplete = {
-                refreshAffectedPanes(
-                    affectedDirs = setOf(destUri),
-                    highlightDestUri = destUri,
-                    highlightUris = highlightedDestUris.toSet()
-                )
-                emitString(R.string.msg_extract_done)
-            }
-        ) { report ->
-            ensureDirectoryExists(destUri)
-            if (!vfsManager.isWritable(destUri)) {
-                throw UnsupportedOperationException(app.getString(R.string.msg_read_only))
-            }
-
-            val entries = vfsManager.list(archiveRootUri).filterNot { it.isParentEntry }
-            if (entries.isEmpty()) return@launchFileTask
-
-            val beforeSnapshot = runCatching {
-                vfsManager.list(destUri).associate { it.uri to (it.size to it.lastModified) }
-            }.getOrDefault(emptyMap())
-
-            val conflictSession = ConflictSession()
-            val totalBytes = vfsManager.calculateTotalBytes(entries)
-            var currentIndex = 0
-            val onProgress = byteProgressReporter(totalBytes, entries.size, report) { currentIndex }
-
-            for ([index, entry] in entries.withIndex()) {
-                currentIndex = index
-                vfsManager.copyWithProgress(entry, destUri, conflictSession, onProgress)
-            }
-
-            highlightedDestUris.addAll(
-                detectChangedDestUris(destUri, archiveRootUri, entries, beforeSnapshot)
-            )
-        }
-    }
-
-    private suspend fun ensureDirectoryExists(targetDir: VfsUri) {
-        val existing = runCatching { vfsManager.stat(targetDir) }.getOrNull()
-        if (existing != null) {
-            if (!existing.isDirectory) {
-                throw IOException("Destination is an existing file: ${targetDir.displayPath()}")
-            }
-            return
-        }
-
-        val missingChain = ArrayDeque<Pair<VfsUri, String>>()
-        var cursor = targetDir
-        while (true) {
-            val parent = vfsManager.parentOf(cursor)
-                ?: throw IOException("Destination parent does not exist: ${targetDir.displayPath()}")
-            val name = cursor.displayPath().trimEnd('/').substringAfterLast('/')
-            if (name.isEmpty()) {
-                throw IOException("Invalid destination directory: ${targetDir.displayPath()}")
-            }
-            missingChain.addFirst(parent to name)
-            val parentStat = runCatching { vfsManager.stat(parent) }.getOrNull()
-            if (parentStat != null) {
-                if (!parentStat.isDirectory) {
-                    throw IOException("Cannot create directory over existing file: ${parent.displayPath()}")
-                }
-                break
-            }
-            cursor = parent
-        }
-
-        for ([parent, name] in missingChain) {
-            vfsManager.createDirectory(parent, name)
-        }
-    }
-
-    fun shareNode(node: VfsNode) {
-        dismissDialog()
-        dismissContextSheet()
-        viewModelScope.launch {
-            runCatching { SystemFileActions.share(getApplication(), vfsManager, node) }
-                .onFailure { emitMessage(it.message ?: "Error") }
-        }
-    }
-
-    fun openWithSystem(node: VfsNode) {
-        dismissDialog()
-        dismissContextSheet()
-        viewModelScope.launch {
-            runCatching { SystemFileActions.openWithSystem(getApplication(), vfsManager, node) }
-                .onFailure { emitMessage(it.message ?: "Error") }
         }
     }
 
@@ -2191,34 +1800,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         updatePane(side) { it.copy(highlightRequest = null) }
     }
 
-    suspend fun validateCreatePath(side: PaneSide, rawInput: String): CreatePathCheck {
-        val parentUri = _uiState.value.paneState(side).uri
-        return runCatching { vfsManager.validateCreatePath(parentUri, rawInput) }
-            .getOrDefault(CreatePathCheck.Available)
-    }
-
-    fun createEntry(side: PaneSide, rawInput: String, isDirectory: Boolean) {
-        val trimmed = rawInput.trim()
-        if (trimmed.isEmpty()) return
-        val parentUri = _uiState.value.paneState(side).uri
-        val paneId = _uiState.value.paneState(side).instanceId
-        dismissDialog()
-        viewModelScope.launch {
-            runCatching {
-                vfsManager.createNestedEntry(parentUri, trimmed, isDirectory)
-            }.onSuccess { result ->
-                refreshAffectedPanes(
-                    affectedDirs = setOf(parentUri),
-                    explicitIds = setOf(paneId),
-                    highlightDestUri = parentUri,
-                    highlightUris = setOfNotNull(result.topLevelUri)
-                )
-            }.onFailure {
-                emitMessage(it.message ?: "Error")
-            }
-        }
-    }
-
     fun onItemClick(side: PaneSide, node: VfsNode) {
         val state = _uiState.value
         val isActiveSlot =
@@ -2257,111 +1838,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
 
         _uiState.update { it.copy(dialog = FileDialogState.OpenWith(side, node)) }
-    }
-
-    fun createSymlinkToOppositePane(sourceSide: PaneSide, node: VfsNode) {
-        if (_uiState.value.layoutMode == WorkspaceLayoutMode.TABBED) {
-            dismissContextSheet()
-            openDialog(
-                FileDialogState.CreateSymlink(
-                    pane = sourceSide,
-                    initialTargetPath = node.uri.path,
-                    initialLinkName = node.name
-                )
-            )
-            return
-        }
-        val destSide = sourceSide.opposite()
-        val destUri = _uiState.value.paneState(destSide).uri
-        dismissContextSheet()
-        exitMultiSelect()
-        if (node.uri.scheme != VfsUri.SCHEME_LOCAL ||
-            !vfsManager.isWritable(destUri) ||
-            !vfsManager.supportsSymlinks(destUri)
-        ) {
-            emitString(R.string.msg_symlink_not_supported)
-            return
-        }
-        viewModelScope.launch {
-            runCatching {
-                vfsManager.createSymlink(destUri, node.name, node.uri.path)
-            }.onSuccess { createdUri ->
-                refreshAffectedPanes(
-                    affectedDirs = setOf(destUri),
-                    explicitIds = setOf(
-                        _uiState.value.paneState(sourceSide).instanceId,
-                        _uiState.value.paneState(destSide).instanceId
-                    ),
-                    highlightDestUri = destUri,
-                    highlightUris = setOf(createdUri)
-                )
-                emitString(R.string.msg_symlink_created)
-            }.onFailure { err ->
-                emitMessage(err.message ?: "Error")
-            }
-        }
-    }
-
-    fun createSymlink(side: PaneSide, rawLinkInput: String, targetPath: String) {
-        val trimmedLink = rawLinkInput.trim()
-        val trimmedTarget = targetPath.trim()
-        if (trimmedLink.isEmpty() ||
-            trimmedLink == "." ||
-            trimmedLink == ".." ||
-            trimmedLink == "/" ||
-            trimmedLink.endsWith("/") ||
-            trimmedLink.contains('\\') ||
-            trimmedLink.contains('\u0000') ||
-            trimmedTarget.isEmpty() ||
-            trimmedTarget.contains('\u0000')
-        ) {
-            emitString(R.string.msg_invalid_symlink_args)
-            return
-        }
-
-        val [parentUri, linkName] = if (trimmedLink.startsWith("/")) {
-            val file = File(trimmedLink).absoluteFile
-            val parentPath = file.parent
-            val name = file.name
-            if (parentPath.isNullOrEmpty() || name.isEmpty() || name == "." || name == "..") {
-                emitString(R.string.msg_invalid_symlink_args)
-                return
-            }
-            VfsUri.local(parentPath) to name
-        } else if (trimmedLink.contains('/')) {
-            val segments = vfsManager.parseRelativeSegments(trimmedLink)
-            if (segments == null) {
-                emitString(R.string.msg_invalid_symlink_args)
-                return
-            }
-            val baseUri = _uiState.value.paneState(side).uri
-            val resolvedParent = segments.dropLast(1).fold(baseUri) { acc, seg ->
-                vfsManager.resolve(acc, seg)
-            }
-            resolvedParent to segments.last()
-        } else {
-            _uiState.value.paneState(side).uri to trimmedLink
-        }
-
-        dismissDialog()
-        if (!vfsManager.isWritable(parentUri) || !vfsManager.supportsSymlinks(parentUri)) {
-            emitString(R.string.msg_symlink_not_supported)
-            return
-        }
-        viewModelScope.launch {
-            runCatching {
-                vfsManager.createSymlink(parentUri, linkName, trimmedTarget)
-            }.onSuccess { createdUri ->
-                refreshAffectedPanes(
-                    affectedDirs = setOf(parentUri),
-                    highlightDestUri = parentUri,
-                    highlightUris = setOf(createdUri)
-                )
-                emitString(R.string.msg_symlink_created)
-            }.onFailure { err ->
-                emitMessage(err.message ?: "Error")
-            }
-        }
     }
 
     fun navigateToSymlinkTarget(side: PaneSide, node: VfsNode) {
@@ -2538,140 +2014,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     fun toggleShowHidden() {
         _uiState.update { it.copy(showHidden = !it.showHidden) }
         refreshAll(showSpinner = false)
-    }
-
-    fun deleteEntries(targets: List<VfsNode>) {
-        if (targets.isEmpty()) return
-        dismissDialog()
-        exitMultiSelect()
-        val affectedDirs = targets.mapNotNull { vfsManager.parentOf(it.uri) }.toSet()
-        launchFileTask(
-            titleRes = R.string.task_deleting,
-            onComplete = {
-                textEditorSession.pruneDeletedBuffers()
-                refreshAffectedPanes(affectedDirs = affectedDirs)
-            }
-        ) { report ->
-            targets.forEachIndexed { index, node ->
-                report(
-                    OperationProgress(
-                        currentItem = node.name,
-                        completedBytes = 0L,
-                        totalBytes = 0L,
-                        completedItems = index,
-                        totalItems = targets.size
-                    )
-                )
-                vfsManager.delete(node.uri)
-            }
-        }
-    }
-
-    fun copyToOppositePane(sourceSide: PaneSide, targets: List<VfsNode>) =
-        transferToOppositePane(PendingOpType.COPY, sourceSide, targets)
-
-    fun moveToOppositePane(sourceSide: PaneSide, targets: List<VfsNode>) =
-        transferToOppositePane(PendingOpType.MOVE, sourceSide, targets)
-
-    private fun transferToOppositePane(
-        type: PendingOpType,
-        sourceSide: PaneSide,
-        targets: List<VfsNode>
-    ) {
-        if (targets.isEmpty()) return
-        val state = _uiState.value
-        val sourcePane = state.paneState(sourceSide)
-        val destUri = state.paneState(sourceSide.opposite()).uri
-        dismissContextSheet()
-        exitMultiSelect()
-        if (!vfsManager.isWritable(destUri)) {
-            emitString(R.string.msg_read_only)
-            return
-        }
-        executeTransferOperations(
-            operations = listOf(PendingFileOperation(0L, type, sourcePane.uri, targets)),
-            destUri = destUri,
-            sourceIdsToRefresh = setOf(sourcePane.instanceId)
-        )
-    }
-
-    private suspend fun detectChangedDestUris(
-        destUri: VfsUri,
-        sourceDir: VfsUri,
-        targets: List<VfsNode>,
-        beforeSnapshot: Map<VfsUri, Pair<Long, Long>>
-    ): Set<VfsUri> {
-        val afterEntries = runCatching { vfsManager.list(destUri) }.getOrDefault(emptyList())
-        val afterByUri = afterEntries.associateBy { it.uri }
-        val expectedUris = targets.map { vfsManager.resolve(destUri, it.name) }.toSet()
-
-        val result = linkedSetOf<VfsUri>()
-        for ((uri, _, _, size, lastModified) in afterEntries) {
-            val prev = beforeSnapshot[uri]
-            if (prev == null) {
-                result.add(uri)
-            } else if (uri in expectedUris &&
-                (size != prev.first || lastModified != prev.second)
-            ) {
-                result.add(uri)
-            }
-        }
-        if (result.isEmpty() && destUri != sourceDir) {
-            result.addAll(expectedUris.filter { it in afterByUri })
-        }
-        return result
-    }
-
-    fun compressEntries(
-        side: PaneSide,
-        targets: List<VfsNode>,
-        backend: ArchiveBackend,
-        name: String,
-        algorithm: CompressionAlgorithm,
-        compressionLevel: Int? = null,
-        password: String?,
-        splitSizeBytes: Long?
-    ) {
-        val state = _uiState.value
-        if (targets.isEmpty() || name.isBlank() || !backend.capabilities.canCompress) return
-        val targetPane = state.paneState(side)
-        val targetDir = targetPane.uri
-        dismissDialog()
-        exitMultiSelect()
-        if (!vfsManager.isWritable(targetDir)) {
-            emitString(R.string.msg_read_only)
-            return
-        }
-        val workers = if (state.multithreadedCompression) {
-            state.compressionThreads.coerceIn(1, state.maxCompressionThreads)
-        } else {
-            1
-        }
-        val request = CompressionRequest(
-            sources = targets,
-            targetDir = targetDir,
-            baseName = name.trim(),
-            algorithm = algorithm,
-            compressionLevel = compressionLevel,
-            workerThreads = workers,
-            password = password,
-            splitSizeBytes = splitSizeBytes,
-            conflictSession = ConflictSession()
-        )
-        var createdArchiveUri: VfsUri? = null
-        launchFileTask(
-            titleRes = R.string.task_compressing,
-            onComplete = {
-                refreshAffectedPanes(
-                    affectedDirs = setOf(targetDir),
-                    explicitIds = setOf(targetPane.instanceId),
-                    highlightDestUri = targetDir,
-                    highlightUris = setOfNotNull(createdArchiveUri)
-                )
-            }
-        ) { report ->
-            createdArchiveUri = backend.compress(request, vfsManager, report)
-        }
     }
 
     fun hideTaskDialog() = FileTaskManager.hideDialog()

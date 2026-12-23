@@ -340,6 +340,7 @@ internal fun FileManagerBottomBar(
     quickSheetController: QuickSheetController
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val fileOpsState by viewModel.fileOps.state.collectAsState()
     val activePaneState = uiState.activePaneState
     val haptic = LocalHapticFeedback.current
 
@@ -398,12 +399,12 @@ internal fun FileManagerBottomBar(
                         icon = Icons.Default.ContentCopy,
                         badgeIcon = directionIcon,
                         contentDescription = stringResource(R.string.action_copy)
-                    ) { viewModel.copyAction(uiState.activePane, selected) }
+                    ) { viewModel.fileOps.copyAction(uiState.activePane, selected) }
                     BottomActionItem(
                         icon = Icons.AutoMirrored.Filled.DriveFileMove,
                         badgeIcon = directionIcon,
                         contentDescription = stringResource(R.string.action_move)
-                    ) { viewModel.moveAction(uiState.activePane, selected) }
+                    ) { viewModel.fileOps.moveAction(uiState.activePane, selected) }
                     BottomActionItem(
                         icon = Icons.Default.FolderZip,
                         contentDescription = stringResource(R.string.action_compress)
@@ -466,7 +467,7 @@ internal fun FileManagerBottomBar(
                         }
                     ) { viewModel.openDialog(FileDialogState.Create(uiState.activePane)) }
                     if (isTabbed) {
-                        val queuedCount = uiState.pendingQueue.totalNodeCount
+                        val queuedCount = fileOpsState.pendingQueue.totalNodeCount
                         val hasQueued = queuedCount > 0
                         BottomActionItem(
                             icon = Icons.Default.ContentPaste,
@@ -478,10 +479,10 @@ internal fun FileManagerBottomBar(
                             onLongClick = if (hasQueued) {
                                 {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    viewModel.openPendingQueueSheet()
+                                    viewModel.fileOps.openPendingQueueSheet()
                                 }
                             } else null
-                        ) { viewModel.executePendingQueue() }
+                        ) { viewModel.fileOps.executePendingQueue() }
                     } else {
                         val oppositePaneUri = uiState.paneState(uiState.activePane.opposite()).uri
                         val syncDirectionIcon = if (uiState.activePane == PaneSide.LEFT) {
