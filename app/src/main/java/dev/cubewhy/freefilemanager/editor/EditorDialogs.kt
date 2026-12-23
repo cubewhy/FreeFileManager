@@ -539,6 +539,9 @@ fun SaveAsScreen(
     storageRoots: List<DirectoryPickerRoot> = emptyList(),
     initialSortMode: SortMode = SortMode.NAME_ASC,
     title: String = stringResource(R.string.editor_save_as_title),
+    allowFileNameEdit: Boolean = true,
+    footerSummary: String? = null,
+    confirmLabel: String = stringResource(R.string.editor_action_save),
     onDismiss: () -> Unit,
     onConfirm: (targetDir: VfsUri, fileName: String) -> Unit
 ) {
@@ -559,8 +562,10 @@ fun SaveAsScreen(
     val currentDir = controller.pane.uri
     val isDirWritable = vfsManager.isWritable(currentDir)
     val trimmedName = fileName.trim()
-    val hasInvalidName = trimmedName.isNotEmpty() && !isValidSaveAsFileName(trimmedName)
-    val canSave = isDirWritable && isValidSaveAsFileName(trimmedName) && !isCheckingTarget
+    val hasInvalidName = allowFileNameEdit && trimmedName.isNotEmpty() && !isValidSaveAsFileName(trimmedName)
+    val canSave = isDirWritable &&
+            (!allowFileNameEdit || isValidSaveAsFileName(trimmedName)) &&
+            !isCheckingTarget
 
     val invalidNameMsg = stringResource(R.string.rename_invalid_name)
     val targetIsDirMsg = stringResource(R.string.editor_save_as_target_is_dir)
@@ -571,6 +576,10 @@ fun SaveAsScreen(
 
     fun requestSave() {
         if (!canSave) return
+        if (!allowFileNameEdit) {
+            onConfirm(currentDir, "")
+            return
+        }
         val targetUri = vfsManager.resolve(currentDir, trimmedName)
         scope.launch {
             isCheckingTarget = true
@@ -615,7 +624,7 @@ fun SaveAsScreen(
                 }
 
                 else -> {
-                    fileName = node.name
+                    if (allowFileNameEdit) fileName = node.name
                 }
             }
         },
@@ -649,23 +658,34 @@ fun SaveAsScreen(
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OutlinedTextField(
-                        value = fileName,
-                        onValueChange = { fileName = it },
-                        label = { Text(stringResource(R.string.dialog_name_label)) },
-                        singleLine = true,
-                        isError = errorText != null,
-                        supportingText = errorText?.let { msg -> { Text(msg) } },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { requestSave() }),
-                        modifier = Modifier.weight(1f)
-                    )
+                    if (allowFileNameEdit) {
+                        OutlinedTextField(
+                            value = fileName,
+                            onValueChange = { fileName = it },
+                            label = { Text(stringResource(R.string.dialog_name_label)) },
+                            singleLine = true,
+                            isError = errorText != null,
+                            supportingText = errorText?.let { msg -> { Text(msg) } },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { requestSave() }),
+                            modifier = Modifier.weight(1f)
+                        )
+                    } else {
+                        Text(
+                            text = footerSummary.orEmpty(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 4.dp)
+                        )
+                    }
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
                         onClick = { requestSave() },
                         enabled = canSave
                     ) {
-                        Text(stringResource(R.string.editor_action_save))
+                        Text(confirmLabel)
                     }
                 }
             }

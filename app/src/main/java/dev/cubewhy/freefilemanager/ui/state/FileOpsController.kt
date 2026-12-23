@@ -65,6 +65,43 @@ class FileOpsController internal constructor(
         }
     }
 
+    fun copyNodesTo(sources: List<VfsNode>, targetDir: VfsUri) {
+        if (sources.isEmpty()) return
+        if (!vfsManager.isWritable(targetDir)) {
+            onEmitString(R.string.msg_read_only)
+            return
+        }
+
+        val createdUris = Collections.synchronizedSet(linkedSetOf<VfsUri>())
+        launchFileTask(
+            titleRes = R.string.task_copying,
+            onComplete = {
+                onRefreshAffectedPanes(
+                    setOf(targetDir),
+                    emptySet(),
+                    targetDir,
+                    createdUris.toSet()
+                )
+            }
+        ) { report ->
+            val conflictSession = ConflictSession()
+            val totalBytes = vfsManager.calculateTotalBytes(sources)
+            var completedItems = 0
+            val onProgress = byteProgressReporter(totalBytes, sources.size, report) { completedItems }
+
+            for (node in sources) {
+                val created = vfsManager.copyWithProgress(
+                    source = node,
+                    targetDir = targetDir,
+                    conflictSession = conflictSession,
+                    onProgress = onProgress
+                )
+                if (created != null) createdUris.add(created)
+                completedItems++
+            }
+        }
+    }
+
     fun copyNodeAs(source: VfsNode, targetDir: VfsUri, targetName: String) {
         val trimmed = targetName.trim()
         if (trimmed.isEmpty()) return

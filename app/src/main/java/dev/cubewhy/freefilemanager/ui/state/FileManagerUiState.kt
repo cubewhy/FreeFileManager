@@ -36,10 +36,12 @@ data class ScrollPosition(
 )
 
 data class PendingCopyTo(
-    val sourceNode: VfsNode,
-    val initialDir: VfsUri,
-    val initialFileName: String
-)
+    val sourceNodes: List<VfsNode>,
+    val initialDir: VfsUri
+) {
+    val isSingle: Boolean get() = sourceNodes.size == 1
+    val initialFileName: String get() = sourceNodes.singleOrNull()?.name.orEmpty()
+}
 
 data class PaneState(
     val instanceId: Int,

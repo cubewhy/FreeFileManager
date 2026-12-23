@@ -747,15 +747,15 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             Intent.ACTION_SEND,
             Intent.ACTION_SEND_MULTIPLE -> {
                 val componentClass = intent.component?.className.orEmpty()
-                val sharedUri = extractSharedUri(intent)
+                val sharedUris = extractSharedUris(intent)
                 intent.action = null
                 intent.removeExtra(Intent.EXTRA_STREAM)
                 intent.clipData = null
-                if (sharedUri != null) {
+                if (sharedUris.isNotEmpty()) {
                     if (componentClass.endsWith(".CopyToAlias")) {
-                        openCopyToForExternalUri(sharedUri)
+                        openCopyToForExternalUris(sharedUris)
                     } else {
-                        locateSharedUri(sharedUri)
+                        locateSharedUri(sharedUris.first())
                     }
                 }
             }
@@ -763,15 +763,41 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    private fun extractSharedUri(intent: Intent): android.net.Uri? {
-        return when (intent.action) {
+    private fun openCopyToForExternalUris(uris: List<android.net.Uri>) {
+        textEditorSession.hideTemporarily()
+        clearTransientUiState()
+
+        viewModelScope.launch {
+            val nodes = uris.mapNotNull { resolveExternalUriToNode(it) }
+            if (nodes.isEmpty()) {
+                emitString(R.string.msg_external_file_open_failed)
+                return@launch
+            }
+            val state = _uiState.value
+            val activeDir = state.activePaneState.uri
+            val initialDir = if (vfsManager.isWritable(activeDir)) activeDir else state.leftHomeUri
+            _uiState.update {
+                it.copy(
+                    pendingCopyTo = PendingCopyTo(
+                        sourceNodes = nodes,
+                        initialDir = initialDir
+                    )
+                )
+            }
+        }
+    }
+
+    private fun extractSharedUris(intent: Intent): List<android.net.Uri> {
+        val result = linkedSetOf<android.net.Uri>()
+        when (intent.action) {
             Intent.ACTION_SEND -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val single = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     intent.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
                 } else {
                     @Suppress("DEPRECATION")
                     intent.getParcelableExtra(Intent.EXTRA_STREAM)
-                } ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+                }
+                if (single != null) result.add(single)
             }
             Intent.ACTION_SEND_MULTIPLE -> {
                 val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -780,11 +806,16 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     @Suppress("DEPRECATION")
                     intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
                 }
-                list?.firstOrNull()
-                    ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+                list?.forEach { result.add(it) }
             }
-            else -> null
         }
+        val clip = intent.clipData
+        if (result.isEmpty() && clip != null) {
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.let { result.add(it) }
+            }
+        }
+        return result.toList()
     }
 
     fun handleViewIntent(intent: Intent?) {
@@ -795,7 +826,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
         when {
             componentClass.endsWith(".LocateInFfmAlias") -> return locateSharedUri(dataUri)
-            componentClass.endsWith(".CopyToAlias") -> return openCopyToForExternalUri(dataUri)
+            componentClass.endsWith(".CopyToAlias") -> return openCopyToForExternalUris(listOf(dataUri))
             componentClass.endsWith(".TextViewerAlias") -> return openExternalFileWith(dataUri, TextEditorOpener)
             componentClass.endsWith(".ImageViewerAlias") -> return openExternalFileWith(dataUri, ImageViewerOpener)
             componentClass.endsWith(".AudioPlayerAlias") -> return openExternalFileWith(dataUri, AudioPlayerOpener)
@@ -879,31 +910,6 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    private fun openCopyToForExternalUri(uri: android.net.Uri) {
-        textEditorSession.hideTemporarily()
-        clearTransientUiState()
-
-        viewModelScope.launch {
-            val node = resolveExternalUriToNode(uri)
-            if (node == null) {
-                emitString(R.string.msg_external_file_open_failed)
-                return@launch
-            }
-            val state = _uiState.value
-            val activeDir = state.activePaneState.uri
-            val initialDir = if (vfsManager.isWritable(activeDir)) activeDir else state.leftHomeUri
-            _uiState.update {
-                it.copy(
-                    pendingCopyTo = PendingCopyTo(
-                        sourceNode = node,
-                        initialDir = initialDir,
-                        initialFileName = node.name
-                    )
-                )
-            }
-        }
-    }
-
     fun dismissCopyTo() {
         _uiState.update { it.copy(pendingCopyTo = null) }
     }
@@ -911,7 +917,11 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     fun confirmCopyTo(targetDir: VfsUri, fileName: String) {
         val pending = _uiState.value.pendingCopyTo ?: return
         _uiState.update { it.copy(pendingCopyTo = null) }
-        fileOps.copyNodeAs(pending.sourceNode, targetDir, fileName)
+        if (pending.isSingle) {
+            fileOps.copyNodeAs(pending.sourceNodes.first(), targetDir, fileName)
+        } else {
+            fileOps.copyNodesTo(pending.sourceNodes, targetDir)
+        }
     }
 
     private fun clearTransientUiState() {

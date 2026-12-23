@@ -597,6 +597,15 @@ internal fun FileManagerDialogs(
                 storageRoots = directoryPickerRoots,
                 initialSortMode = uiState.sortMode,
                 title = stringResource(R.string.copy_to_label),
+                allowFileNameEdit = copyTo.isSingle,
+                footerSummary = if (copyTo.isSingle) {
+                    null
+                } else {
+                    stringResource(R.string.copy_to_multiple_summary, copyTo.sourceNodes.size)
+                },
+                confirmLabel = stringResource(
+                    if (copyTo.isSingle) R.string.editor_action_save else R.string.action_copy
+                ),
                 onDismiss = { viewModel.dismissCopyTo() },
                 onConfirm = { targetDir, fileName ->
                     viewModel.confirmCopyTo(targetDir, fileName)
