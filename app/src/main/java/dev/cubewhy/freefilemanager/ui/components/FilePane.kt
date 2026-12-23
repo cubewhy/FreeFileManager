@@ -399,7 +399,7 @@ fun FilePane(
                                 thumbnailLoader = thumbnailLoader,
                                 highlightAlpha = itemHighlightAlpha,
                                 enabled = itemEnabled,
-                                allowContextMenu = enableContextMenu && !(isMultiSelectMode && isActive) && !state.isNavigating,
+                                allowContextMenu = enableContextMenu && !state.isNavigating,
                                 allowSwipeSelect = canSwipeSelect,
                                 onClick = { if (!state.isNavigating && itemEnabled) onItemClick(node) },
                                 onContextMenu = { if (!state.isNavigating) onItemContextMenu(node) },

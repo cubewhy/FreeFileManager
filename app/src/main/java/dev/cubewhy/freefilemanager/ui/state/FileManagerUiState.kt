@@ -71,10 +71,19 @@ data class ActiveViewer(
     val siblings: List<VfsNode> = emptyList()
 )
 
-data class ContextSheetTarget(
-    val pane: PaneSide,
-    val node: VfsNode
-)
+sealed interface ContextSheetTarget {
+    val pane: PaneSide
+
+    data class Single(
+        override val pane: PaneSide,
+        val node: VfsNode
+    ) : ContextSheetTarget
+
+    data class Multi(
+        override val pane: PaneSide,
+        val nodes: List<VfsNode>
+    ) : ContextSheetTarget
+}
 
 sealed interface ExternalStorageEntry {
     val orderKey: String

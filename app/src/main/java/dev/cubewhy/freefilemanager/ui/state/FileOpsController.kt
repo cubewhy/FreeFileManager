@@ -627,10 +627,16 @@ class FileOpsController internal constructor(
     // --- System Actions & Checksum ---
 
     fun shareNode(node: VfsNode) {
+        shareNodes(listOf(node))
+    }
+
+    fun shareNodes(nodes: List<VfsNode>) {
+        if (nodes.isEmpty()) return
         onDismissDialog()
         onDismissContextSheet()
+        onExitMultiSelect()
         scope.launch {
-            runCatching { SystemFileActions.share(application, vfsManager, node) }
+            runCatching { SystemFileActions.shareMultiple(application, vfsManager, nodes) }
                 .onFailure { onEmitMessage(it.message ?: "Error") }
         }
     }

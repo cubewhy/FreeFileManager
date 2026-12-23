@@ -30,6 +30,7 @@ import dev.cubewhy.freefilemanager.ui.components.ExtractArchiveDialog
 import dev.cubewhy.freefilemanager.ui.components.FileConflictDialog
 import dev.cubewhy.freefilemanager.ui.components.FileContextBottomSheet
 import dev.cubewhy.freefilemanager.ui.components.GoToPathDialog
+import dev.cubewhy.freefilemanager.ui.components.MultiFileContextBottomSheet
 import dev.cubewhy.freefilemanager.ui.components.OpenWithDialog
 import dev.cubewhy.freefilemanager.ui.components.PredictiveBackContainer
 import dev.cubewhy.freefilemanager.ui.components.RemoteStorageDialog
@@ -38,6 +39,7 @@ import dev.cubewhy.freefilemanager.ui.components.SortDialog
 import dev.cubewhy.freefilemanager.ui.components.SshAuthDialog
 import dev.cubewhy.freefilemanager.ui.components.TaskProgressDialog
 import dev.cubewhy.freefilemanager.ui.components.UpdateAvailableDialog
+import dev.cubewhy.freefilemanager.ui.state.ContextSheetTarget
 import dev.cubewhy.freefilemanager.ui.state.ExternalStorageEntry
 import dev.cubewhy.freefilemanager.ui.state.FileDialogState
 import dev.cubewhy.freefilemanager.ui.state.FileManagerViewModel
@@ -50,7 +52,6 @@ import dev.cubewhy.freefilemanager.vfs.VfsUri
 internal fun rememberDirectoryPickerRoots(
     viewModel: FileManagerViewModel
 ): List<DirectoryPickerRoot> {
-    val uiState by viewModel.uiState.collectAsState()
     val storageState by viewModel.storage.state.collectAsState()
     val storageRoot = Environment.getExternalStorageDirectory().absolutePath
     val internalUri = remember(storageRoot) { VfsUri.local(storageRoot) }
@@ -304,84 +305,116 @@ internal fun FileManagerOverlays(
 internal fun FileManagerContextSheet(viewModel: FileManagerViewModel) {
     val uiState by viewModel.uiState.collectAsState()
 
-    uiState.contextSheet?.let { sheet ->
-        val isTabbed = uiState.layoutMode == WorkspaceLayoutMode.TABBED
-        val isBookmarked = uiState.bookmarks.any { it.uri == sheet.node.uri }
-        val oppositePane = sheet.pane.opposite()
-        val oppositeUri = uiState.paneState(oppositePane).uri
-        val currentUri = uiState.paneState(sheet.pane).uri
-        val oppositeSupportsSymlink = !isTabbed &&
-                viewModel.vfsManager.isWritable(oppositeUri) &&
-                viewModel.vfsManager.supportsSymlinks(oppositeUri)
-        val currentSupportsSymlink =
-            viewModel.vfsManager.isWritable(currentUri) &&
-                    viewModel.vfsManager.supportsSymlinks(currentUri)
-        val canCreateSymlink = sheet.node.uri.scheme == VfsUri.SCHEME_LOCAL &&
-                (oppositeSupportsSymlink || currentSupportsSymlink)
-        val dialogPane = if (oppositeSupportsSymlink) oppositePane else sheet.pane
+    when (val sheet = uiState.contextSheet) {
+        null -> Unit
+        is ContextSheetTarget.Single -> {
+            val isTabbed = uiState.layoutMode == WorkspaceLayoutMode.TABBED
+            val isBookmarked = uiState.bookmarks.any { it.uri == sheet.node.uri }
+            val oppositePane = sheet.pane.opposite()
+            val oppositeUri = uiState.paneState(oppositePane).uri
+            val currentUri = uiState.paneState(sheet.pane).uri
+            val oppositeSupportsSymlink = !isTabbed &&
+                    viewModel.vfsManager.isWritable(oppositeUri) &&
+                    viewModel.vfsManager.supportsSymlinks(oppositeUri)
+            val currentSupportsSymlink =
+                viewModel.vfsManager.isWritable(currentUri) &&
+                        viewModel.vfsManager.supportsSymlinks(currentUri)
+            val canCreateSymlink = sheet.node.uri.scheme == VfsUri.SCHEME_LOCAL &&
+                    (oppositeSupportsSymlink || currentSupportsSymlink)
+            val dialogPane = if (oppositeSupportsSymlink) oppositePane else sheet.pane
 
-        FileContextBottomSheet(
-            pane = sheet.pane,
-            layoutMode = uiState.layoutMode,
-            node = sheet.node,
-            canChangePermissions = viewModel.vfsManager.supportsChmod(sheet.node.uri),
-            canCreateSymlink = canCreateSymlink,
-            canCreateSymlinkToOpposite = oppositeSupportsSymlink,
-            canOpenInNewTab = isTabbed && viewModel.canOpenInNewTab(sheet.node),
-            isBookmarked = isBookmarked,
-            onDismiss = { viewModel.dismissContextSheet() },
-            onCopy = { viewModel.fileOps.copyAction(sheet.pane, listOf(sheet.node)) },
-            onMove = { viewModel.fileOps.moveAction(sheet.pane, listOf(sheet.node)) },
-            onRename = {
-                viewModel.openDialog(FileDialogState.Rename(sheet.pane, sheet.node))
-            },
-            onDelete = {
-                viewModel.openDialog(FileDialogState.DeleteConfirm(sheet.pane, listOf(sheet.node)))
-            },
-            onDeletePermanently = if (viewModel.trash.canMoveToTrash(listOf(sheet.node))) {
-                {
+            FileContextBottomSheet(
+                pane = sheet.pane,
+                layoutMode = uiState.layoutMode,
+                node = sheet.node,
+                canChangePermissions = viewModel.vfsManager.supportsChmod(sheet.node.uri),
+                canCreateSymlink = canCreateSymlink,
+                canCreateSymlinkToOpposite = oppositeSupportsSymlink,
+                canOpenInNewTab = isTabbed && viewModel.canOpenInNewTab(sheet.node),
+                isBookmarked = isBookmarked,
+                onDismiss = { viewModel.dismissContextSheet() },
+                onCopy = { viewModel.fileOps.copyAction(sheet.pane, listOf(sheet.node)) },
+                onMove = { viewModel.fileOps.moveAction(sheet.pane, listOf(sheet.node)) },
+                onRename = {
+                    viewModel.openDialog(FileDialogState.Rename(sheet.pane, sheet.node))
+                },
+                onDelete = {
+                    viewModel.openDialog(FileDialogState.DeleteConfirm(sheet.pane, listOf(sheet.node)))
+                },
+                onDeletePermanently = if (viewModel.trash.canMoveToTrash(listOf(sheet.node))) {
+                    {
+                        viewModel.openDialog(
+                            FileDialogState.DeleteConfirm(
+                                pane = sheet.pane,
+                                targets = listOf(sheet.node),
+                                forcePermanent = true
+                            )
+                        )
+                    }
+                } else null,
+                onMultiSelect = { viewModel.enterMultiSelect(sheet.pane, sheet.node.uri) },
+                onOpenWith = {
+                    viewModel.openDialog(FileDialogState.OpenWith(sheet.pane, sheet.node))
+                },
+                onCompress = {
+                    viewModel.openDialog(FileDialogState.Compress(sheet.pane, listOf(sheet.node)))
+                },
+                onPermissions = {
+                    viewModel.openDialog(FileDialogState.Chmod(sheet.node))
+                },
+                onToggleBookmark = {
+                    viewModel.dismissContextSheet()
+                    viewModel.toggleBookmark(sheet.node)
+                },
+                onShare = { viewModel.fileOps.shareNode(sheet.node) },
+                onChecksum = {
+                    viewModel.openDialog(FileDialogState.Checksum(sheet.node))
+                },
+                onGoToTarget = { viewModel.navigateToSymlinkTarget(sheet.pane, sheet.node) },
+                onCreateSymlink = {
+                    viewModel.fileOps.createSymlinkToOppositePane(sheet.pane, sheet.node)
+                },
+                onCreateSymlinkCustom = {
                     viewModel.openDialog(
-                        FileDialogState.DeleteConfirm(
-                            pane = sheet.pane,
-                            targets = listOf(sheet.node),
-                            forcePermanent = true
+                        FileDialogState.CreateSymlink(
+                            pane = dialogPane,
+                            initialTargetPath = sheet.node.uri.path,
+                            initialLinkName = sheet.node.name
                         )
                     )
-                }
-            } else null,
-            onMultiSelect = { viewModel.enterMultiSelect(sheet.pane, sheet.node.uri) },
-            onOpenWith = {
-                viewModel.openDialog(FileDialogState.OpenWith(sheet.pane, sheet.node))
-            },
-            onCompress = {
-                viewModel.openDialog(FileDialogState.Compress(sheet.pane, listOf(sheet.node)))
-            },
-            onPermissions = {
-                viewModel.openDialog(FileDialogState.Chmod(sheet.node))
-            },
-            onToggleBookmark = {
-                viewModel.dismissContextSheet()
-                viewModel.toggleBookmark(sheet.node)
-            },
-            onShare = { viewModel.fileOps.shareNode(sheet.node) },
-            onChecksum = {
-                viewModel.openDialog(FileDialogState.Checksum(sheet.node))
-            },
-            onGoToTarget = { viewModel.navigateToSymlinkTarget(sheet.pane, sheet.node) },
-            onCreateSymlink = {
-                viewModel.fileOps.createSymlinkToOppositePane(sheet.pane, sheet.node)
-            },
-            onCreateSymlinkCustom = {
-                viewModel.openDialog(
-                    FileDialogState.CreateSymlink(
-                        pane = dialogPane,
-                        initialTargetPath = sheet.node.uri.path,
-                        initialLinkName = sheet.node.name
-                    )
-                )
-            },
-            onOpenInNewTab = { viewModel.openInNewTab(sheet.node) },
-        )
+                },
+                onOpenInNewTab = { viewModel.openInNewTab(sheet.node) },
+            )
+        }
+
+        is ContextSheetTarget.Multi -> {
+            MultiFileContextBottomSheet(
+                pane = sheet.pane,
+                nodes = sheet.nodes,
+                layoutMode = uiState.layoutMode,
+                onDismiss = { viewModel.dismissContextSheet() },
+                onCopy = { viewModel.fileOps.copyAction(sheet.pane, sheet.nodes) },
+                onMove = { viewModel.fileOps.moveAction(sheet.pane, sheet.nodes) },
+                onShare = { viewModel.fileOps.shareNodes(sheet.nodes) },
+                onCompress = {
+                    viewModel.openDialog(FileDialogState.Compress(sheet.pane, sheet.nodes))
+                },
+                onDelete = {
+                    viewModel.openDialog(FileDialogState.DeleteConfirm(sheet.pane, sheet.nodes))
+                },
+                onDeletePermanently = if (viewModel.trash.canMoveToTrash(sheet.nodes)) {
+                    {
+                        viewModel.openDialog(
+                            FileDialogState.DeleteConfirm(
+                                pane = sheet.pane,
+                                targets = sheet.nodes,
+                                forcePermanent = true
+                            )
+                        )
+                    }
+                } else null
+            )
+        }
     }
 }
 

@@ -235,19 +235,22 @@ fun <T, K> Modifier.rememberDragSelectModifier(
                         val startIdx = itemIndexAtY(downPos.y)
                         val anchorItem = startIdx?.let { latestItems.getOrNull(it) }
                         if (anchorItem != null && latestIsSelectable(anchorItem)) {
-                            started = true
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            val baseSel = if (latestIsMultiSelect) latestSelected else emptySet()
-                            if (!latestIsMultiSelect) {
-                                latestOnEnterMultiSelect()
+                            val anchorKey = latestKeySelector(anchorItem)
+                            if (!latestIsMultiSelect || anchorKey !in latestSelected) {
+                                started = true
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                val baseSel = if (latestIsMultiSelect) latestSelected else emptySet()
+                                if (!latestIsMultiSelect) {
+                                    latestOnEnterMultiSelect()
+                                }
+                                session.begin(
+                                    startIndex = startIdx,
+                                    anchorKey = anchorKey,
+                                    selected = baseSel,
+                                    pointerY = downPos.y
+                                )
+                                applyRangeAt(downPos.y)
                             }
-                            session.begin(
-                                startIndex = startIdx,
-                                anchorKey = latestKeySelector(anchorItem),
-                                selected = baseSel,
-                                pointerY = downPos.y
-                            )
-                            applyRangeAt(downPos.y)
                         }
                     }
                 }

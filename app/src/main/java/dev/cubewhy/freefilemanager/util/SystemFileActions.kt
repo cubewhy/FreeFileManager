@@ -1,7 +1,9 @@
 package dev.cubewhy.freefilemanager.util
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import dev.cubewhy.freefilemanager.vfs.VfsManager
@@ -72,5 +74,55 @@ object SystemFileActions {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(chooser)
+    }
+
+    suspend fun shareMultiple(context: Context, vfsManager: VfsManager, nodes: List<VfsNode>) {
+        val shareable = nodes.filter { !it.isDirectory && !it.isBrokenSymlink }
+        if (shareable.isEmpty()) return
+        if (shareable.size == 1) {
+            share(context, vfsManager, shareable.first())
+            return
+        }
+
+        val uris = ArrayList<Uri>(shareable.size)
+        val mimeTypes = linkedSetOf<String>()
+        for (node in shareable) {
+            val file = materializeForExport(context, vfsManager, node)
+            val contentUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+            uris.add(contentUri)
+            mimeTypes.add(resolveMimeType(node.name))
+        }
+
+        val commonMime = resolveCommonMimeType(mimeTypes)
+        val clipData = ClipData.newRawUri(null, uris.first()).apply {
+            for (i in 1 until uris.size) {
+                addItem(ClipData.Item(uris[i]))
+            }
+        }
+        val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = commonMime
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            this.clipData = clipData
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(intent, null).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
+    }
+
+    private fun resolveCommonMimeType(mimeTypes: Set<String>): String {
+        if (mimeTypes.isEmpty()) return "*/*"
+        if (mimeTypes.size == 1) return mimeTypes.first()
+        val prefixes = mimeTypes.map { it.substringBefore('/') }.toSet()
+        return if (prefixes.size == 1 && prefixes.first() != "*") {
+            "${prefixes.first()}/*"
+        } else {
+            "*/*"
+        }
     }
 }

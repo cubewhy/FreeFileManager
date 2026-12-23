@@ -1538,7 +1538,24 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun showContextSheet(pane: PaneSide, node: VfsNode) {
         if (node.isParentEntry) return
-        _uiState.update { it.copy(contextSheet = ContextSheetTarget(pane, node)) }
+        val state = _uiState.value
+        val isActiveSlot =
+            state.layoutMode == WorkspaceLayoutMode.TABBED || state.activePane == pane
+        if (state.isMultiSelectMode && isActiveSlot) {
+            val paneState = state.paneState(pane)
+            if (node.uri in paneState.selectedUris) {
+                val selected = paneState.entries.filter { it.uri in paneState.selectedUris }
+                if (selected.isNotEmpty()) {
+                    _uiState.update {
+                        it.copy(contextSheet = ContextSheetTarget.Multi(pane, selected))
+                    }
+                }
+            } else {
+                setSelection(pane, paneState.selectedUris + node.uri, exitIfEmpty = false)
+            }
+            return
+        }
+        _uiState.update { it.copy(contextSheet = ContextSheetTarget.Single(pane, node)) }
     }
 
     fun dismissContextSheet() {

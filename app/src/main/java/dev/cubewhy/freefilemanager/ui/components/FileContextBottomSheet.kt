@@ -64,7 +64,73 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private data class TransferLabels(
+    val directionIcon: ImageVector?,
+    val copyLabel: String,
+    val moveLabel: String
+)
+
+@Composable
+private fun rememberTransferLabels(
+    pane: PaneSide,
+    layoutMode: WorkspaceLayoutMode
+): TransferLabels {
+    val isTabbed = layoutMode == WorkspaceLayoutMode.TABBED
+    val directionIcon = when {
+        isTabbed -> null
+        pane == PaneSide.LEFT -> Icons.AutoMirrored.Filled.ArrowForward
+        else -> Icons.AutoMirrored.Filled.ArrowBack
+    }
+    val copyLabel = when {
+        isTabbed -> stringResource(R.string.action_copy_to_queue)
+        pane == PaneSide.LEFT -> stringResource(R.string.action_copy_to_right)
+        else -> stringResource(R.string.action_copy_to_left)
+    }
+    val moveLabel = when {
+        isTabbed -> stringResource(R.string.action_move_to_queue)
+        pane == PaneSide.LEFT -> stringResource(R.string.action_move_to_right)
+        else -> stringResource(R.string.action_move_to_left)
+    }
+    return TransferLabels(directionIcon, copyLabel, moveLabel)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ContextSheetContainer(
+    onDismiss: () -> Unit,
+    header: @Composable () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val density = LocalDensity.current
+    val maxSheetHeight = with(density) {
+        (LocalWindowInfo.current.containerSize.height * 0.80f).toDp()
+    }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scrollState = rememberScrollState()
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = maxSheetHeight)
+                .navigationBarsPadding()
+        ) {
+            header()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(scrollState)
+            ) {
+                content()
+            }
+        }
+    }
+}
+
 @Composable
 fun FileContextBottomSheet(
     pane: PaneSide,
@@ -94,40 +160,12 @@ fun FileContextBottomSheet(
     onCreateSymlinkCustom: () -> Unit,
     onOpenInNewTab: (() -> Unit)? = null,
 ) {
-    val density = LocalDensity.current
-    val maxSheetHeight = with(density) {
-        (LocalWindowInfo.current.containerSize.height * 0.80f).toDp()
-    }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val scrollState = rememberScrollState()
-
     val isTabbed = layoutMode == WorkspaceLayoutMode.TABBED
-    val directionIcon = when {
-        isTabbed -> null
-        pane == PaneSide.LEFT -> Icons.AutoMirrored.Filled.ArrowForward
-        else -> Icons.AutoMirrored.Filled.ArrowBack
-    }
-    val copyLabel = when {
-        isTabbed -> stringResource(R.string.action_copy_to_queue)
-        pane == PaneSide.LEFT -> stringResource(R.string.action_copy_to_right)
-        else -> stringResource(R.string.action_copy_to_left)
-    }
-    val moveLabel = when {
-        isTabbed -> stringResource(R.string.action_move_to_queue)
-        pane == PaneSide.LEFT -> stringResource(R.string.action_move_to_right)
-        else -> stringResource(R.string.action_move_to_left)
-    }
+    val transfer = rememberTransferLabels(pane, layoutMode)
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = maxSheetHeight)
-                .navigationBarsPadding()
-        ) {
+    ContextSheetContainer(
+        onDismiss = onDismiss,
+        header = {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -166,153 +204,238 @@ fun FileContextBottomSheet(
                     )
                 }
             }
+        }
+    ) {
+        if (node.isSymlink) {
+            val targetDisplay = when {
+                node.isBrokenSymlink && !node.symlinkTarget.isNullOrEmpty() ->
+                    stringResource(R.string.meta_symlink_broken_target, node.symlinkTarget)
+                !node.symlinkTarget.isNullOrEmpty() -> node.symlinkTarget
+                node.isBrokenSymlink -> stringResource(R.string.meta_symlink_broken)
+                else -> "-"
+            }
+            MetadataRow(
+                label = stringResource(R.string.meta_symlink_target),
+                value = targetDisplay,
+                monospace = true
+            )
+        }
 
-            Column(
+        val permDisplay = when {
+            node.permissions.isNotEmpty() && node.octalMode.isNotEmpty() ->
+                "${node.permissions} (${node.octalMode})"
+            node.permissions.isNotEmpty() -> node.permissions
+            else -> "-"
+        }
+        MetadataRow(
+            label = stringResource(R.string.meta_permissions),
+            value = permDisplay,
+            monospace = true
+        )
+        if (node.owner.isNotEmpty()) {
+            MetadataRow(
+                label = stringResource(R.string.meta_owner),
+                value = node.owner,
+                monospace = true
+            )
+        }
+        MetadataRow(
+            label = stringResource(R.string.meta_size),
+            value = when {
+                node.isBrokenSymlink -> stringResource(R.string.meta_symlink_broken)
+                node.isDirectory -> stringResource(R.string.meta_directory)
+                else -> formatBytes(node.size)
+            }
+        )
+        MetadataRow(
+            label = stringResource(R.string.meta_modified),
+            value = if (node.lastModified > 0L) formatDateTime(node.lastModified) else "-"
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+        HorizontalDivider()
+        Spacer(modifier = Modifier.height(4.dp))
+
+        if (isTabbed && canOpenInNewTab && onOpenInNewTab != null) {
+            SheetActionItem(
+                icon = Icons.Default.Tab,
+                label = stringResource(R.string.action_open_in_new_tab),
+                onClick = onOpenInNewTab
+            )
+        }
+        SheetActionItem(
+            icon = Icons.Default.ContentCopy,
+            trailingIcon = transfer.directionIcon,
+            label = transfer.copyLabel,
+            onClick = onCopy
+        )
+        SheetActionItem(
+            icon = Icons.AutoMirrored.Filled.DriveFileMove,
+            trailingIcon = transfer.directionIcon,
+            label = transfer.moveLabel,
+            onClick = onMove
+        )
+        SheetActionItem(
+            icon = Icons.Default.DriveFileRenameOutline,
+            label = stringResource(R.string.action_rename),
+            onClick = onRename
+        )
+        SheetActionItem(
+            icon = Icons.Default.Checklist,
+            label = stringResource(R.string.action_multi_select),
+            onClick = onMultiSelect
+        )
+        if (!node.isDirectory && !node.isBrokenSymlink) {
+            SheetActionItem(
+                icon = Icons.AutoMirrored.Filled.OpenInNew,
+                label = stringResource(R.string.action_open_with),
+                onClick = onOpenWith
+            )
+            SheetActionItem(
+                icon = Icons.Default.Share,
+                label = stringResource(R.string.action_share),
+                onClick = onShare
+            )
+            SheetActionItem(
+                icon = Icons.Default.Fingerprint,
+                label = stringResource(R.string.action_checksum),
+                onClick = onChecksum
+            )
+        }
+        if (node.isSymlink && !node.isBrokenSymlink) {
+            SheetActionItem(
+                icon = Icons.AutoMirrored.Filled.Shortcut,
+                label = stringResource(R.string.action_go_to_target),
+                onClick = onGoToTarget
+            )
+        }
+        if (canCreateSymlink) {
+            SheetActionItem(
+                icon = Icons.Default.Link,
+                trailingIcon = if (canCreateSymlinkToOpposite) transfer.directionIcon else null,
+                label = stringResource(R.string.action_create_symlink),
+                onClick = if (canCreateSymlinkToOpposite) onCreateSymlink else onCreateSymlinkCustom,
+                onLongClick = onCreateSymlinkCustom
+            )
+        }
+        SheetActionItem(
+            icon = Icons.Default.FolderZip,
+            label = stringResource(R.string.action_compress),
+            onClick = onCompress
+        )
+        if (canChangePermissions) {
+            SheetActionItem(
+                icon = Icons.Default.AdminPanelSettings,
+                label = stringResource(R.string.action_permissions),
+                onClick = onPermissions
+            )
+        }
+        SheetActionItem(
+            icon = if (isBookmarked) Icons.Default.BookmarkRemove else Icons.Default.BookmarkAdd,
+            label = stringResource(
+                if (isBookmarked) R.string.action_remove_bookmark else R.string.action_add_bookmark
+            ),
+            onClick = onToggleBookmark
+        )
+        SheetActionItem(
+            icon = Icons.Default.Delete,
+            label = stringResource(R.string.action_delete),
+            tint = MaterialTheme.colorScheme.error,
+            onClick = onDelete,
+            onLongClick = onDeletePermanently
+        )
+    }
+}
+
+@Composable
+fun MultiFileContextBottomSheet(
+    pane: PaneSide,
+    nodes: List<VfsNode>,
+    layoutMode: WorkspaceLayoutMode = WorkspaceLayoutMode.DUAL_PANE,
+    onDismiss: () -> Unit,
+    onCopy: () -> Unit,
+    onMove: () -> Unit,
+    onShare: () -> Unit,
+    onCompress: () -> Unit,
+    onDelete: () -> Unit,
+    onDeletePermanently: (() -> Unit)? = null
+) {
+    val transfer = rememberTransferLabels(pane, layoutMode)
+    val canShare = nodes.any { !it.isDirectory && !it.isBrokenSymlink }
+    val totalFileBytes = nodes
+        .filterNot { it.isDirectory || it.isBrokenSymlink }
+        .sumOf { it.size.coerceAtLeast(0L) }
+
+    ContextSheetContainer(
+        onDismiss = onDismiss,
+        header = {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .verticalScroll(scrollState)
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                if (node.isSymlink) {
-                    val targetDisplay = when {
-                        node.isBrokenSymlink && !node.symlinkTarget.isNullOrEmpty() ->
-                            stringResource(R.string.meta_symlink_broken_target, node.symlinkTarget)
-                        !node.symlinkTarget.isNullOrEmpty() -> node.symlinkTarget
-                        node.isBrokenSymlink -> stringResource(R.string.meta_symlink_broken)
-                        else -> "-"
+                Icon(
+                    imageVector = Icons.Default.Checklist,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(28.dp)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.msg_selected_count, nodes.size),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (totalFileBytes > 0L) {
+                        Text(
+                            text = formatBytes(totalFileBytes),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    MetadataRow(
-                        label = stringResource(R.string.meta_symlink_target),
-                        value = targetDisplay,
-                        monospace = true
-                    )
                 }
-
-                val permDisplay = when {
-                    node.permissions.isNotEmpty() && node.octalMode.isNotEmpty() ->
-                        "${node.permissions} (${node.octalMode})"
-                    node.permissions.isNotEmpty() -> node.permissions
-                    else -> "-"
-                }
-                MetadataRow(
-                    label = stringResource(R.string.meta_permissions),
-                    value = permDisplay,
-                    monospace = true
-                )
-                if (node.owner.isNotEmpty()) {
-                    MetadataRow(
-                        label = stringResource(R.string.meta_owner),
-                        value = node.owner,
-                        monospace = true
-                    )
-                }
-                MetadataRow(
-                    label = stringResource(R.string.meta_size),
-                    value = when {
-                        node.isBrokenSymlink -> stringResource(R.string.meta_symlink_broken)
-                        node.isDirectory -> stringResource(R.string.meta_directory)
-                        else -> formatBytes(node.size)
-                    }
-                )
-                MetadataRow(
-                    label = stringResource(R.string.meta_modified),
-                    value = if (node.lastModified > 0L) formatDateTime(node.lastModified) else "-"
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-                HorizontalDivider()
-                Spacer(modifier = Modifier.height(4.dp))
-
-                if (isTabbed && canOpenInNewTab && onOpenInNewTab != null) {
-                    SheetActionItem(
-                        icon = Icons.Default.Tab,
-                        label = stringResource(R.string.action_open_in_new_tab),
-                        onClick = onOpenInNewTab
-                    )
-                }
-                SheetActionItem(
-                    icon = Icons.Default.ContentCopy,
-                    trailingIcon = directionIcon,
-                    label = copyLabel,
-                    onClick = onCopy
-                )
-                SheetActionItem(
-                    icon = Icons.AutoMirrored.Filled.DriveFileMove,
-                    trailingIcon = directionIcon,
-                    label = moveLabel,
-                    onClick = onMove
-                )
-                SheetActionItem(
-                    icon = Icons.Default.DriveFileRenameOutline,
-                    label = stringResource(R.string.action_rename),
-                    onClick = onRename
-                )
-                SheetActionItem(
-                    icon = Icons.Default.Checklist,
-                    label = stringResource(R.string.action_multi_select),
-                    onClick = onMultiSelect
-                )
-                if (!node.isDirectory && !node.isBrokenSymlink) {
-                    SheetActionItem(
-                        icon = Icons.AutoMirrored.Filled.OpenInNew,
-                        label = stringResource(R.string.action_open_with),
-                        onClick = onOpenWith
-                    )
-                    SheetActionItem(
-                        icon = Icons.Default.Share,
-                        label = stringResource(R.string.action_share),
-                        onClick = onShare
-                    )
-                    SheetActionItem(
-                        icon = Icons.Default.Fingerprint,
-                        label = stringResource(R.string.action_checksum),
-                        onClick = onChecksum
-                    )
-                }
-                if (node.isSymlink && !node.isBrokenSymlink) {
-                    SheetActionItem(
-                        icon = Icons.AutoMirrored.Filled.Shortcut,
-                        label = stringResource(R.string.action_go_to_target),
-                        onClick = onGoToTarget
-                    )
-                }
-                if (canCreateSymlink) {
-                    SheetActionItem(
-                        icon = Icons.Default.Link,
-                        trailingIcon = if (canCreateSymlinkToOpposite) directionIcon else null,
-                        label = stringResource(R.string.action_create_symlink),
-                        onClick = if (canCreateSymlinkToOpposite) onCreateSymlink else onCreateSymlinkCustom,
-                        onLongClick = onCreateSymlinkCustom
-                    )
-                }
-                SheetActionItem(
-                    icon = Icons.Default.FolderZip,
-                    label = stringResource(R.string.action_compress),
-                    onClick = onCompress
-                )
-                if (canChangePermissions) {
-                    SheetActionItem(
-                        icon = Icons.Default.AdminPanelSettings,
-                        label = stringResource(R.string.action_permissions),
-                        onClick = onPermissions
-                    )
-                }
-                SheetActionItem(
-                    icon = if (isBookmarked) Icons.Default.BookmarkRemove else Icons.Default.BookmarkAdd,
-                    label = stringResource(
-                        if (isBookmarked) R.string.action_remove_bookmark else R.string.action_add_bookmark
-                    ),
-                    onClick = onToggleBookmark
-                )
-                SheetActionItem(
-                    icon = Icons.Default.Delete,
-                    label = stringResource(R.string.action_delete),
-                    tint = MaterialTheme.colorScheme.error,
-                    onClick = onDelete,
-                    onLongClick = onDeletePermanently
-                )
             }
+            HorizontalDivider()
+            Spacer(modifier = Modifier.height(4.dp))
         }
+    ) {
+        SheetActionItem(
+            icon = Icons.Default.ContentCopy,
+            trailingIcon = transfer.directionIcon,
+            label = transfer.copyLabel,
+            onClick = onCopy
+        )
+        SheetActionItem(
+            icon = Icons.AutoMirrored.Filled.DriveFileMove,
+            trailingIcon = transfer.directionIcon,
+            label = transfer.moveLabel,
+            onClick = onMove
+        )
+        if (canShare) {
+            SheetActionItem(
+                icon = Icons.Default.Share,
+                label = stringResource(R.string.action_share),
+                onClick = onShare
+            )
+        }
+        SheetActionItem(
+            icon = Icons.Default.FolderZip,
+            label = stringResource(R.string.action_compress),
+            onClick = onCompress
+        )
+        SheetActionItem(
+            icon = Icons.Default.Delete,
+            label = stringResource(R.string.action_delete),
+            tint = MaterialTheme.colorScheme.error,
+            onClick = onDelete,
+            onLongClick = onDeletePermanently
+        )
     }
 }
 
@@ -325,7 +448,7 @@ private fun MetadataRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp),
+            .padding(horizontal = 20.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
@@ -391,6 +514,7 @@ private fun SheetActionItem(
         }
     }
 }
+
 private fun formatBytes(bytes: Long): String {
     if (bytes < 1024) return "$bytes B"
     val kb = bytes / 1024.0
