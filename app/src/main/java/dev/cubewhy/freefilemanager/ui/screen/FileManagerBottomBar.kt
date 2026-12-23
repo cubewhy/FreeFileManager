@@ -94,6 +94,7 @@ internal class QuickSheetController(
     var sheetHeightPx by mutableFloatStateOf(defaultHeightPx)
     val offsetY: Animatable<Float, AnimationVector1D> = Animatable(defaultHeightPx)
     var isDraggingQuickSheet by mutableStateOf(false)
+    var isDismissing by mutableStateOf(false)
 
     val isOpen: Boolean
         get() = isOpenProvider()
@@ -103,7 +104,10 @@ internal class QuickSheetController(
                 isDraggingQuickSheet ||
                 offsetY.value < sheetHeightPx - 0.5f
 
-    fun onOpen() = onOpenCallback()
+    fun onOpen() {
+        isDismissing = false
+        onOpenCallback()
+    }
 
     fun onDismiss() = onDismissCallback()
 
@@ -117,16 +121,24 @@ internal class QuickSheetController(
     }
 
     fun dismissAnimated() {
+        if (isDismissing) return
+        isDismissing = true
+        if (isOpen) {
+            onDismiss()
+        }
         scope.launch {
-            offsetY.animateTo(
-                targetValue = sheetHeightPx,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow
-                )
-            )
-            if (isOpen) {
-                onDismiss()
+            try {
+                if (offsetY.value < sheetHeightPx) {
+                    offsetY.animateTo(
+                        targetValue = sheetHeightPx,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    )
+                }
+            } finally {
+                isDismissing = false
             }
         }
     }
@@ -183,8 +195,8 @@ internal fun rememberQuickSheetController(
         )
     }
 
-    LaunchedEffect(isOpen, controller.isDraggingQuickSheet) {
-        if (controller.isDraggingQuickSheet) return@LaunchedEffect
+    LaunchedEffect(isOpen, controller.isDraggingQuickSheet, controller.isDismissing) {
+        if (controller.isDraggingQuickSheet || controller.isDismissing) return@LaunchedEffect
         if (isOpen) {
             if (controller.offsetY.value > controller.sheetHeightPx) {
                 controller.offsetY.snapTo(controller.sheetHeightPx)
