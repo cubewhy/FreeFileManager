@@ -538,6 +538,7 @@ fun SaveAsScreen(
     thumbnailLoader: ThumbnailLoader,
     storageRoots: List<DirectoryPickerRoot> = emptyList(),
     initialSortMode: SortMode = SortMode.NAME_ASC,
+    title: String = stringResource(R.string.editor_save_as_title),
     onDismiss: () -> Unit,
     onConfirm: (targetDir: VfsUri, fileName: String) -> Unit
 ) {
@@ -603,7 +604,7 @@ fun SaveAsScreen(
         controller = controller,
         openerRegistry = openerRegistry,
         thumbnailLoader = thumbnailLoader,
-        title = stringResource(R.string.editor_save_as_title),
+        title = title,
         storageRoots = storageRoots,
         onDismiss = onDismiss,
         onItemClick = { node ->

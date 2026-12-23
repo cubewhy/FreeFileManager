@@ -298,28 +298,34 @@ class VfsManager {
         source: VfsNode,
         targetDir: VfsUri,
         conflictSession: ConflictSession,
+        targetName: String = source.name,
+        overwriteExisting: Boolean = false,
         onProgress: (currentName: String, bytesDelta: Long) -> Unit
-    ): Unit = withContext(Dispatchers.IO) {
+    ): VfsUri? = withContext(Dispatchers.IO) {
         currentCoroutineContext().ensureActive()
         val targetProvider = providerFor(targetDir)
         if (!targetProvider.isWritable(targetDir)) {
             throw UnsupportedOperationException("Target filesystem is read-only")
         }
 
-        val resolvedName =
-            resolveTargetName(source, targetDir, conflictSession) ?: return@withContext
+        val resolvedName = if (overwriteExisting) {
+            targetName
+        } else {
+            resolveTargetName(source, targetDir, conflictSession, initialName = targetName)
+                ?: return@withContext null
+        }
         val targetUri = targetProvider.resolve(targetDir, resolvedName)
 
         val sourceKey = canonicalLocation(source.uri, followFinalSymlink = !source.isSymlink)
         val targetKey = canonicalLocation(targetUri, followFinalSymlink = false)
         if (sourceKey == targetKey) {
             onProgress(resolvedName, source.size.coerceAtLeast(0L))
-            return@withContext
+            return@withContext targetUri
         }
 
         if (source.isSymlink) {
             copySymlink(source, targetDir, targetProvider, resolvedName, onProgress)
-            return@withContext
+            return@withContext targetUri
         }
 
         val sourceIsRealDir = source.isDirectory && !source.isSymlink
@@ -332,13 +338,11 @@ class VfsManager {
                 targetProvider.copyDirect(source.uri, targetDir, resolvedName, source.isDirectory)
             ) {
                 onProgress(resolvedName, source.size.coerceAtLeast(1L))
-                return@withContext
+                return@withContext targetUri
             }
         }
 
         if (source.isDirectory) {
-            // Snapshot the source tree before creating destDir so copying into a
-            // descendant can never observe newly created entries.
             val childrenSnapshot = snapshotChildren(source.uri)
             val destDir = if (targetExists) targetUri else targetProvider.createDirectory(targetDir, resolvedName)
             for (child in childrenSnapshot) {
@@ -347,6 +351,7 @@ class VfsManager {
         } else {
             streamCopyFile(source.uri, targetProvider, targetUri, resolvedName, onProgress)
         }
+        targetUri
     }
 
     private suspend fun assertCompatibleOverwrite(

@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import dev.cubewhy.freefilemanager.R
+import dev.cubewhy.freefilemanager.editor.SaveAsScreen
 import dev.cubewhy.freefilemanager.editor.TextEditorScreen
 import dev.cubewhy.freefilemanager.server.FileServerScreen
 import dev.cubewhy.freefilemanager.ui.components.ArchivePasswordDialog
@@ -582,5 +583,25 @@ internal fun FileManagerDialogs(
             onIgnoreVersion = { viewModel.ignoreUpdateVersion(update.release.tagName) },
             onOpenLinkFailed = { viewModel.emitStringMessage(R.string.about_open_link_failed) }
         )
+    }
+
+    uiState.pendingCopyTo?.let { copyTo ->
+        PredictiveBackContainer(onBack = { viewModel.dismissCopyTo() }) {
+            SaveAsScreen(
+                initialDir = copyTo.initialDir,
+                initialFileName = copyTo.initialFileName,
+                showHidden = uiState.showHidden,
+                vfsManager = viewModel.vfsManager,
+                openerRegistry = viewModel.fileOpenerRegistry,
+                thumbnailLoader = viewModel.thumbnailLoader,
+                storageRoots = directoryPickerRoots,
+                initialSortMode = uiState.sortMode,
+                title = stringResource(R.string.copy_to_label),
+                onDismiss = { viewModel.dismissCopyTo() },
+                onConfirm = { targetDir, fileName ->
+                    viewModel.confirmCopyTo(targetDir, fileName)
+                }
+            )
+        }
     }
 }

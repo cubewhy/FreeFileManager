@@ -3,13 +3,11 @@ package dev.cubewhy.freefilemanager.ui.state
 import dev.cubewhy.freefilemanager.archive.ArchiveUtils
 import dev.cubewhy.freefilemanager.backend.BackendMode
 import dev.cubewhy.freefilemanager.editor.EditorThemeSettings
-import dev.cubewhy.freefilemanager.search.SearchProgressState
 import dev.cubewhy.freefilemanager.ui.components.QuickSheetTab
 import dev.cubewhy.freefilemanager.util.GitHubRelease
 import dev.cubewhy.freefilemanager.vfs.Bookmark
 import dev.cubewhy.freefilemanager.vfs.DetectedExternalStorage
 import dev.cubewhy.freefilemanager.vfs.DiskUsage
-import dev.cubewhy.freefilemanager.vfs.ExternalStorageMonitor
 import dev.cubewhy.freefilemanager.vfs.MountedStorage
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import dev.cubewhy.freefilemanager.vfs.VfsUri
@@ -35,6 +33,12 @@ data class HighlightRequest(
 data class ScrollPosition(
     val index: Int = 0,
     val offset: Int = 0
+)
+
+data class PendingCopyTo(
+    val sourceNode: VfsNode,
+    val initialDir: VfsUri,
+    val initialFileName: String
 )
 
 data class PaneState(
@@ -161,6 +165,7 @@ data class FileManagerUiState(
     val multithreadedCompression: Boolean = true,
     val maxCompressionThreads: Int = ArchiveUtils.maxWorkerCount(),
     val compressionThreads: Int = ArchiveUtils.defaultWorkerCount(),
+    val pendingCopyTo: PendingCopyTo? = null,
 ) {
     val activeTabState: PaneState?
         get() = tabs.firstOrNull { it.instanceId == activeTabId } ?: tabs.firstOrNull()

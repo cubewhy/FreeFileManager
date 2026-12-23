@@ -633,4 +633,5 @@
     <string name="editor_theme_light_tag">Light</string>
     <string name="settings_editor_follow_app_bg_title">Follow app background</string>
     <string name="settings_editor_follow_app_bg_desc">Override the TextMate theme background, gutter, and current line colors to match the app theme.</string>
+    <string name="copy_to_label">Copy to…</string>
 </resources>

@@ -788,6 +788,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
         when {
             componentClass.endsWith(".LocateInFfmAlias") -> return locateSharedUri(dataUri)
+            componentClass.endsWith(".CopyToAlias") -> return openCopyToForExternalUri(dataUri)
             componentClass.endsWith(".TextViewerAlias") -> return openExternalFileWith(dataUri, TextEditorOpener)
             componentClass.endsWith(".ImageViewerAlias") -> return openExternalFileWith(dataUri, ImageViewerOpener)
             componentClass.endsWith(".AudioPlayerAlias") -> return openExternalFileWith(dataUri, AudioPlayerOpener)
@@ -823,58 +824,101 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    private suspend fun resolveExternalUriToNode(uri: android.net.Uri): VfsNode? {
+        val app = getApplication<Application>()
+        val result = SharedUriPathResolver.resolve(
+            context = app,
+            uri = uri,
+            existsCheck = { path ->
+                runCatching { vfsManager.exists(VfsUri.local(path)) }.getOrDefault(false)
+            }
+        )
+
+        val resolvedUri: VfsUri = when (result) {
+            is UriLocateResult.Located -> VfsUri.local(result.path)
+            else -> runCatching {
+                val tempFile = SharedUriPathResolver.copyToTemp(
+                    context = app,
+                    uri = uri,
+                    preferredName = result.fallbackDisplayName()
+                )
+                VfsUri.local(tempFile.absolutePath)
+            }.getOrNull() ?: return null
+        }
+
+        val localFile = File(resolvedUri.path)
+        return runCatching { vfsManager.stat(resolvedUri) }.getOrNull() ?: VfsNode(
+            uri = resolvedUri,
+            name = localFile.name.ifEmpty { "file" },
+            isDirectory = false,
+            size = localFile.length(),
+            lastModified = localFile.lastModified()
+        )
+    }
+
     private fun openExternalFileWith(uri: android.net.Uri, opener: FileOpener) {
         if (opener !is TextEditorFileOpener) {
             textEditorSession.hideTemporarily()
         }
+        clearTransientUiState()
+
+        viewModelScope.launch {
+            val node = resolveExternalUriToNode(uri)
+            if (node == null) {
+                emitString(R.string.msg_external_file_open_failed)
+                return@launch
+            }
+            openWithOpener(_uiState.value.activePane, node, opener)
+        }
+    }
+
+    private fun openCopyToForExternalUri(uri: android.net.Uri) {
+        textEditorSession.hideTemporarily()
+        clearTransientUiState()
+
+        viewModelScope.launch {
+            val node = resolveExternalUriToNode(uri)
+            if (node == null) {
+                emitString(R.string.msg_external_file_open_failed)
+                return@launch
+            }
+            val state = _uiState.value
+            val activeDir = state.activePaneState.uri
+            val initialDir = if (vfsManager.isWritable(activeDir)) activeDir else state.leftHomeUri
+            _uiState.update {
+                it.copy(
+                    pendingCopyTo = PendingCopyTo(
+                        sourceNode = node,
+                        initialDir = initialDir,
+                        initialFileName = node.name
+                    )
+                )
+            }
+        }
+    }
+
+    fun dismissCopyTo() {
+        _uiState.update { it.copy(pendingCopyTo = null) }
+    }
+
+    fun confirmCopyTo(targetDir: VfsUri, fileName: String) {
+        val pending = _uiState.value.pendingCopyTo ?: return
+        _uiState.update { it.copy(pendingCopyTo = null) }
+        fileOps.copyNodeAs(pending.sourceNode, targetDir, fileName)
+    }
+
+    private fun clearTransientUiState() {
         _uiState.update {
             fileOps.dismissPendingQueueSheet()
             it.copy(
                 showSettings = false,
                 activeViewer = null,
+                pendingCopyTo = null,
                 showQuickSheet = false,
                 contextSheet = null,
                 dialog = FileDialogState.None,
                 isMultiSelectMode = false
             )
-        }
-
-        viewModelScope.launch {
-            val app = getApplication<Application>()
-            val result = SharedUriPathResolver.resolve(
-                context = app,
-                uri = uri,
-                existsCheck = { path ->
-                    runCatching { vfsManager.exists(VfsUri.local(path)) }.getOrDefault(false)
-                }
-            )
-
-            val resolvedUri: VfsUri? = when (result) {
-                is UriLocateResult.Located -> VfsUri.local(result.path)
-                else -> runCatching {
-                    val tempFile = SharedUriPathResolver.copyToTemp(
-                        context = app,
-                        uri = uri,
-                        preferredName = result.fallbackDisplayName()
-                    )
-                    VfsUri.local(tempFile.absolutePath)
-                }.getOrNull()
-            }
-
-            if (resolvedUri == null) {
-                emitString(R.string.msg_external_file_open_failed)
-                return@launch
-            }
-
-            val localFile = File(resolvedUri.path)
-            val node = runCatching { vfsManager.stat(resolvedUri) }.getOrNull() ?: VfsNode(
-                uri = resolvedUri,
-                name = localFile.name.ifEmpty { "file" },
-                isDirectory = false,
-                size = localFile.length(),
-                lastModified = localFile.lastModified()
-            )
-            openWithOpener(_uiState.value.activePane, node, opener)
         }
     }
 

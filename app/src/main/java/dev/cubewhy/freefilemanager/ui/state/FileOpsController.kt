@@ -65,6 +65,43 @@ class FileOpsController internal constructor(
         }
     }
 
+    fun copyNodeAs(source: VfsNode, targetDir: VfsUri, targetName: String) {
+        val trimmed = targetName.trim()
+        if (trimmed.isEmpty()) return
+        if (!vfsManager.isWritable(targetDir)) {
+            onEmitString(R.string.msg_read_only)
+            return
+        }
+
+        var createdUri: VfsUri? = null
+        launchFileTask(
+            titleRes = R.string.task_copying,
+            onComplete = {
+                onRefreshAffectedPanes(
+                    setOf(targetDir),
+                    emptySet(),
+                    targetDir,
+                    setOfNotNull(createdUri)
+                )
+            }
+        ) { report ->
+            val totalBytes = if (source.isDirectory) {
+                vfsManager.calculateTotalBytes(listOf(source))
+            } else {
+                source.size.coerceAtLeast(0L)
+            }
+            val onProgress = byteProgressReporter(totalBytes, 1, report) { 0 }
+            createdUri = vfsManager.copyWithProgress(
+                source = source,
+                targetDir = targetDir,
+                conflictSession = ConflictSession(),
+                targetName = trimmed,
+                overwriteExisting = true,
+                onProgress = onProgress
+            )
+        }
+    }
+
     fun moveAction(sourceSide: PaneSide, targets: List<VfsNode>) {
         if (uiState().layoutMode == WorkspaceLayoutMode.TABBED) {
             enqueueOperation(PendingOpType.MOVE, sourceSide, targets)
@@ -197,7 +234,7 @@ class FileOpsController internal constructor(
                 for (node in op.items) {
                     when (op.type) {
                         PendingOpType.COPY ->
-                            vfsManager.copyWithProgress(node, destUri, conflictSession, onProgress)
+                            vfsManager.copyWithProgress(node, destUri, conflictSession, onProgress = onProgress)
                         PendingOpType.MOVE ->
                             vfsManager.moveWithProgress(node, destUri, conflictSession, onProgress = onProgress)
                     }
@@ -541,7 +578,7 @@ class FileOpsController internal constructor(
 
             for ([index, entry] in entries.withIndex()) {
                 currentIndex = index
-                vfsManager.copyWithProgress(entry, destUri, conflictSession, onProgress)
+                vfsManager.copyWithProgress(entry, destUri, conflictSession, onProgress = onProgress)
             }
 
             highlightedDestUris.addAll(
