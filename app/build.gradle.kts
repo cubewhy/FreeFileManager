@@ -2,7 +2,6 @@ import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
 import java.util.Locale
 import java.util.Properties
-import kotlin.math.roundToInt
 
 plugins {
     alias(libs.plugins.android.application)
