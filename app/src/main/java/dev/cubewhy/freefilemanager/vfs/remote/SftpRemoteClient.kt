@@ -1,6 +1,5 @@
 package dev.cubewhy.freefilemanager.vfs.remote
 
-import android.util.Base64
 import com.jcraft.jsch.ChannelExec
 import com.jcraft.jsch.ChannelSftp
 import com.jcraft.jsch.HostKey
@@ -11,7 +10,6 @@ import com.jcraft.jsch.SftpATTRS
 import com.jcraft.jsch.SftpException
 import com.jcraft.jsch.UIKeyboardInteractive
 import com.jcraft.jsch.UserInfo
-import dev.cubewhy.freefilemanager.search.NameMatchMode
 import dev.cubewhy.freefilemanager.search.SearchRequest
 import dev.cubewhy.freefilemanager.search.VfsSearchEngine
 import dev.cubewhy.freefilemanager.util.ChecksumAlgorithm
@@ -27,7 +25,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
-
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -44,14 +41,15 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.OutputStream
-import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
 
 class SshAuthCancelledException : IOException("SSH authentication cancelled")
 
-class SftpRemoteClient(private val displayName: String, private val options: SftpOptions) :
-    RemoteClient {
+class SftpRemoteClient(
+    private val displayName: String,
+    private val options: SftpOptions
+) : RemoteClient {
 
     private val sessionMutex = Mutex()
     private val metaMutex = Mutex()
@@ -60,28 +58,11 @@ class SftpRemoteClient(private val displayName: String, private val options: Sft
 
     private suspend fun ensureSession(): Session = sessionMutex.withLock {
         val current = session
-        if (current != null && current.isConnected) {
-            return@withLock current
-        }
+        if (current != null && current.isConnected) return@withLock current
         closeSessionInternal()
 
         val jsch = JSch()
-        when (val auth = options.auth) {
-            is SftpAuth.PrivateKey -> {
-                val keyBytes = auth.privateKey.toByteArray(Charsets.UTF_8)
-                val passBytes = auth.passphrase
-                    .takeIf { it.isNotEmpty() }
-                    ?.toByteArray(Charsets.UTF_8)
-                jsch.addIdentity(
-                    "ffm-key-${options.username}@${options.host}",
-                    keyBytes,
-                    null,
-                    passBytes
-                )
-            }
-
-            is SftpAuth.Password -> Unit
-        }
+        configureIdentity(jsch)
 
         val newSession = jsch.getSession(options.username, options.host, options.port)
         (options.auth as? SftpAuth.Password)?.let { auth ->
@@ -89,13 +70,11 @@ class SftpRemoteClient(private val displayName: String, private val options: Sft
         }
 
         val cancelledByUser = AtomicBoolean(false)
-        val triedSavedPasswordInKbd = AtomicBoolean(false)
         var revealJob: Job? = null
 
-        val knownHostsStore = SshKnownHostsStore.current()
-        if (knownHostsStore != null) {
+        SshKnownHostsStore.current()?.let { store ->
             jsch.hostKeyRepository = buildHostKeyRepository(
-                store = knownHostsStore,
+                store = store,
                 host = options.host,
                 port = options.port,
                 onExtendTimeout = { runCatching { newSession.timeout = 180_000 } },
@@ -112,80 +91,24 @@ class SftpRemoteClient(private val displayName: String, private val options: Sft
             }
         )
 
-        newSession.userInfo = object : UserInfo, UIKeyboardInteractive {
-            override fun getPassphrase(): String? = null
-            override fun getPassword(): String? = (options.auth as? SftpAuth.Password)?.password
-            override fun promptPassword(message: String?): Boolean = false
-            override fun promptPassphrase(message: String?): Boolean = false
-            override fun promptYesNo(message: String?): Boolean = false
-
-            override fun showMessage(message: String?) {
-                val text = message?.trim().orEmpty()
-                if (text.isEmpty()) return
-
-                runCatching { newSession.timeout = 180_000 }
-
-                val hasUrl = text.contains("https://") || text.contains("http://")
-                SshAuthInteractionManager.appendLog(text, showImmediately = hasUrl)
-
-                if (!hasUrl && revealJob == null) {
+        newSession.userInfo = createUserInfo(
+            session = newSession,
+            scheduleReveal = {
+                if (revealJob == null) {
                     revealJob = CoroutineScope(Dispatchers.Default).launch {
                         delay(350.milliseconds)
                         SshAuthInteractionManager.revealIfActive()
                     }
                 }
             }
-
-            override fun promptKeyboardInteractive(
-                destination: String?,
-                name: String?,
-                instruction: String?,
-                prompt: Array<String>?,
-                echo: BooleanArray?
-            ): Array<String>? {
-                val prompts = prompt.orEmpty()
-                val echoes = echo ?: BooleanArray(prompts.size) { true }
-
-                val savedPassword = (options.auth as? SftpAuth.Password)?.password
-                if (prompts.size == 1 &&
-                    !echoes.getOrElse(0) { true } &&
-                    !savedPassword.isNullOrEmpty() &&
-                    triedSavedPasswordInKbd.compareAndSet(false, true)
-                ) {
-                    return arrayOf(savedPassword)
-                }
-
-                val header = listOfNotNull(
-                    name?.trim()?.takeIf { it.isNotEmpty() },
-                    instruction?.trim()?.takeIf { it.isNotEmpty() }
-                ).joinToString("\n")
-
-                if (header.isNotEmpty()) {
-                    SshAuthInteractionManager.appendLog(header, showImmediately = true)
-                }
-
-                if (prompts.isEmpty()) {
-                    runCatching { newSession.timeout = 180_000 }
-                    return emptyArray()
-                }
-
-                runCatching { newSession.timeout = 180_000 }
-                val fields = prompts.mapIndexed { idx, label ->
-                    SshPromptField(prompt = label, echo = echoes.getOrElse(idx) { true })
-                }
-                val deferred = SshAuthInteractionManager.setChallenge(fields)
-                return runBlocking { deferred.await() }
-            }
-        }
+        )
 
         try {
             newSession.connect(15_000)
             runCatching { newSession.timeout = 30_000 }
         } catch (t: Throwable) {
             runCatching { newSession.disconnect() }
-            if (cancelledByUser.get()) {
-                throw SshAuthCancelledException()
-            }
+            if (cancelledByUser.get()) throw SshAuthCancelledException()
             throw t
         } finally {
             revealJob?.cancel()
@@ -193,6 +116,78 @@ class SftpRemoteClient(private val displayName: String, private val options: Sft
         }
         session = newSession
         newSession
+    }
+
+    private fun configureIdentity(jsch: JSch) {
+        val auth = options.auth as? SftpAuth.PrivateKey ?: return
+        val keyBytes = auth.privateKey.toByteArray(Charsets.UTF_8)
+        val passBytes = auth.passphrase.takeIf { it.isNotEmpty() }?.toByteArray(Charsets.UTF_8)
+        jsch.addIdentity(
+            "ffm-key-${options.username}@${options.host}",
+            keyBytes,
+            null,
+            passBytes
+        )
+    }
+
+    private fun createUserInfo(
+        session: Session,
+        scheduleReveal: () -> Unit
+    ): UserInfo = object : UserInfo, UIKeyboardInteractive {
+        private val triedSavedPasswordInKbd = AtomicBoolean(false)
+
+        override fun getPassphrase(): String? = null
+        override fun getPassword(): String? = (options.auth as? SftpAuth.Password)?.password
+        override fun promptPassword(message: String?): Boolean = false
+        override fun promptPassphrase(message: String?): Boolean = false
+        override fun promptYesNo(message: String?): Boolean = false
+
+        override fun showMessage(message: String?) {
+            val text = message?.trim().orEmpty()
+            if (text.isEmpty()) return
+
+            runCatching { session.timeout = 180_000 }
+            val hasUrl = text.contains("https://") || text.contains("http://")
+            SshAuthInteractionManager.appendLog(text, showImmediately = hasUrl)
+            if (!hasUrl) scheduleReveal()
+        }
+
+        override fun promptKeyboardInteractive(
+            destination: String?,
+            name: String?,
+            instruction: String?,
+            prompt: Array<String>?,
+            echo: BooleanArray?
+        ): Array<String>? {
+            val prompts = prompt.orEmpty()
+            val echoes = echo ?: BooleanArray(prompts.size) { true }
+
+            val savedPassword = (options.auth as? SftpAuth.Password)?.password
+            if (prompts.size == 1 &&
+                !echoes.getOrElse(0) { true } &&
+                !savedPassword.isNullOrEmpty() &&
+                triedSavedPasswordInKbd.compareAndSet(false, true)
+            ) {
+                return arrayOf(savedPassword)
+            }
+
+            val header = listOfNotNull(
+                name?.trim()?.takeIf { it.isNotEmpty() },
+                instruction?.trim()?.takeIf { it.isNotEmpty() }
+            ).joinToString("\n")
+            if (header.isNotEmpty()) {
+                SshAuthInteractionManager.appendLog(header, showImmediately = true)
+            }
+
+            runCatching { session.timeout = 180_000 }
+            if (prompts.isEmpty()) return emptyArray()
+
+            val fields = prompts.mapIndexed { idx, label ->
+                SshPromptField(prompt = label, echo = echoes.getOrElse(idx) { true })
+            }
+            val deferred = SshAuthInteractionManager.setChallenge(fields)
+            return runBlocking { deferred.await() }
+        }
     }
 
     private fun buildHostKeyRepository(
@@ -225,39 +220,20 @@ class SftpRemoteClient(private val displayName: String, private val options: Sft
                 previousKeyType = previous?.keyType,
                 previousFingerprintSha256 = previous?.fingerprintSha256
             )
-            val trusted = runBlocking { deferred.await() }
-            if (trusted) {
-                store.trustOrReplace(
-                    host = host,
-                    port = port,
-                    keyType = keyType,
-                    keyBlob = key
-                )
+            if (runBlocking { deferred.await() }) {
+                store.trustOrReplace(host = host, port = port, keyType = keyType, keyBlob = key)
                 return HostKeyRepository.OK
             }
 
             onRejected()
-            return if (previous != null) {
-                HostKeyRepository.CHANGED
-            } else {
-                HostKeyRepository.NOT_INCLUDED
-            }
+            return if (previous != null) HostKeyRepository.CHANGED else HostKeyRepository.NOT_INCLUDED
         }
 
         override fun add(hostkey: HostKey, ui: UserInfo?) = Unit
-
-        override fun remove(host: String, type: String?) {
-            store.remove(host)
-        }
-
-        override fun remove(host: String, type: String?, key: ByteArray?) {
-            store.remove(host)
-        }
-
+        override fun remove(host: String, type: String?) = store.remove(host)
+        override fun remove(host: String, type: String?, key: ByteArray?) = store.remove(host)
         override fun getKnownHostsRepositoryID(): String = "ffm_ssh_known_hosts"
-
-        override fun getHostKey(): Array<HostKey> =
-            toJschHostKeys(store.hosts.value)
+        override fun getHostKey(): Array<HostKey> = toJschHostKeys(store.hosts.value)
 
         override fun getHostKey(targetHost: String?, type: String?): Array<HostKey> {
             val matched = store.hosts.value.filter { entry ->
@@ -289,8 +265,7 @@ class SftpRemoteClient(private val displayName: String, private val options: Sft
         channel.setExtOutputStream(object : OutputStream() {
             override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
             override fun write(b: ByteArray, off: Int, len: Int) {
-                val chunk = String(b, off, len, Charsets.UTF_8)
-                stderrBuf.append(chunk)
+                stderrBuf.append(String(b, off, len, Charsets.UTF_8))
                 val text = stderrBuf.toString().trim()
                 if (text.contains("https://") || text.contains("http://")) {
                     if (authToken == null) {
@@ -329,18 +304,16 @@ class SftpRemoteClient(private val displayName: String, private val options: Sft
                 repeat(2) { attempt ->
                     try {
                         val existing = metaChannel
-                        val ch =
-                            if (existing != null && existing.isConnected && session?.isConnected == true) {
-                                existing
-                            } else {
-                                runCatching { existing?.disconnect() }
-                                openSftpChannel().also { metaChannel = it }
-                            }
+                        val ch = if (existing != null && existing.isConnected && session?.isConnected == true) {
+                            existing
+                        } else {
+                            runCatching { existing?.disconnect() }
+                            openSftpChannel().also { metaChannel = it }
+                        }
                         return@withLock block(ch)
                     } catch (e: Exception) {
                         lastErr = e
-                        val isNoSuchFile =
-                            (e as? SftpException)?.id == ChannelSftp.SSH_FX_NO_SUCH_FILE
+                        val isNoSuchFile = (e as? SftpException)?.id == ChannelSftp.SSH_FX_NO_SUCH_FILE
                         val isAuthCancelled = e.hasCause<SshAuthCancelledException>()
                         if (isNoSuchFile || isAuthCancelled || attempt == 1) {
                             throw e as? IOException ?: IOException(e.message ?: "SFTP error", e)
@@ -354,14 +327,80 @@ class SftpRemoteClient(private val displayName: String, private val options: Sft
             }
         }
 
+    private suspend fun <T> withExecChannel(
+        command: String,
+        stdinBytes: ByteArray? = null,
+        closeWaitMs: Long = 2_000L,
+        fallback: T,
+        block: suspend (stdout: InputStream, exitStatus: () -> Int) -> T
+    ): T = withContext(Dispatchers.IO) {
+        repeat(2) { attempt ->
+            var channel: ChannelExec? = null
+            var cancellationHandle: DisposableHandle? = null
+            try {
+                val execChannel = ensureSession().openChannel("exec") as ChannelExec
+                channel = execChannel
+                execChannel.setCommand(command)
+                execChannel.inputStream = stdinBytes?.let(::ByteArrayInputStream)
+                execChannel.setErrStream(null)
+
+                val stdout = execChannel.inputStream
+                cancellationHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+                    if (cause is CancellationException) {
+                        runCatching { execChannel.disconnect() }
+                    }
+                }
+
+                execChannel.connect(15_000)
+
+                val result = block(stdout) {
+                    val deadline = System.currentTimeMillis() + closeWaitMs
+                    while (!execChannel.isClosed && System.currentTimeMillis() < deadline) {
+                        runBlocking { delay(10.milliseconds) }
+                    }
+                    execChannel.exitStatus
+                }
+                return@withContext result
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e.hasCause<SshAuthCancelledException>()) {
+                    throw e as? IOException ?: SshAuthCancelledException()
+                }
+                if (session?.isConnected != true && attempt == 0) {
+                    sessionMutex.withLock { closeSessionInternal() }
+                } else {
+                    return@withContext fallback
+                }
+            } finally {
+                cancellationHandle?.dispose()
+                runCatching { channel?.disconnect() }
+            }
+        }
+        fallback
+    }
+
     private inline fun <reified Target : Throwable> Throwable.hasCause(): Boolean =
         generateSequence(this) { it.cause }.any { it is Target }
+
+    private inline fun forEachChild(
+        ch: ChannelSftp,
+        fullPath: String,
+        action: (childPath: String, name: String, attrs: SftpATTRS) -> Unit
+    ) {
+        for (item in ch.ls(fullPath)) {
+            val entry = item ?: continue
+            val name = entry.filename ?: continue
+            if (name == "." || name == "..") continue
+            val childPath = if (fullPath == "/") "/$name" else "$fullPath/$name"
+            action(childPath, name, entry.attrs)
+        }
+    }
 
     override suspend fun testConnection() {
         withMetaChannel { ch ->
             val rootPath = combineRemotePath(options.basePath, "")
-            val attrs = ch.stat(rootPath)
-            if (!attrs.isDir) {
+            if (!ch.stat(rootPath).isDir) {
                 throw IOException("Remote base path '$rootPath' is not a directory")
             }
         }
@@ -369,30 +408,20 @@ class SftpRemoteClient(private val displayName: String, private val options: Sft
 
     override suspend fun list(relativePath: String): List<RemoteEntry> = withMetaChannel { ch ->
         val fullPath = combineRemotePath(options.basePath, relativePath)
-        val raw = ch.ls(fullPath)
         buildList {
-            for (item in raw) {
-                val entry = item ?: continue
-                val name = entry.filename ?: continue
-                if (name == "." || name == "..") continue
-                val childPath = if (fullPath == "/") "/$name" else "$fullPath/$name"
-                add(buildRemoteEntry(ch, childPath, name, entry.attrs))
+            forEachChild(ch, fullPath) { childPath, name, attrs ->
+                add(buildRemoteEntry(ch, childPath, name, attrs))
             }
         }
     }
 
     override suspend fun stat(relativePath: String): RemoteEntry? = withContext(Dispatchers.IO) {
         val cleanRel = relativePath.trim('/')
-        if (cleanRel.isEmpty()) {
-            return@withContext RemoteEntry(name = displayName, isDirectory = true)
-        }
+        if (cleanRel.isEmpty()) return@withContext RemoteEntry(name = displayName, isDirectory = true)
         val fullPath = combineRemotePath(options.basePath, cleanRel)
         val name = cleanRel.substringAfterLast('/')
         try {
-            withMetaChannel { ch ->
-                val attrs = ch.lstat(fullPath)
-                buildRemoteEntry(ch, fullPath, name, attrs)
-            }
+            withMetaChannel { ch -> buildRemoteEntry(ch, fullPath, name, ch.lstat(fullPath)) }
         } catch (_: IOException) {
             null
         }
@@ -405,9 +434,8 @@ class SftpRemoteClient(private val displayName: String, private val options: Sft
             val fullPath = combineRemotePath(options.basePath, relativePath)
             val streamChannel = openSftpChannel()
             try {
-                val raw = streamChannel.get(fullPath)
                 val closed = AtomicBoolean(false)
-                object : FilterInputStream(raw) {
+                object : FilterInputStream(streamChannel.get(fullPath)) {
                     override fun close() {
                         if (!closed.compareAndSet(false, true)) return
                         try {
@@ -428,13 +456,9 @@ class SftpRemoteClient(private val displayName: String, private val options: Sft
             val fullPath = combineRemotePath(options.basePath, relativePath)
             val streamChannel = openSftpChannel()
             try {
-                val raw = streamChannel.put(fullPath, ChannelSftp.OVERWRITE)
                 val closed = AtomicBoolean(false)
-                object : FilterOutputStream(raw) {
-                    override fun write(b: ByteArray, off: Int, len: Int) {
-                        out.write(b, off, len)
-                    }
-
+                object : FilterOutputStream(streamChannel.put(fullPath, ChannelSftp.OVERWRITE)) {
+                    override fun write(b: ByteArray, off: Int, len: Int) = out.write(b, off, len)
                     override fun close() {
                         if (!closed.compareAndSet(false, true)) return
                         try {
@@ -455,26 +479,17 @@ class SftpRemoteClient(private val displayName: String, private val options: Sft
     }
 
     override suspend fun createDirectory(relativePath: String) = withMetaChannel { ch ->
-        val fullPath = combineRemotePath(options.basePath, relativePath)
-        ch.mkdir(fullPath)
+        ch.mkdir(combineRemotePath(options.basePath, relativePath))
     }
 
     override suspend fun delete(relativePath: String) = withMetaChannel { ch ->
-        val fullPath = combineRemotePath(options.basePath, relativePath)
-        deleteRecursive(ch, fullPath)
+        deleteRecursive(ch, combineRemotePath(options.basePath, relativePath))
     }
 
     private fun deleteRecursive(ch: ChannelSftp, fullPath: String) {
         val attrs = ch.lstat(fullPath)
         if (attrs.isDir && !attrs.isLink) {
-            val entries = ch.ls(fullPath)
-            for (item in entries) {
-                val entry = item ?: continue
-                val name = entry.filename ?: continue
-                if (name == "." || name == "..") continue
-                val childPath = if (fullPath == "/") "/$name" else "$fullPath/$name"
-                deleteRecursive(ch, childPath)
-            }
+            forEachChild(ch, fullPath) { childPath, _, _ -> deleteRecursive(ch, childPath) }
             ch.rmdir(fullPath)
         } else {
             ch.rm(fullPath)
@@ -483,10 +498,11 @@ class SftpRemoteClient(private val displayName: String, private val options: Sft
 
     override suspend fun rename(oldRelativePath: String, newRelativePath: String): Boolean =
         withMetaChannel { ch ->
-            val oldFull = combineRemotePath(options.basePath, oldRelativePath)
-            val newFull = combineRemotePath(options.basePath, newRelativePath)
             try {
-                ch.rename(oldFull, newFull)
+                ch.rename(
+                    combineRemotePath(options.basePath, oldRelativePath),
+                    combineRemotePath(options.basePath, newRelativePath)
+                )
                 true
             } catch (_: SftpException) {
                 false
@@ -496,8 +512,7 @@ class SftpRemoteClient(private val displayName: String, private val options: Sft
     override suspend fun diskUsage(relativePath: String): DiskUsage? = withContext(Dispatchers.IO) {
         runCatching {
             withMetaChannel { ch ->
-                val fullPath = combineRemotePath(options.basePath, relativePath)
-                val vfs = ch.statVFS(fullPath)
+                val vfs = ch.statVFS(combineRemotePath(options.basePath, relativePath))
                 val blockSize = vfs.fragmentSize.takeIf { it > 0L } ?: vfs.blockSize
                 val total = vfs.blocks * blockSize
                 val used = (vfs.blocks - vfs.freeBlocks).coerceAtLeast(0L) * blockSize
@@ -508,212 +523,149 @@ class SftpRemoteClient(private val displayName: String, private val options: Sft
 
     override suspend fun chmod(relativePath: String, mode: Int, recursive: Boolean) =
         withMetaChannel { ch ->
-            val fullPath = combineRemotePath(options.basePath, relativePath)
-            chmodInternal(ch, fullPath, mode and 0xFFF, recursive)
+            chmodInternal(ch, combineRemotePath(options.basePath, relativePath), mode and 0xFFF, recursive)
         }
 
     private fun chmodInternal(ch: ChannelSftp, fullPath: String, mode: Int, recursive: Boolean) {
         val attrs = ch.lstat(fullPath)
-        if (!attrs.isLink) {
-            ch.chmod(mode, fullPath)
-        }
+        if (!attrs.isLink) ch.chmod(mode, fullPath)
         if (recursive && attrs.isDir && !attrs.isLink) {
-            val entries = ch.ls(fullPath)
-            for (item in entries) {
-                val entry = item ?: continue
-                val name = entry.filename ?: continue
-                if (name == "." || name == "..") continue
-                val childPath = if (fullPath == "/") "/$name" else "$fullPath/$name"
-                chmodInternal(ch, childPath, mode, true)
-            }
+            forEachChild(ch, fullPath) { childPath, _, _ -> chmodInternal(ch, childPath, mode, true) }
         }
     }
 
     override suspend fun readLink(relativePath: String): String? = withContext(Dispatchers.IO) {
         runCatching {
-            withMetaChannel { ch ->
-                val fullPath = combineRemotePath(options.basePath, relativePath)
-                ch.readlink(fullPath)
-            }
+            withMetaChannel { ch -> ch.readlink(combineRemotePath(options.basePath, relativePath)) }
         }.getOrNull()
     }
 
     override suspend fun createSymlink(linkRelativePath: String, targetPath: String) =
         withMetaChannel { ch ->
-            val linkFull = combineRemotePath(options.basePath, linkRelativePath)
-            ch.symlink(targetPath, linkFull)
+            ch.symlink(targetPath, combineRemotePath(options.basePath, linkRelativePath))
         }
 
     override suspend fun calculateChecksum(
         relativePath: String,
         algorithm: ChecksumAlgorithm
-    ): String? = withContext(Dispatchers.IO) {
-        val fullPath = combineRemotePath(options.basePath, relativePath)
-        val command = buildRemoteChecksumCommand(fullPath, algorithm)
-
-        repeat(2) { attempt ->
-            var channel: ChannelExec? = null
-            var cancellationHandle: DisposableHandle? = null
-            try {
-                val activeSession = ensureSession()
-                val execChannel = activeSession.openChannel("exec") as ChannelExec
-                channel = execChannel
-                execChannel.setCommand(command)
-                execChannel.setInputStream(null)
-                execChannel.setErrStream(null)
-
-                val stdout = execChannel.inputStream
-                cancellationHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
-                    if (cause is CancellationException) {
-                        runCatching { execChannel.disconnect() }
-                    }
-                }
-
-                execChannel.connect(15_000)
-
-                val output = ByteArrayOutputStream()
-                val buffer = ByteArray(1024)
-                while (true) {
-                    val read = stdout.read(buffer)
-                    if (read == -1) break
-                    if (output.size() < 4096) {
-                        output.write(buffer, 0, minOf(read, 4096 - output.size()))
-                    }
-                }
-
-                val deadline = System.currentTimeMillis() + 2_000L
-                while (!execChannel.isClosed && System.currentTimeMillis() < deadline) {
-                    delay(10.milliseconds)
-                }
-
-                if (execChannel.exitStatus != 0) {
-                    return@withContext null
-                }
-
-                val rawOutput = output.toString(Charsets.UTF_8.name())
-                return@withContext parseRemoteChecksumOutput(rawOutput, algorithm)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (e.hasCause<SshAuthCancelledException>()) {
-                    throw e as? IOException ?: SshAuthCancelledException()
-                }
-                if (session?.isConnected != true && attempt == 0) {
-                    sessionMutex.withLock { closeSessionInternal() }
-                } else {
-                    return@withContext null
-                }
-            } finally {
-                cancellationHandle?.dispose()
-                runCatching { channel?.disconnect() }
-            }
-        }
-        null
-    }
-
-    private fun buildRemoteChecksumCommand(
-        fullPath: String,
-        algorithm: ChecksumAlgorithm
-    ): String {
-        val quoted = "'" + fullPath.replace("'", "'\"'\"'") + "'"
-        return when (algorithm) {
-            ChecksumAlgorithm.MD5 ->
-                "if command -v md5sum >/dev/null 2>&1; then md5sum $quoted 2>/dev/null; " +
-                        "elif command -v md5 >/dev/null 2>&1; then md5 -q $quoted 2>/dev/null; " +
-                        "else exit 127; fi"
-
-            ChecksumAlgorithm.SHA1 ->
-                "if command -v sha1sum >/dev/null 2>&1; then sha1sum $quoted 2>/dev/null; " +
-                        "elif command -v shasum >/dev/null 2>&1; then shasum -a 1 $quoted 2>/dev/null; " +
-                        "else exit 127; fi"
-
-            ChecksumAlgorithm.SHA256 ->
-                "if command -v sha256sum >/dev/null 2>&1; then sha256sum $quoted 2>/dev/null; " +
-                        "elif command -v shasum >/dev/null 2>&1; then shasum -a 256 $quoted 2>/dev/null; " +
-                        "else exit 127; fi"
-
-            ChecksumAlgorithm.SHA512 ->
-                "if command -v sha512sum >/dev/null 2>&1; then sha512sum $quoted 2>/dev/null; " +
-                        "elif command -v shasum >/dev/null 2>&1; then shasum -a 512 $quoted 2>/dev/null; " +
-                        "else exit 127; fi"
-        }
-    }
-
-    private fun parseRemoteChecksumOutput(
-        output: String,
-        algorithm: ChecksumAlgorithm
     ): String? {
-        val lines = output.lineSequence()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .toList()
-        for (line in lines.asReversed()) {
-            val token = line
-                .removePrefix("\\")
-                .substringBefore(' ')
-                .substringBefore('\t')
-                .trim()
-            if (token.length == algorithm.hexLength &&
-                token.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
-            ) {
-                return token.lowercase(Locale.US)
+        val fullPath = combineRemotePath(options.basePath, relativePath)
+        val command = SftpRemoteCommands.buildChecksumCommand(fullPath, algorithm)
+        return withExecChannel(command = command, fallback = null) { stdout, exitStatus ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(1024)
+            while (true) {
+                val read = stdout.read(buffer)
+                if (read == -1) break
+                if (output.size() < 4096) {
+                    output.write(buffer, 0, minOf(read, 4096 - output.size()))
+                }
             }
+            if (exitStatus() != 0) null
+            else SftpRemoteCommands.parseChecksumOutput(output.toString(Charsets.UTF_8.name()), algorithm)
         }
-        return null
     }
 
     override suspend fun copyServerSide(
         sourceRelativePath: String,
         destinationRelativePath: String,
         recursive: Boolean
-    ): Boolean = withContext(Dispatchers.IO) {
-        val sourceFull = combineRemotePath(options.basePath, sourceRelativePath)
-        val destFull = combineRemotePath(options.basePath, destinationRelativePath)
-        val flag = if (recursive) "-r " else ""
-        val command = "cp ${flag}-- ${shellQuote(sourceFull)} ${shellQuote(destFull)} 2>/dev/null"
-
-        repeat(2) { attempt ->
-            var channel: ChannelExec? = null
-            try {
-                val activeSession = ensureSession()
-                val execChannel = activeSession.openChannel("exec") as ChannelExec
-                channel = execChannel
-                execChannel.setCommand(command)
-                execChannel.setInputStream(null)
-                execChannel.setErrStream(null)
-
-                val stdout = execChannel.inputStream
-                execChannel.connect(15_000)
-
-                val buffer = ByteArray(1024)
-                while (stdout.read(buffer) != -1) { /* discard */
-                }
-
-                val deadline = System.currentTimeMillis() + 5_000L
-                while (!execChannel.isClosed && System.currentTimeMillis() < deadline) {
-                    delay(10.milliseconds)
-                }
-                return@withContext execChannel.exitStatus == 0
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (e.hasCause<SshAuthCancelledException>()) {
-                    throw e as? IOException ?: SshAuthCancelledException()
-                }
-                if (session?.isConnected != true && attempt == 0) {
-                    sessionMutex.withLock { closeSessionInternal() }
-                } else {
-                    return@withContext false
-                }
-            } finally {
-                runCatching { channel?.disconnect() }
-            }
+    ): Boolean {
+        val command = SftpRemoteCommands.buildCopyCommand(
+            sourceFull = combineRemotePath(options.basePath, sourceRelativePath),
+            destFull = combineRemotePath(options.basePath, destinationRelativePath),
+            recursive = recursive
+        )
+        return withExecChannel(command = command, closeWaitMs = 5_000L, fallback = false) { stdout, exitStatus ->
+            val buffer = ByteArray(1024)
+            while (stdout.read(buffer) != -1) { /* discard */ }
+            exitStatus() == 0
         }
-        false
     }
 
-    private fun shellQuote(value: String): String =
-        "'" + value.replace("'", "'\"'\"'") + "'"
+    override fun supportsRemoteSearch(): Boolean = true
+
+    override suspend fun searchRemote(
+        relativePath: String,
+        request: SearchRequest,
+        onHit: suspend (RemoteSearchHit) -> Unit
+    ): Boolean {
+        val fullPath = combineRemotePath(options.basePath, relativePath)
+        if (fullPath.contains('\u0000') ||
+            request.nameQuery.contains('\u0000') ||
+            request.contentQuery.contains('\u0000')
+        ) {
+            return false
+        }
+
+        val hasContent = request.contentQuery.isNotEmpty()
+        val nameMatcher = VfsSearchEngine.buildNameMatcher(
+            request.nameQuery,
+            request.nameMatchMode,
+            request.nameMatchCase
+        )
+        val script = if (hasContent) {
+            SftpRemoteCommands.buildContentSearchScript(fullPath, request)
+        } else {
+            SftpRemoteCommands.buildNameSearchScript(fullPath, request)
+        }
+
+        return withExecChannel(
+            command = "/bin/sh -s",
+            stdinBytes = script.toByteArray(Charsets.UTF_8),
+            fallback = false
+        ) { stdout, exitStatus ->
+            var sawHandshake = false
+            var currentIsDir = false
+            BufferedReader(InputStreamReader(stdout, Charsets.UTF_8), 64 * 1024).use { reader ->
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val rawLine = reader.readLine() ?: break
+                    if (rawLine.isEmpty()) continue
+
+                    if (!sawHandshake) {
+                        if (rawLine == SftpRemoteCommands.SEARCH_MARKER_OK) sawHandshake = true
+                        continue
+                    }
+                    when (rawLine) {
+                        SftpRemoteCommands.SEARCH_MARKER_DIR -> {
+                            currentIsDir = true
+                            continue
+                        }
+                        SftpRemoteCommands.SEARCH_MARKER_FILE -> {
+                            currentIsDir = false
+                            continue
+                        }
+                    }
+
+                    if (hasContent) {
+                        val parsed = SftpRemoteCommands.parseContentSearchLine(rawLine) ?: continue
+                        val cleanRel = parsed.first.removePrefix("./").trimStart('/')
+                        if (cleanRel.isEmpty()) continue
+                        if (!request.includeHidden && SftpRemoteCommands.hasHiddenSegment(cleanRel)) continue
+                        if (!nameMatcher(cleanRel.substringAfterLast('/'))) continue
+                        onHit(
+                            RemoteSearchHit(
+                                relativePath = cleanRel,
+                                isDirectory = false,
+                                matchLineNumber = parsed.second,
+                                matchPreview = parsed.third
+                            )
+                        )
+                    } else {
+                        val cleanRel = rawLine.removePrefix("./").trimStart('/').trimEnd('/')
+                        if (cleanRel.isEmpty() || cleanRel == ".") continue
+                        if (!request.includeHidden && SftpRemoteCommands.hasHiddenSegment(cleanRel)) continue
+                        if (!nameMatcher(cleanRel.substringAfterLast('/'))) continue
+                        onHit(RemoteSearchHit(relativePath = cleanRel, isDirectory = currentIsDir))
+                    }
+                }
+            }
+            if (!sawHandshake) return@withExecChannel false
+            val exitCode = exitStatus()
+            exitCode == 0 || (hasContent && exitCode == 1)
+        }
+    }
 
     override fun close() {
         runCatching { metaChannel?.disconnect() }
@@ -738,11 +690,7 @@ class SftpRemoteClient(private val displayName: String, private val options: Sft
         if (attrs.isLink) {
             symlinkTarget = runCatching { ch.readlink(fullPath) }.getOrNull()
             val targetAttrs = runCatching { ch.stat(fullPath) }.getOrNull()
-            if (targetAttrs == null) {
-                broken = true
-            } else {
-                isDir = targetAttrs.isDir
-            }
+            if (targetAttrs == null) broken = true else isDir = targetAttrs.isDir
         }
         return RemoteEntry(
             name = name,
@@ -754,259 +702,5 @@ class SftpRemoteClient(private val displayName: String, private val options: Sft
             symlinkTarget = symlinkTarget,
             isBrokenSymlink = broken
         )
-    }
-
-    override fun supportsRemoteSearch(): Boolean = true
-
-    override suspend fun searchRemote(
-        relativePath: String,
-        request: SearchRequest,
-        onHit: suspend (RemoteSearchHit) -> Unit
-    ): Boolean = withContext(Dispatchers.IO) {
-        val fullPath = combineRemotePath(options.basePath, relativePath)
-        if (fullPath.contains('\u0000') ||
-            request.nameQuery.contains('\u0000') ||
-            request.contentQuery.contains('\u0000')
-        ) {
-            return@withContext false
-        }
-
-        val hasContent = request.contentQuery.isNotEmpty()
-        val nameMatcher = VfsSearchEngine.buildNameMatcher(
-            request.nameQuery,
-            request.nameMatchMode,
-            request.nameMatchCase
-        )
-        val script = if (hasContent) {
-            buildRemoteContentSearchScript(fullPath, request)
-        } else {
-            buildRemoteNameSearchScript(fullPath, request)
-        }
-
-        repeat(2) { attempt ->
-            var channel: ChannelExec? = null
-            var cancellationHandle: DisposableHandle? = null
-            try {
-                val activeSession = ensureSession()
-                val execChannel = activeSession.openChannel("exec") as ChannelExec
-                channel = execChannel
-                execChannel.setCommand("/bin/sh -s")
-                execChannel.inputStream = ByteArrayInputStream(script.toByteArray(Charsets.UTF_8))
-                execChannel.setErrStream(null)
-
-                val stdout = execChannel.inputStream
-                cancellationHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
-                    if (cause is CancellationException) {
-                        runCatching { execChannel.disconnect() }
-                    }
-                }
-
-                execChannel.connect(15_000)
-
-                var sawHandshake = false
-                var currentIsDir = false
-                BufferedReader(InputStreamReader(stdout, Charsets.UTF_8), 64 * 1024).use { reader ->
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val rawLine = reader.readLine() ?: break
-                        if (rawLine.isEmpty()) continue
-
-                        if (!sawHandshake) {
-                            if (rawLine == SEARCH_MARKER_OK) {
-                                sawHandshake = true
-                            }
-                            continue
-                        }
-                        if (rawLine == SEARCH_MARKER_DIR) {
-                            currentIsDir = true
-                            continue
-                        }
-                        if (rawLine == SEARCH_MARKER_FILE) {
-                            currentIsDir = false
-                            continue
-                        }
-
-                        if (hasContent) {
-                            val parsed = parseContentSearchLine(rawLine) ?: continue
-                            val cleanRel = parsed.first.removePrefix("./").trimStart('/')
-                            if (cleanRel.isEmpty()) continue
-                            if (!request.includeHidden && hasHiddenSegment(cleanRel)) continue
-                            val name = cleanRel.substringAfterLast('/')
-                            if (!nameMatcher(name)) continue
-                            onHit(
-                                RemoteSearchHit(
-                                    relativePath = cleanRel,
-                                    isDirectory = false,
-                                    matchLineNumber = parsed.second,
-                                    matchPreview = parsed.third
-                                )
-                            )
-                        } else {
-                            val cleanRel = rawLine.removePrefix("./").trimStart('/').trimEnd('/')
-                            if (cleanRel.isEmpty() || cleanRel == ".") continue
-                            if (!request.includeHidden && hasHiddenSegment(cleanRel)) continue
-                            val name = cleanRel.substringAfterLast('/')
-                            if (!nameMatcher(name)) continue
-                            onHit(
-                                RemoteSearchHit(
-                                    relativePath = cleanRel,
-                                    isDirectory = currentIsDir
-                                )
-                            )
-                        }
-                    }
-                }
-
-                val deadline = System.currentTimeMillis() + 2_000L
-                while (!execChannel.isClosed && System.currentTimeMillis() < deadline) {
-                    delay(10.milliseconds)
-                }
-
-                if (!sawHandshake) return@withContext false
-
-                val exitCode = execChannel.exitStatus
-                return@withContext when {
-                    exitCode == 0 -> true
-                    hasContent && exitCode == 1 -> true
-                    else -> false
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (e.hasCause<SshAuthCancelledException>()) {
-                    throw e as? IOException ?: SshAuthCancelledException()
-                }
-                if (session?.isConnected != true && attempt == 0) {
-                    sessionMutex.withLock { closeSessionInternal() }
-                } else {
-                    return@withContext false
-                }
-            } finally {
-                cancellationHandle?.dispose()
-                runCatching { channel?.disconnect() }
-            }
-        }
-        false
-    }
-
-    private fun buildRemoteNameSearchScript(fullPath: String, request: SearchRequest): String {
-        val pathB64 = encodeBase64(fullPath)
-        val fdPatternB64 = encodeBase64(buildFdRegexPattern(request.nameQuery, request.nameMatchMode))
-
-        val fdFlags = buildString {
-            append("--color never --no-ignore ")
-            if (request.includeHidden) append("--hidden ")
-            if (!request.includeSubdirectories) append("--max-depth 1 ")
-            append(if (request.nameMatchCase) "--case-sensitive " else "--ignore-case ")
-        }
-        val rgFlags = buildString {
-            append("--files --color never --no-ignore ")
-            if (request.includeHidden) append("--hidden ")
-            if (!request.includeSubdirectories) append("--max-depth 1 ")
-        }
-        val findDepth = if (!request.includeSubdirectories) "-maxdepth 1 " else ""
-
-        return """
-            b64d() { printf '%s' "$1" | base64 -d 2>/dev/null || printf '%s' "$1" | base64 -D 2>/dev/null; }
-            TARGET_DIR=${'$'}(b64d '$pathB64') || exit 126
-            FD_PAT=${'$'}(b64d '$fdPatternB64') || exit 126
-            cd -- "${'$'}TARGET_DIR" 2>/dev/null || exit 126
-            printf '%s\n' '$SEARCH_MARKER_OK'
-            if command -v fd >/dev/null 2>&1; then
-                printf '%s\n' '$SEARCH_MARKER_DIR'
-                fd $fdFlags--type d -- "${'$'}FD_PAT" . 2>/dev/null
-                printf '%s\n' '$SEARCH_MARKER_FILE'
-                fd $fdFlags--type f --type l -- "${'$'}FD_PAT" . 2>/dev/null
-            elif command -v fdfind >/dev/null 2>&1; then
-                printf '%s\n' '$SEARCH_MARKER_DIR'
-                fdfind $fdFlags--type d -- "${'$'}FD_PAT" . 2>/dev/null
-                printf '%s\n' '$SEARCH_MARKER_FILE'
-                fdfind $fdFlags--type f --type l -- "${'$'}FD_PAT" . 2>/dev/null
-            elif command -v rg >/dev/null 2>&1; then
-                printf '%s\n' '$SEARCH_MARKER_FILE'
-                rg $rgFlags. 2>/dev/null
-            elif command -v find >/dev/null 2>&1; then
-                printf '%s\n' '$SEARCH_MARKER_DIR'
-                find . ${findDepth}-mindepth 1 -type d 2>/dev/null
-                printf '%s\n' '$SEARCH_MARKER_FILE'
-                find . ${findDepth}-mindepth 1 ! -type d 2>/dev/null
-            else
-                exit 127
-            fi
-        """.trimIndent() + "\n"
-    }
-
-    private fun buildRemoteContentSearchScript(fullPath: String, request: SearchRequest): String {
-        val pathB64 = encodeBase64(fullPath)
-        val queryB64 = encodeBase64(request.contentQuery)
-
-        val rgFlags = buildString {
-            append("--no-ignore --no-heading --with-filename --line-number --color never --max-count 1 ")
-            if (request.includeHidden) append("--hidden ")
-            if (!request.includeSubdirectories) append("--max-depth 1 ")
-            if (!request.contentUseRegex) append("--fixed-strings ")
-            append(if (request.contentMatchCase) "--case-sensitive " else "--ignore-case ")
-        }
-        val grepFlags = buildString {
-            append("-I -n -H -m 1 -D skip ")
-            append(if (request.contentUseRegex) "-E " else "-F ")
-            if (!request.contentMatchCase) append("-i ")
-        }
-        val grepCmd = if (request.includeSubdirectories) {
-            "grep -r $grepFlags-- \"\${'$'}QUERY\" . 2>/dev/null"
-        } else {
-            "find . -maxdepth 1 -mindepth 1 -type f -exec grep $grepFlags-- \"\${'$'}QUERY\" {} + 2>/dev/null"
-        }
-
-        return """
-            b64d() { printf '%s' "$1" | base64 -d 2>/dev/null || printf '%s' "$1" | base64 -D 2>/dev/null; }
-            TARGET_DIR=${'$'}(b64d '$pathB64') || exit 126
-            QUERY=${'$'}(b64d '$queryB64') || exit 126
-            cd -- "${'$'}TARGET_DIR" 2>/dev/null || exit 126
-            printf '%s\n' '$SEARCH_MARKER_OK'
-            if command -v rg >/dev/null 2>&1; then
-                rg $rgFlags-- "${'$'}QUERY" . 2>/dev/null
-            elif command -v grep >/dev/null 2>&1; then
-                $grepCmd
-            else
-                exit 127
-            fi
-        """.trimIndent() + "\n"
-    }
-
-    private fun encodeBase64(value: String): String =
-        Base64.encodeToString(value.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-
-    private fun buildFdRegexPattern(query: String, mode: NameMatchMode): String {
-        if (query.isEmpty()) return "."
-        return when (mode) {
-            NameMatchMode.CONTAINS -> Regex.escape(query)
-            NameMatchMode.STARTS_WITH -> "^${Regex.escape(query)}"
-            NameMatchMode.ENDS_WITH -> "${Regex.escape(query)}$"
-            NameMatchMode.EXACT -> "^${Regex.escape(query)}$"
-            NameMatchMode.WILDCARD -> VfsSearchEngine.wildcardToRegexPattern(query)
-            NameMatchMode.REGEX -> query
-        }
-    }
-
-    private fun parseContentSearchLine(line: String): Triple<String, Int, String>? {
-        val firstColon = line.indexOf(':')
-        if (firstColon <= 0) return null
-        val secondColon = line.indexOf(':', firstColon + 1)
-        if (secondColon <= firstColon + 1) return null
-        val path = line.substring(0, firstColon)
-        val lineNum = line.substring(firstColon + 1, secondColon).toIntOrNull() ?: return null
-        val preview = line.substring(secondColon + 1).trim().take(120)
-        return Triple(path, lineNum, preview)
-    }
-
-    private fun hasHiddenSegment(relativePath: String): Boolean {
-        return relativePath.split('/').any { it.startsWith(".") }
-    }
-
-    companion object {
-        private const val SEARCH_MARKER_OK = "__FFM_SEARCH_OK__"
-        private const val SEARCH_MARKER_DIR = "__FFM_SEARCH_DIR__"
-        private const val SEARCH_MARKER_FILE = "__FFM_SEARCH_FILE__"
     }
 }
