@@ -81,17 +81,8 @@ class ServerPathGuard(
         val path: String
     )
 
-    fun normalizeCanonicalVirtualPath(path: String): String {
-        val segments = ArrayDeque<String>()
-        for (part in path.replace('\\', '/').split('/')) {
-            when (part) {
-                "", "." -> Unit
-                ".." -> if (segments.isNotEmpty()) segments.removeLast()
-                else -> segments.addLast(part)
-            }
-        }
-        return if (segments.isEmpty()) "/" else "/" + segments.joinToString("/")
-    }
+    fun normalizeCanonicalVirtualPath(path: String): String =
+        normalizeVirtualPath("/", path)
 
     fun pathsOverlap(pathA: String, pathB: String): Boolean {
         val a = normalizeCanonicalVirtualPath(pathA)
@@ -205,5 +196,20 @@ class ServerPathGuard(
             }
         }
         return normalizeCanonicalVirtualPath(combined)
+    }
+}
+
+internal fun skipFully(input: java.io.InputStream, bytes: Long) {
+    var remaining = bytes
+    val buf = ByteArray(8192)
+    while (remaining > 0L) {
+        val skipped = input.skip(remaining)
+        if (skipped > 0L) {
+            remaining -= skipped
+        } else {
+            val read = input.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
+            if (read == -1) break
+            remaining -= read
+        }
     }
 }

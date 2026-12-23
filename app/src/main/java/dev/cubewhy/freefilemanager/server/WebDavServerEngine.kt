@@ -125,23 +125,7 @@ class WebDavServerEngine(
                 }
                 "LOCK" -> {
                     drainRequestBody(input, headers)
-                    if (guard.permissions.readOnly) {
-                        sendSimpleResponse(output, 403, "Forbidden")
-                    } else {
-                        val token = "opaquelocktoken:${UUID.randomUUID()}"
-                        val xml = """<?xml version="1.0" encoding="utf-8"?>
-<D:prop xmlns:D="DAV:"><D:lockdiscovery><D:activelock>
-<D:locktype><D:write/></D:locktype>
-<D:lockscope><D:exclusive/></D:lockscope>
-<D:depth>0</D:depth>
-<D:timeout>Second-600</D:timeout>
-<D:locktoken><D:href>$token</D:href></D:locktoken>
-</D:activelock></D:lockdiscovery></D:prop>""".toByteArray(Charsets.UTF_8)
-                        sendBytesResponse(
-                            output, 200, "OK", "application/xml; charset=utf-8", xml,
-                            extraHeaders = mapOf("Lock-Token" to "<$token>")
-                        )
-                    }
+                    handleLock(output)
                 }
                 "UNLOCK" -> {
                     drainRequestBody(input, headers)
@@ -149,16 +133,7 @@ class WebDavServerEngine(
                 }
                 "PROPPATCH" -> {
                     drainRequestBody(input, headers)
-                    if (guard.permissions.readOnly) {
-                        sendSimpleResponse(output, 403, "Forbidden")
-                    } else {
-                        val href = encodeHref(virtualPath, isDir = false)
-                        val xml = """<?xml version="1.0" encoding="utf-8"?>
-<D:multistatus xmlns:D="DAV:"><D:response><D:href>$href</D:href>
-<D:propstat><D:prop/><D:status>HTTP/1.1 200 OK</D:status></D:propstat>
-</D:response></D:multistatus>""".toByteArray(Charsets.UTF_8)
-                        sendBytesResponse(output, 207, "Multi-Status", "application/xml; charset=utf-8", xml)
-                    }
+                    handleProppatch(virtualPath, output)
                 }
                 else -> sendSimpleResponse(output, 405, "Method Not Allowed")
             }
@@ -166,6 +141,39 @@ class WebDavServerEngine(
         } finally {
             runCatching { socket.close() }
         }
+    }
+
+    private fun handleLock(output: OutputStream) {
+        if (guard.permissions.readOnly) {
+            sendSimpleResponse(output, 403, "Forbidden")
+            return
+        }
+        val token = "opaquelocktoken:${UUID.randomUUID()}"
+        val xml = """<?xml version="1.0" encoding="utf-8"?>
+<D:prop xmlns:D="DAV:"><D:lockdiscovery><D:activelock>
+<D:locktype><D:write/></D:locktype>
+<D:lockscope><D:exclusive/></D:lockscope>
+<D:depth>0</D:depth>
+<D:timeout>Second-600</D:timeout>
+<D:locktoken><D:href>$token</D:href></D:locktoken>
+</D:activelock></D:lockdiscovery></D:prop>""".toByteArray(Charsets.UTF_8)
+        sendBytesResponse(
+            output, 200, "OK", "application/xml; charset=utf-8", xml,
+            extraHeaders = mapOf("Lock-Token" to "<$token>")
+        )
+    }
+
+    private fun handleProppatch(virtualPath: String, output: OutputStream) {
+        if (guard.permissions.readOnly) {
+            sendSimpleResponse(output, 403, "Forbidden")
+            return
+        }
+        val href = encodeHref(virtualPath, isDir = false)
+        val xml = """<?xml version="1.0" encoding="utf-8"?>
+<D:multistatus xmlns:D="DAV:"><D:response><D:href>$href</D:href>
+<D:propstat><D:prop/><D:status>HTTP/1.1 200 OK</D:status></D:propstat>
+</D:response></D:multistatus>""".toByteArray(Charsets.UTF_8)
+        sendBytesResponse(output, 207, "Multi-Status", "application/xml; charset=utf-8", xml)
     }
 
     private fun checkAuth(authHeader: String?): Boolean {
@@ -177,8 +185,7 @@ class WebDavServerEngine(
             String(Base64.decode(authHeader.substring(6).trim(), Base64.DEFAULT), Charsets.UTF_8)
         }.getOrNull() ?: return false
         val colon = decoded.indexOf(':')
-        if (colon < 0) return false
-        return guard.authenticate(decoded.substring(0, colon), decoded.substring(colon + 1))
+        return colon >= 0 && guard.authenticate(decoded.substring(0, colon), decoded.substring(colon + 1))
     }
 
     private fun handleOptions(output: OutputStream) {
@@ -750,16 +757,6 @@ $contentTypeTag
         }
     }
 
-    private fun skipFully(input: InputStream, bytes: Long) {
-        var remaining = bytes
-        val buf = ByteArray(8192)
-        while (remaining > 0L) {
-            val read = input.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
-            if (read == -1) break
-            remaining -= read
-        }
-    }
-
     private fun sendSimpleResponse(
         output: OutputStream,
         code: Int,
@@ -769,7 +766,7 @@ $contentTypeTag
         val sb = StringBuilder()
         sb.append("HTTP/1.1 $code $reason\r\n")
         sb.append("Content-Length: 0\r\n")
-        for ((k, v) in extraHeaders) sb.append("$k: $v\r\n")
+        for ([k, v] in extraHeaders) sb.append("$k: $v\r\n")
         sb.append("Connection: close\r\n\r\n")
         output.write(sb.toString().toByteArray(Charsets.ISO_8859_1))
         output.flush()
@@ -787,7 +784,7 @@ $contentTypeTag
         sb.append("HTTP/1.1 $code $reason\r\n")
         sb.append("Content-Type: $contentType\r\n")
         sb.append("Content-Length: ${body.size}\r\n")
-        for ((k, v) in extraHeaders) sb.append("$k: $v\r\n")
+        for ([k, v] in extraHeaders) sb.append("$k: $v\r\n")
         sb.append("Connection: close\r\n\r\n")
         output.write(sb.toString().toByteArray(Charsets.ISO_8859_1))
         output.write(body)
