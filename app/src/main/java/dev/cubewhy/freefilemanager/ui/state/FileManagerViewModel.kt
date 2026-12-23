@@ -746,11 +746,18 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             }
             Intent.ACTION_SEND,
             Intent.ACTION_SEND_MULTIPLE -> {
+                val componentClass = intent.component?.className.orEmpty()
                 val sharedUri = extractSharedUri(intent)
                 intent.action = null
                 intent.removeExtra(Intent.EXTRA_STREAM)
                 intent.clipData = null
-                if (sharedUri != null) locateSharedUri(sharedUri)
+                if (sharedUri != null) {
+                    if (componentClass.endsWith(".CopyToAlias")) {
+                        openCopyToForExternalUri(sharedUri)
+                    } else {
+                        locateSharedUri(sharedUri)
+                    }
+                }
             }
             Intent.ACTION_VIEW -> handleViewIntent(intent)
         }
