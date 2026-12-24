@@ -633,4 +633,20 @@
     <string name="editor_theme_light_tag">Clar</string>
     <string name="settings_editor_follow_app_bg_title">Segueix el fons de l\'aplicació</string>
     <string name="settings_editor_follow_app_bg_desc">Substitueix els colors de fons, del marge de línies i de la línia actual del tema de TextMate per coincidir amb el tema de l\'aplicació.</string>
+    <string name="copy_to_label">Copia a…</string>
+    <string name="copy_to_multiple_summary">%1$d elements</string>
+    <string name="action_compare_checksum">Compara les sumes de verificació</string>
+    <string name="action_compare_diff">Compara les diferències</string>
+    <string name="dialog_compare_checksum_title">Compara les sumes de verificació</string>
+    <string name="diff_match">Coincideix</string>
+    <string name="diff_mismatch">No coincideix</string>
+    <string name="diff_viewer_title">Visor de diferències</string>
+    <string name="diff_swap">Intercanvia A/B</string>
+    <string name="diff_computing">S\'estan calculant les diferències…</string>
+    <string name="diff_failed">No s\'han pogut calcular les diferències</string>
+    <string name="diff_identical">Els fitxers són idèntics</string>
+    <string name="diff_binary_equal">Els fitxers binaris són idèntics</string>
+    <string name="diff_binary_different">Els fitxers binaris són diferents</string>
+    <string name="diff_truncated_banner">Fitxer gran: diferències truncades</string>
+    <string name="msg_diff_copied">Diferències copiades al porta-retalls</string>
 </resources>

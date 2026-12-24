@@ -633,4 +633,20 @@
     <string name="editor_theme_light_tag">Claro</string>
     <string name="settings_editor_follow_app_bg_title">Seguir el fondo de la aplicación</string>
     <string name="settings_editor_follow_app_bg_desc">Anula los colores de fondo, margen de líneas y línea actual del tema de TextMate para que coincidan con el tema de la aplicación.</string>
+    <string name="copy_to_label">Copiar a…</string>
+    <string name="copy_to_multiple_summary">%1$d elementos</string>
+    <string name="action_compare_checksum">Comparar sumas de verificación</string>
+    <string name="action_compare_diff">Comparar diferencias</string>
+    <string name="dialog_compare_checksum_title">Comparar sumas de verificación</string>
+    <string name="diff_match">Coincide</string>
+    <string name="diff_mismatch">No coincide</string>
+    <string name="diff_viewer_title">Visor de diferencias</string>
+    <string name="diff_swap">Intercambiar A/B</string>
+    <string name="diff_computing">Calculando diferencias…</string>
+    <string name="diff_failed">No se pudieron calcular las diferencias</string>
+    <string name="diff_identical">Los archivos son idénticos</string>
+    <string name="diff_binary_equal">Los archivos binarios son idénticos</string>
+    <string name="diff_binary_different">Los archivos binarios difieren</string>
+    <string name="diff_truncated_banner">Archivo grande: diferencias truncadas</string>
+    <string name="msg_diff_copied">Diferencias copiadas al portapapeles</string>
 </resources>
