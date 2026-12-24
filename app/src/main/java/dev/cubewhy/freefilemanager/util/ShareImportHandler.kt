@@ -78,11 +78,10 @@ object ShareImportHandler {
 
         payload.uris.forEachIndexed { index, uri ->
             currentCoroutineContext().ensureActive()
-            val (rawName, _) = metas[index]
+            val [rawName, _] = metas[index]
             val targetFile = uniqueTargetFile(destDir, sanitizeFileName(rawName))
 
-            val input = resolver.openInputStream(uri)
-                ?: throw IOException("Cannot open shared URI: $uri")
+            val input = SharedUriPathResolver.openSafeInputStream(context, uri)
             input.use { stream ->
                 FileOutputStream(targetFile).use { output ->
                     while (true) {

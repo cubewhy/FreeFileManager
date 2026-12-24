@@ -13,9 +13,9 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
+import dev.cubewhy.freefilemanager.util.SharedUriPathResolver
 
 object ExternalArchiveResolver {
     private const val CACHE_DIR_NAME = "external_archives"
@@ -71,8 +71,7 @@ object ExternalArchiveResolver {
 
         val tempFile = File(sessionDir, cleanName)
         try {
-            val input = context.contentResolver.openInputStream(uri)
-                ?: throw IOException("Cannot open content URI")
+            val input = SharedUriPathResolver.openSafeInputStream(context, uri)
             input.use { src ->
                 FileOutputStream(tempFile).use { dst ->
                     src.copyTo(dst, 64 * 1024)

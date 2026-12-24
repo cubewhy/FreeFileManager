@@ -20,6 +20,7 @@ import org.xmlpull.v1.XmlPullParser
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 
 sealed interface UriLocateResult {
     /** Real filesystem path resolved and accessible by the active VFS backend. */
@@ -79,6 +80,29 @@ object SharedUriPathResolver {
         }
     }
 
+    fun openSafeInputStream(context: Context, uri: Uri): InputStream {
+        val resolver = context.contentResolver
+        val afd = runCatching { resolver.openAssetFileDescriptor(uri, "r") }.getOrNull()
+        if (afd != null) {
+            if (afd.parcelFileDescriptor != null) {
+                return afd.createInputStream()
+            }
+            runCatching { afd.close() }
+        }
+
+        val pfd = runCatching { resolver.openFileDescriptor(uri, "r") }.getOrNull()
+        if (pfd != null) {
+            return ParcelFileDescriptor.AutoCloseInputStream(pfd)
+        }
+
+        return try {
+            resolver.openInputStream(uri)
+                ?: throw IOException("Unable to open input stream for shared URI: $uri")
+        } catch (e: NullPointerException) {
+            throw IOException("Provider returned null file descriptor for URI: $uri", e)
+        }
+    }
+
     suspend fun copyToTemp(
         context: Context,
         uri: Uri,
@@ -96,8 +120,7 @@ object SharedUriPathResolver {
         val targetFile = resolveUniqueFile(dir, cleanName)
 
         try {
-            val input = context.contentResolver.openInputStream(uri)
-                ?: throw IOException("Unable to open input stream for shared URI")
+            val input = openSafeInputStream(context, uri)
             input.use { src ->
                 FileOutputStream(targetFile).use { dst ->
                     src.copyTo(dst, COPY_BUFFER_SIZE)
