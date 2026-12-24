@@ -631,7 +631,12 @@ fun FileRowItem(
                 }
                 .combinedClickable(
                     enabled = enabled,
-                    onClick = onClick,
+                    onClick = {
+                        if (showSelectionControl) {
+                            haptic.performClickHapticFeedback()
+                        }
+                        onClick()
+                    },
                     onLongClick = if (allowContextMenu && !node.isParentEntry) {
                         { onContextMenu() }
                     } else {
