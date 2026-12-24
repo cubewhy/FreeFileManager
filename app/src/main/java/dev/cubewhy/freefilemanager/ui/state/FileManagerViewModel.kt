@@ -1546,9 +1546,12 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             if (node.uri in paneState.selectedUris) {
                 val selected = paneState.entries.filter { it.uri in paneState.selectedUris }
                 if (selected.isNotEmpty()) {
-                    _uiState.update {
-                        it.copy(contextSheet = ContextSheetTarget.Multi(pane, selected))
+                    val target = if (selected.size == 1) {
+                        ContextSheetTarget.Single(pane, selected.single())
+                    } else {
+                        ContextSheetTarget.Multi(pane, selected)
                     }
+                    _uiState.update { it.copy(contextSheet = target) }
                 }
             } else {
                 setSelection(pane, paneState.selectedUris + node.uri, exitIfEmpty = false)
