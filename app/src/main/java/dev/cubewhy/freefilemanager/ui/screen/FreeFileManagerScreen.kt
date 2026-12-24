@@ -297,6 +297,9 @@ fun FreeFileManagerScreen(
                                         if (isCurrentTab) viewModel.showContextSheet(uiState.activePane, it)
                                     },
                                     onSwipeSelect = {},
+                                    onItemIconClick = {
+                                        if (isCurrentTab) viewModel.toggleSelectBySwipe(uiState.activePane, it)
+                                    },
                                     onSelectionChange = { selected, exitIfEmpty ->
                                         if (isCurrentTab) {
                                             viewModel.setSelection(uiState.activePane, selected, exitIfEmpty)
@@ -370,6 +373,7 @@ fun FreeFileManagerScreen(
                             onItemClick = { viewModel.onItemClick(PaneSide.LEFT, it) },
                             onItemContextMenu = { viewModel.showContextSheet(PaneSide.LEFT, it) },
                             onSwipeSelect = { viewModel.toggleSelectBySwipe(PaneSide.LEFT, it) },
+                            onItemIconClick = { viewModel.toggleSelectBySwipe(PaneSide.LEFT, it) },
                             onSelectionChange = { selected, exitIfEmpty ->
                                 viewModel.setSelection(PaneSide.LEFT, selected, exitIfEmpty)
                             },
@@ -401,6 +405,7 @@ fun FreeFileManagerScreen(
                             onItemClick = { viewModel.onItemClick(PaneSide.RIGHT, it) },
                             onItemContextMenu = { viewModel.showContextSheet(PaneSide.RIGHT, it) },
                             onSwipeSelect = { viewModel.toggleSelectBySwipe(PaneSide.RIGHT, it) },
+                            onItemIconClick = { viewModel.toggleSelectBySwipe(PaneSide.RIGHT, it) },
                             onSelectionChange = { selected, exitIfEmpty ->
                                 viewModel.setSelection(PaneSide.RIGHT, selected, exitIfEmpty)
                             },

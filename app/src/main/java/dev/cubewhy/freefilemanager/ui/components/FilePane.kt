@@ -82,6 +82,9 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.time.Duration.Companion.milliseconds
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import dev.cubewhy.freefilemanager.util.performClickHapticFeedback
 
 private val SlideEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
 private val AlphaEasing = CubicBezierEasing(0.0f, 0.0f, 0.2f, 1.0f)
@@ -107,12 +110,14 @@ fun FilePane(
     onItemClick: (VfsNode) -> Unit,
     onItemContextMenu: (VfsNode) -> Unit,
     onSwipeSelect: (VfsNode) -> Unit,
+    onItemIconClick: ((VfsNode) -> Unit)? = null,
     onSelectionChange: (selected: Set<VfsUri>, commitExitIfEmpty: Boolean) -> Unit,
     onHighlightConsumed: () -> Unit,
     onScrollPositionChanged: (uri: VfsUri, index: Int, offset: Int) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
 
     val latestIsActive by rememberUpdatedState(isActive)
     val latestOnActivate by rememberUpdatedState(onActivate)
@@ -403,7 +408,12 @@ fun FilePane(
                                 allowSwipeSelect = canSwipeSelect,
                                 onClick = { if (!state.isNavigating && itemEnabled) onItemClick(node) },
                                 onContextMenu = { if (!state.isNavigating) onItemContextMenu(node) },
-                                onSwipeSelect = { if (!state.isNavigating && canSwipeSelect) onSwipeSelect(node) }
+                                onSwipeSelect = { if (!state.isNavigating && canSwipeSelect) onSwipeSelect(node) },
+                                onIconClick = {
+                                    onItemIconClick?.let { callback ->
+                                        if (!state.isNavigating && itemEnabled) callback(node)
+                                    }
+                                },
                             )
                         }
                     }
@@ -479,6 +489,7 @@ fun FileRowItem(
     onClick: () -> Unit,
     onContextMenu: () -> Unit = {},
     onSwipeSelect: () -> Unit,
+    onIconClick: (() -> Unit)? = null,
     enabled: Boolean = true,
     allowSwipeSelect: Boolean = true,
 ) {
@@ -640,7 +651,23 @@ fun FileRowItem(
                 Spacer(modifier = Modifier.width(6.dp))
             }
 
-            Box(modifier = Modifier.size(22.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .then(
+                        if (onIconClick != null && !node.isParentEntry) {
+                            Modifier.clickable(
+                                enabled = enabled,
+                                onClick = {
+                                    haptic.performClickHapticFeedback()
+                                    onIconClick()
+                                }
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
+            ) {
                 FileNodeIcon(
                     node = node,
                     openerRegistry = openerRegistry,
