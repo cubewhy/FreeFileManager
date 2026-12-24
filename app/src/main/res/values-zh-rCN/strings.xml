@@ -635,4 +635,18 @@
     <string name="settings_editor_follow_app_bg_desc">强制使用应用主题的背景、行号栏和当前行配色覆盖 TextMate 主题背景。</string>
     <string name="copy_to_label">复制至…</string>
     <string name="copy_to_multiple_summary">%1$d 个项目</string>
+    <string name="action_compare_checksum">比较校验和</string>
+    <string name="action_compare_diff">比较 diff</string>
+    <string name="dialog_compare_checksum_title">比较校验和</string>
+    <string name="diff_match">一致</string>
+    <string name="diff_mismatch">不一致</string>
+    <string name="diff_viewer_title">Diff 查看器</string>
+    <string name="diff_swap">交换 A/B</string>
+    <string name="diff_computing">正在计算 diff…</string>
+    <string name="diff_failed">计算 diff 失败</string>
+    <string name="diff_identical">文件内容完全相同</string>
+    <string name="diff_binary_equal">二进制文件内容相同</string>
+    <string name="diff_binary_different">二进制文件内容不同</string>
+    <string name="diff_truncated_banner">文件较大：diff 已截断</string>
+    <string name="msg_diff_copied">已复制 diff 到剪贴板</string>
 </resources>

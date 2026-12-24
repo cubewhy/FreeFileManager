@@ -119,6 +119,7 @@ sealed interface FileDialogState {
 
     data class RemoteStorageEditor(val editing: RemoteStorageConfig? = null) : FileDialogState
     data class Checksum(val node: VfsNode) : FileDialogState
+    data class CompareChecksum(val first: VfsNode, val second: VfsNode) : FileDialogState
     data class ExtractArchive(
         val pane: PaneSide,
         val archiveRootUri: VfsUri,
@@ -157,6 +158,7 @@ data class FileManagerUiState(
     val contextSheet: ContextSheetTarget? = null,
     val dialog: FileDialogState = FileDialogState.None,
     val activeViewer: ActiveViewer? = null,
+    val activeDiffViewer: Pair<VfsNode, VfsNode>? = null,
     val showSettings: Boolean = false,
     val editorThemeSettings: EditorThemeSettings = EditorThemeSettings(),
     val navigationHistory: List<VfsUri> = emptyList(),

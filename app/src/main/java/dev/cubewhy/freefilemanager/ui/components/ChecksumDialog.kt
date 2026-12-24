@@ -59,6 +59,7 @@ import dev.cubewhy.freefilemanager.vfs.VfsNode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import androidx.compose.ui.platform.LocalResources
 
 private sealed interface ChecksumEntryState {
     data object Idle : ChecksumEntryState
@@ -90,6 +91,7 @@ fun ChecksumDialog(
     onCopied: (ChecksumAlgorithm) -> Unit
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
 
     val states = remember(node.uri) {
@@ -114,7 +116,7 @@ fun ChecksumDialog(
                 throw e
             } catch (t: Throwable) {
                 states[algorithm] = ChecksumEntryState.Error(
-                    t.message ?: context.getString(R.string.checksum_failed)
+                    t.message ?: resources.getString(R.string.checksum_failed)
                 )
             } finally {
                 activeJobs.remove(algorithm)
@@ -236,23 +238,19 @@ fun ChecksumDialog(
     )
 }
 
+internal val ChecksumMatchColor = Color(0xFF2E7D32)
+
 @Composable
-private fun ChecksumAlgorithmCard(
-    algorithm: ChecksumAlgorithm,
-    state: ChecksumEntryState,
+internal fun ChecksumCardSurface(
     isMatched: Boolean,
     isMismatched: Boolean,
-    onCalculate: () -> Unit,
-    onCancel: () -> Unit,
-    onCopy: (String) -> Unit
+    content: @Composable () -> Unit
 ) {
-    val matchColor = Color(0xFF2E7D32)
     val borderColor = when {
-        isMatched -> matchColor
+        isMatched -> ChecksumMatchColor
         isMismatched -> MaterialTheme.colorScheme.error
         else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
     }
-
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -264,6 +262,65 @@ private fun ChecksumAlgorithmCard(
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
+            content()
+        }
+    }
+}
+
+@Composable
+internal fun ChecksumActionButton(
+    text: String,
+    onClick: () -> Unit
+) {
+    TextButton(
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+        modifier = Modifier.height(30.dp)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium
+        )
+    }
+}
+
+@Composable
+internal fun ChecksumProgressBar(
+    bytesRead: Long,
+    totalBytes: Long
+) {
+    Spacer(modifier = Modifier.height(6.dp))
+    if (totalBytes > 0L && bytesRead > 0L) {
+        val fraction = (bytesRead.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+        LinearProgressIndicator(
+            progress = { fraction },
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = "${(fraction * 100).toInt()}%",
+            fontSize = 10.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    } else {
+        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+private fun ChecksumAlgorithmCard(
+    algorithm: ChecksumAlgorithm,
+    state: ChecksumEntryState,
+    isMatched: Boolean,
+    isMismatched: Boolean,
+    onCalculate: () -> Unit,
+    onCancel: () -> Unit,
+    onCopy: (String) -> Unit
+) {
+    ChecksumCardSurface(
+        isMatched = isMatched,
+        isMismatched = isMismatched
+    ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -292,7 +349,7 @@ private fun ChecksumAlgorithmCard(
                     Icon(
                         imageVector = Icons.Default.CheckCircle,
                         contentDescription = null,
-                        tint = matchColor,
+                        tint = ChecksumMatchColor,
                         modifier = Modifier.size(16.dp)
                     )
                 } else if (isMismatched) {
@@ -309,16 +366,10 @@ private fun ChecksumAlgorithmCard(
 
                 when (state) {
                     ChecksumEntryState.Idle -> {
-                        TextButton(
-                            onClick = onCalculate,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                            modifier = Modifier.height(30.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.checksum_calculate),
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        }
+                        ChecksumActionButton(
+                            text = stringResource(R.string.checksum_calculate),
+                            onClick = onCalculate
+                        )
                     }
 
                     is ChecksumEntryState.Computing -> {
@@ -348,16 +399,10 @@ private fun ChecksumAlgorithmCard(
                     }
 
                     is ChecksumEntryState.Error -> {
-                        TextButton(
-                            onClick = onCalculate,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                            modifier = Modifier.height(30.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.checksum_retry),
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        }
+                        ChecksumActionButton(
+                            text = stringResource(R.string.checksum_retry),
+                            onClick = onCalculate
+                        )
                     }
                 }
             }
@@ -366,23 +411,10 @@ private fun ChecksumAlgorithmCard(
                 ChecksumEntryState.Idle -> Unit
 
                 is ChecksumEntryState.Computing -> {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    if (state.totalBytes > 0L && state.bytesRead > 0L) {
-                        val fraction = (state.bytesRead.toFloat() / state.totalBytes.toFloat())
-                            .coerceIn(0f, 1f)
-                        LinearProgressIndicator(
-                            progress = { fraction },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "${(fraction * 100).toInt()}%",
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
+                    ChecksumProgressBar(
+                        bytesRead = state.bytesRead,
+                        totalBytes = state.totalBytes
+                    )
                 }
 
                 is ChecksumEntryState.Ready -> {
@@ -407,7 +439,6 @@ private fun ChecksumAlgorithmCard(
                     )
                 }
             }
-        }
     }
 }
 
@@ -420,10 +451,9 @@ private fun VerificationStatusBanner(
         ExpectedHashStatus.Empty -> Unit
 
         is ExpectedHashStatus.Matched -> {
-            val matchColor = Color(0xFF2E7D32)
             Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = matchColor.copy(alpha = 0.14f),
+                color = ChecksumMatchColor.copy(alpha = 0.14f),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -435,7 +465,7 @@ private fun VerificationStatusBanner(
                     Icon(
                         imageVector = Icons.Default.CheckCircle,
                         contentDescription = null,
-                        tint = matchColor,
+                        tint = ChecksumMatchColor,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -446,7 +476,7 @@ private fun VerificationStatusBanner(
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium,
-                        color = matchColor
+                        color = ChecksumMatchColor
                     )
                 }
             }

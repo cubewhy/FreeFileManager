@@ -63,6 +63,7 @@ import dev.cubewhy.freefilemanager.vfs.VfsNode
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.compose.material.icons.filled.CompareArrows
 
 private data class TransferLabels(
     val directionIcon: ImageVector?,
@@ -358,10 +359,13 @@ fun MultiFileContextBottomSheet(
     onShare: () -> Unit,
     onCompress: () -> Unit,
     onDelete: () -> Unit,
-    onDeletePermanently: (() -> Unit)? = null
+    onDeletePermanently: (() -> Unit)? = null,
+    onCompareChecksum: (() -> Unit)? = null,
+    onCompareDiff: (() -> Unit)? = null
 ) {
     val transfer = rememberTransferLabels(pane, layoutMode)
     val canShare = nodes.any { !it.isDirectory && !it.isBrokenSymlink }
+    val canCompareTwoFiles = nodes.size == 2 && nodes.all { !it.isDirectory && !it.isBrokenSymlink }
     val totalFileBytes = nodes
         .filterNot { it.isDirectory || it.isBrokenSymlink }
         .sumOf { it.size.coerceAtLeast(0L) }
@@ -423,6 +427,22 @@ fun MultiFileContextBottomSheet(
                 label = stringResource(R.string.action_share),
                 onClick = onShare
             )
+        }
+        if (canCompareTwoFiles) {
+            if (onCompareChecksum != null) {
+                SheetActionItem(
+                    icon = Icons.Default.Fingerprint,
+                    label = stringResource(R.string.action_compare_checksum),
+                    onClick = onCompareChecksum
+                )
+            }
+            if (onCompareDiff != null) {
+                SheetActionItem(
+                    icon = Icons.Default.CompareArrows,
+                    label = stringResource(R.string.action_compare_diff),
+                    onClick = onCompareDiff
+                )
+            }
         }
         SheetActionItem(
             icon = Icons.Default.FolderZip,

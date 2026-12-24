@@ -47,6 +47,7 @@ import dev.cubewhy.freefilemanager.ui.state.WorkspaceLayoutMode
 import dev.cubewhy.freefilemanager.vfs.ExternalStorageKind
 import dev.cubewhy.freefilemanager.vfs.ExternalStorageMonitor
 import dev.cubewhy.freefilemanager.vfs.VfsUri
+import dev.cubewhy.freefilemanager.ui.components.CompareChecksumDialog
 
 @Composable
 internal fun rememberDirectoryPickerRoots(
@@ -244,6 +245,7 @@ internal fun FileManagerOverlays(
     if (searchState.isVisible) {
         PredictiveBackContainer(
             enabled = uiState.activeViewer == null &&
+                    uiState.activeDiffViewer == null &&
                     !editorState.isVisible &&
                     uiState.dialog == FileDialogState.None,
             onBack = { viewModel.search.close() }
@@ -295,6 +297,21 @@ internal fun FileManagerOverlays(
                 siblings = activeViewer.siblings,
                 vfsManager = viewModel.vfsManager,
                 onClose = { viewModel.closeViewer() },
+                onMessage = { viewModel.emitMessage(it) }
+            )
+        }
+    }
+    val activeDiffViewer = uiState.activeDiffViewer
+    if (activeDiffViewer != null) {
+        PredictiveBackContainer(
+            containerColor = MaterialTheme.colorScheme.background,
+            onBack = { viewModel.closeDiffViewer() }
+        ) {
+            DiffViewerScreen(
+                first = activeDiffViewer.first,
+                second = activeDiffViewer.second,
+                vfsManager = viewModel.vfsManager,
+                onClose = { viewModel.closeDiffViewer() },
                 onMessage = { viewModel.emitMessage(it) }
             )
         }
@@ -411,6 +428,20 @@ internal fun FileManagerContextSheet(viewModel: FileManagerViewModel) {
                                 forcePermanent = true
                             )
                         )
+                    }
+                } else null
+                ,
+                onCompareChecksum = if (sheet.nodes.size == 2) {
+                    {
+                        viewModel.openDialog(
+                            FileDialogState.CompareChecksum(sheet.nodes[0], sheet.nodes[1])
+                        )
+                    }
+                } else null,
+                onCompareDiff = if (sheet.nodes.size == 2) {
+                    {
+                        viewModel.dismissContextSheet()
+                        viewModel.openDiffViewer(sheet.nodes[0], sheet.nodes[1])
                     }
                 } else null
             )
@@ -577,6 +608,14 @@ internal fun FileManagerDialogs(
                     )
                 )
             }
+        )
+        is FileDialogState.CompareChecksum -> CompareChecksumDialog(
+            first = dialog.first,
+            second = dialog.second,
+            onCalculate = { node, algorithm, onProgress ->
+                viewModel.fileOps.calculateChecksum(node, algorithm, onProgress)
+            },
+            onDismiss = { viewModel.dismissDialog() }
         )
 
         is FileDialogState.ExtractArchive -> ExtractArchiveDialog(

@@ -1734,6 +1734,20 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         refreshAll(showSpinner = false)
     }
 
+    fun openDiffViewer(first: VfsNode, second: VfsNode) {
+        textEditorSession.hideTemporarily()
+        _uiState.update {
+            it.copy(
+                activeViewer = null,
+                activeDiffViewer = first to second
+            )
+        }
+    }
+
+    fun closeDiffViewer() {
+        _uiState.update { it.copy(activeDiffViewer = null) }
+    }
+
     // --- Selection ---
 
     fun enterMultiSelect(side: PaneSide, initialUri: VfsUri? = null) {

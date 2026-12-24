@@ -121,6 +121,7 @@ fun FreeFileManagerScreen(
             uiState.showServer ||
             trashState.isVisible ||
             uiState.activeViewer != null ||
+            uiState.activeDiffViewer != null ||
             uiState.pendingCopyTo != null ||
             editorState.isVisible
 

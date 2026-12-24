@@ -635,4 +635,18 @@
     <string name="settings_editor_follow_app_bg_desc">Override the TextMate theme background, gutter, and current line colors to match the app theme.</string>
     <string name="copy_to_label">Copy to…</string>
     <string name="copy_to_multiple_summary">%1$d items</string>
+    <string name="action_compare_checksum">Compare checksums</string>
+    <string name="action_compare_diff">Compare diff</string>
+    <string name="dialog_compare_checksum_title">Compare Checksums</string>
+    <string name="diff_match">Match</string>
+    <string name="diff_mismatch">Mismatch</string>
+    <string name="diff_viewer_title">Diff Viewer</string>
+    <string name="diff_swap">Swap A/B</string>
+    <string name="diff_computing">Computing diff…</string>
+    <string name="diff_failed">Failed to compute diff</string>
+    <string name="diff_identical">Files are identical</string>
+    <string name="diff_binary_equal">Binary files are identical</string>
+    <string name="diff_binary_different">Binary files differ</string>
+    <string name="diff_truncated_banner">Large file: diff truncated</string>
+    <string name="msg_diff_copied">Diff copied to clipboard</string>
 </resources>
