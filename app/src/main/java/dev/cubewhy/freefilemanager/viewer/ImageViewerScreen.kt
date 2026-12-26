@@ -633,7 +633,7 @@ private fun ImageViewerPage(
                                                 containerSize.height / 2f
                                             )
                                             val desired = (center - tapOffset) * (targetScale - 1f)
-                                            val (maxX, maxY) = maxBoundsForScale(targetScale)
+                                            val [maxX, maxY] = maxBoundsForScale(targetScale)
                                             launch { scaleAnim.animateTo(targetScale, spec) }
                                             launch {
                                                 offsetXAnim.animateTo(
@@ -680,7 +680,6 @@ private fun ImageViewerPage(
                                     val pressedChanges = event.changes.filter { it.pressed }
                                     if (pressedChanges.isEmpty()) break
 
-                                    // 若 HorizontalPager 已接管横向滑动，则退出本页手势监听
                                     if (!gestureStarted && pressedChanges.any { it.isConsumed }) {
                                         break
                                     }
@@ -740,7 +739,7 @@ private fun ImageViewerPage(
                                                 Offset.Zero
                                             }
                                             val rawNext = currentOffset + panChange + centroidShift
-                                            val (maxX, maxY) = maxBoundsForScale(newScale.coerceAtLeast(1f))
+                                            val [maxX, maxY] = maxBoundsForScale(newScale.coerceAtLeast(1f))
                                             val dampedX = applyRubberBand(rawNext.x, maxX)
                                             val dampedY = applyRubberBand(rawNext.y, maxY)
 
@@ -760,7 +759,7 @@ private fun ImageViewerPage(
                                     onDismissDragEnd(vel.y)
                                 } else {
                                     val clampedScale = scaleAnim.value.coerceIn(1f, 8f)
-                                    val (maxX, maxY) = maxBoundsForScale(clampedScale)
+                                    val [maxX, maxY] = maxBoundsForScale(clampedScale)
                                     val bounceSpring = spring<Float>(
                                         dampingRatio = 0.82f,
                                         stiffness = Spring.StiffnessMediumLow
@@ -831,7 +830,7 @@ private fun ImageViewerPage(
                                         if (deltaY != 0f) {
                                             val factor = if (deltaY < 0f) 1.15f else (1f / 1.15f)
                                             val newScale = (scaleAnim.value * factor).coerceIn(1f, 8f)
-                                            val (maxX, maxY) = maxBoundsForScale(newScale)
+                                            val [maxX, maxY] = maxBoundsForScale(newScale)
                                             scope.launch {
                                                 offsetXAnim.updateBounds(null, null)
                                                 offsetYAnim.updateBounds(null, null)
@@ -1050,7 +1049,7 @@ private suspend fun prepareImageSource(
         parsedSvg = runCatching {
             FileInputStream(sourceFile).use { SVG.getFromInputStream(it) }
         }.getOrNull()
-        val (w, h) = extractSvgDimensions(parsedSvg)
+        val [w, h] = extractSvgDimensions(parsedSvg)
         ImageMetadata(
             width = w,
             height = h,
