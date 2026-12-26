@@ -599,11 +599,12 @@ private fun BatchRenameHelpDialog(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold
                 )
-                Text(
-                    text = stringResource(R.string.batch_rename_help_modes_body),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    HelpBulletItem(stringResource(R.string.batch_rename_help_mode_name))
+                    HelpBulletItem(stringResource(R.string.batch_rename_help_mode_full_name))
+                    HelpBulletItem(stringResource(R.string.batch_rename_help_mode_extension))
+                    HelpBulletItem(stringResource(R.string.batch_rename_help_mode_regex))
+                }
 
                 HorizontalDivider()
 
@@ -612,12 +613,19 @@ private fun BatchRenameHelpDialog(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold
                 )
-                Text(
-                    text = stringResource(R.string.batch_rename_help_tokens_body),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(
+                        "%A" to R.string.batch_rename_help_token_auto_number,
+                        "%F" to R.string.batch_rename_help_token_full_name,
+                        "%N" to R.string.batch_rename_help_token_name,
+                        "%E" to R.string.batch_rename_help_token_extension,
+                        "%D" to R.string.batch_rename_help_token_date,
+                        "%T" to R.string.batch_rename_help_token_time,
+                        "%S" to R.string.batch_rename_help_token_size
+                    ).forEach { (token, descRes) ->
+                        HelpTokenRow(token = token, description = stringResource(descRes))
+                    }
+                }
 
                 HorizontalDivider()
 
@@ -626,11 +634,12 @@ private fun BatchRenameHelpDialog(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold
                 )
-                Text(
-                    text = stringResource(R.string.batch_rename_help_advanced_body),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    HelpBulletItem(stringResource(R.string.batch_rename_help_advanced_case))
+                    HelpBulletItem(stringResource(R.string.batch_rename_help_advanced_remove_chars))
+                    HelpBulletItem(stringResource(R.string.batch_rename_help_advanced_number_format))
+                    HelpBulletItem(stringResource(R.string.batch_rename_help_advanced_prefix))
+                }
             }
         },
         confirmButton = {
@@ -639,6 +648,43 @@ private fun BatchRenameHelpDialog(
             }
         }
     )
+}
+
+@Composable
+private fun HelpBulletItem(text: String) {
+    Row(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = "•",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(12.dp)
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun HelpTokenRow(token: String, description: String) {
+    Row(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = token,
+            style = MaterialTheme.typography.bodySmall,
+            fontFamily = FontFamily.Monospace,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(32.dp)
+        )
+        Text(
+            text = description,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+    }
 }
 
 private fun insertIntoTextField(value: TextFieldValue, insertion: String): TextFieldValue {

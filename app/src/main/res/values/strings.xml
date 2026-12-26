@@ -676,9 +676,21 @@
     <string name="batch_rename_duplicate_error">Duplicate target file names</string>
     <string name="batch_rename_help_title">Batch Rename Help</string>
     <string name="batch_rename_help_modes_title">Modes</string>
-    <string name="batch_rename_help_modes_body">• Name: Rename the base name only, keeping the file extension.\n• Full name: Rename the entire file name including extension.\n• Extension: Replace only the file extension.\n• Regex: Match with a regular expression and replace using the replacement field ($1, $2… capture groups supported).</string>
+    <string name="batch_rename_help_mode_name">Name: Rename the base name only, keeping the file extension.</string>
+    <string name="batch_rename_help_mode_full_name">Full name: Rename the entire file name including extension.</string>
+    <string name="batch_rename_help_mode_extension">Extension: Replace only the file extension.</string>
+    <string name="batch_rename_help_mode_regex">Regex: Match with a regular expression and replace using the replacement field ($1, $2… capture groups supported).</string>
     <string name="batch_rename_help_tokens_title">Placeholders</string>
-    <string name="batch_rename_help_tokens_body">%A  Auto-increment number\n%F  Original full name\n%N  Original base name\n%E  Original extension\n%D  Modified date (yyyy-MM-dd)\n%T  Modified time (HH-mm-ss)\n%S  File size in bytes</string>
+    <string name="batch_rename_help_token_auto_number">Auto-increment number</string>
+    <string name="batch_rename_help_token_full_name">Original full name</string>
+    <string name="batch_rename_help_token_name">Original base name</string>
+    <string name="batch_rename_help_token_extension">Original extension</string>
+    <string name="batch_rename_help_token_date">Modified date (yyyy-MM-dd)</string>
+    <string name="batch_rename_help_token_time">Modified time (HH-mm-ss)</string>
+    <string name="batch_rename_help_token_size">File size in bytes</string>
     <string name="batch_rename_help_advanced_title">Advanced Settings</string>
-    <string name="batch_rename_help_advanced_body">• Case: Convert to uppercase, lowercase, or capitalize words.\n• Remove characters: Strip every listed character from the result.\n• Number format: printf-style format for %A (e.g. (%01d), _%03d).\n• Prefix: Place auto-increment numbering at the beginning when %A is not explicitly used.</string>
+    <string name="batch_rename_help_advanced_case">Case: Convert to uppercase, lowercase, or capitalize words.</string>
+    <string name="batch_rename_help_advanced_remove_chars">Remove characters: Strip every listed character from the result.</string>
+    <string name="batch_rename_help_advanced_number_format" formatted="false">Number format: printf-style format for %A (e.g. (%01d), _%03d).</string>
+    <string name="batch_rename_help_advanced_prefix" formatted="false">Prefix: Place auto-increment numbering at the beginning when %A is not explicitly used.</string>
 </resources>
