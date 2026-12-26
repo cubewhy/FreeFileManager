@@ -301,6 +301,11 @@ fun FreeFileManagerScreen(
                                     onItemIconClick = {
                                         if (isCurrentTab) viewModel.toggleSelectBySwipe(uiState.activePane, it)
                                     },
+                                    onEnterMultiSelect = if (isCurrentTab) {
+                                        { viewModel.enterMultiSelect(uiState.activePane) }
+                                    } else {
+                                        null
+                                    },
                                     onSelectionChange = { selected, exitIfEmpty ->
                                         if (isCurrentTab) {
                                             viewModel.setSelection(uiState.activePane, selected, exitIfEmpty)
@@ -375,6 +380,7 @@ fun FreeFileManagerScreen(
                             onItemContextMenu = { viewModel.showContextSheet(PaneSide.LEFT, it) },
                             onSwipeSelect = { viewModel.toggleSelectBySwipe(PaneSide.LEFT, it) },
                             onItemIconClick = { viewModel.toggleSelectBySwipe(PaneSide.LEFT, it) },
+                            onEnterMultiSelect = { viewModel.enterMultiSelect(PaneSide.LEFT) },
                             onSelectionChange = { selected, exitIfEmpty ->
                                 viewModel.setSelection(PaneSide.LEFT, selected, exitIfEmpty)
                             },
@@ -407,6 +413,7 @@ fun FreeFileManagerScreen(
                             onItemContextMenu = { viewModel.showContextSheet(PaneSide.RIGHT, it) },
                             onSwipeSelect = { viewModel.toggleSelectBySwipe(PaneSide.RIGHT, it) },
                             onItemIconClick = { viewModel.toggleSelectBySwipe(PaneSide.RIGHT, it) },
+                            onEnterMultiSelect = { viewModel.enterMultiSelect(PaneSide.RIGHT) },
                             onSelectionChange = { selected, exitIfEmpty ->
                                 viewModel.setSelection(PaneSide.RIGHT, selected, exitIfEmpty)
                             },

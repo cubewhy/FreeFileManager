@@ -111,6 +111,7 @@ fun FilePane(
     onItemContextMenu: (VfsNode) -> Unit,
     onSwipeSelect: (VfsNode) -> Unit,
     onItemIconClick: ((VfsNode) -> Unit)? = null,
+    onEnterMultiSelect: (() -> Unit)? = null,
     onSelectionChange: (selected: Set<VfsUri>, commitExitIfEmpty: Boolean) -> Unit,
     onHighlightConsumed: () -> Unit,
     onScrollPositionChanged: (uri: VfsUri, index: Int, offset: Int) -> Unit
@@ -192,14 +193,20 @@ fun FilePane(
         }
     }
 
+    val isDragSelecting = remember { mutableStateOf(false) }
+    val canPreSelectByIcon = onEnterMultiSelect != null && !state.isNavigating
     val dragSelectModifier = Modifier.rememberDragSelectModifier(
         listState = listState,
         items = state.entries,
         keySelector = { it.uri },
         isSelectable = { !it.isParentEntry && isItemSwipeSelectable(it) },
-        enabled = isMultiSelectMode && isActive && !state.isNavigating,
+        enabled = !state.isNavigating && ((isMultiSelectMode && isActive) || canPreSelectByIcon),
         isMultiSelectMode = isMultiSelectMode && isActive,
+        enableLongPressSelect = isMultiSelectMode && isActive,
+        preSelectHotzoneWidth = if (canPreSelectByIcon) 40.dp else 0.dp,
         selectedKeys = state.selectedUris,
+        onEnterMultiSelect = { onEnterMultiSelect?.invoke() },
+        onDragSelectActiveChange = { isDragSelecting.value = it },
         onSelectionChange = onSelectionChange
     )
 
@@ -407,7 +414,11 @@ fun FilePane(
                                 allowContextMenu = enableContextMenu && !state.isNavigating,
                                 allowSwipeSelect = canSwipeSelect,
                                 onClick = { if (!state.isNavigating && itemEnabled) onItemClick(node) },
-                                onContextMenu = { if (!state.isNavigating) onItemContextMenu(node) },
+                                onContextMenu = {
+                                    if (!state.isNavigating && !isDragSelecting.value) {
+                                        onItemContextMenu(node)
+                                    }
+                                },
                                 onSwipeSelect = { if (!state.isNavigating && canSwipeSelect) onSwipeSelect(node) },
                                 onIconClick = {
                                     onItemIconClick?.let { callback ->

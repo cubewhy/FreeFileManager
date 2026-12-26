@@ -79,8 +79,11 @@ fun <T, K> Modifier.rememberDragSelectModifier(
     isMultiSelectMode: Boolean,
     selectedKeys: Set<K>,
     onEnterMultiSelect: () -> Unit = {},
+    onDragSelectActiveChange: (Boolean) -> Unit = {},
     onSelectionChange: (selected: Set<K>, commitExitIfEmpty: Boolean) -> Unit,
+    enableLongPressSelect: Boolean = true,
     hotzoneWidth: Dp = 64.dp,
+    preSelectHotzoneWidth: Dp = 0.dp,
     trailingExcludeWidth: Dp = 0.dp,
     autoScrollEdge: Dp = 56.dp,
     maxAutoScrollSpeed: Dp = 520.dp
@@ -89,6 +92,7 @@ fun <T, K> Modifier.rememberDragSelectModifier(
     val density = LocalDensity.current
 
     val hotzonePx = with(density) { hotzoneWidth.toPx() }
+    val preSelectHotzonePx = with(density) { preSelectHotzoneWidth.toPx() }
     val trailingExcludePx = with(density) { trailingExcludeWidth.toPx() }
     val autoScrollEdgePx = with(density) { autoScrollEdge.toPx() }
     val maxAutoScrollPxPerSec = with(density) { maxAutoScrollSpeed.toPx() }
@@ -101,6 +105,8 @@ fun <T, K> Modifier.rememberDragSelectModifier(
     val latestIsMultiSelect by rememberUpdatedState(isMultiSelectMode)
     val latestSelected by rememberUpdatedState(selectedKeys)
     val latestOnEnterMultiSelect by rememberUpdatedState(onEnterMultiSelect)
+    val latestOnDragSelectActiveChange by rememberUpdatedState(onDragSelectActiveChange)
+    val latestEnableLongPressSelect by rememberUpdatedState(enableLongPressSelect)
     val latestOnSelectionChange by rememberUpdatedState(onSelectionChange)
     val latestTrailingExcludePx by rememberUpdatedState(trailingExcludePx)
 
@@ -112,6 +118,14 @@ fun <T, K> Modifier.rememberDragSelectModifier(
         visible.firstOrNull { adjustedY >= it.offset && adjustedY < it.offset + it.size }
             ?.let { return it.index }
         return if (adjustedY < visible.first().offset) visible.first().index else visible.last().index
+    }
+
+    fun hitItemIndexAtY(y: Float): Int? {
+        val info = listState.layoutInfo
+        val visible = info.visibleItemsInfo
+        if (visible.isEmpty()) return null
+        val adjustedY = y + info.viewportStartOffset
+        return visible.firstOrNull { adjustedY >= it.offset && adjustedY < it.offset + it.size }?.index
     }
 
     fun applyRangeAt(y: Float) {
@@ -189,6 +203,7 @@ fun <T, K> Modifier.rememberDragSelectModifier(
     return this.pointerInput(listState) {
         val touchSlop = viewConfiguration.touchSlop
         val longPressTimeout = viewConfiguration.longPressTimeoutMillis
+        val preSelectLongPressTimeout = (longPressTimeout - 50L).coerceAtLeast(100L)
 
         awaitEachGesture {
             val down = awaitFirstDown(
@@ -201,6 +216,9 @@ fun <T, K> Modifier.rememberDragSelectModifier(
                 return@awaitEachGesture
             }
             val inHotzone = latestIsMultiSelect && downPos.x <= hotzonePx
+            val inPreSelectHotzone = !latestIsMultiSelect &&
+                    preSelectHotzonePx > 0f &&
+                    downPos.x <= preSelectHotzonePx
             var started = false
 
             try {
@@ -220,6 +238,7 @@ fun <T, K> Modifier.rememberDragSelectModifier(
                             val anchorKey = anchorItem?.takeIf { latestIsSelectable(it) }
                                 ?.let { latestKeySelector(it) }
                             session.begin(startIdx, anchorKey, latestSelected, change.position.y)
+                            latestOnDragSelectActiveChange(true)
                             applyRangeAt(change.position.y)
                             session.autoScrollSpeed = computeAutoScrollSpeed(change.position.y)
                             break
@@ -227,7 +246,58 @@ fun <T, K> Modifier.rememberDragSelectModifier(
                             break
                         }
                     }
-                } else {
+                } else if (inPreSelectHotzone) {
+                    val startIdx = hitItemIndexAtY(downPos.y)
+                    val anchorItem = startIdx?.let { latestItems.getOrNull(it) }
+                    val anchorKey = anchorItem?.takeIf { latestIsSelectable(it) }
+                        ?.let { latestKeySelector(it) }
+                    if (startIdx != null && anchorKey != null) {
+                        val draggedOrCancelled = withTimeoutOrNull(preSelectLongPressTimeout) {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                    ?: return@withTimeoutOrNull false
+                                if (!change.pressed) return@withTimeoutOrNull false
+
+                                val dx = abs(change.position.x - downPos.x)
+                                val dy = abs(change.position.y - downPos.y)
+                                if (dy > touchSlop && dy >= dx) {
+                                    started = true
+                                    change.consume()
+                                    latestOnEnterMultiSelect()
+                                    session.begin(
+                                        startIndex = startIdx,
+                                        anchorKey = anchorKey,
+                                        selected = emptySet(),
+                                        pointerY = change.position.y
+                                    )
+                                    latestOnDragSelectActiveChange(true)
+                                    applyRangeAt(change.position.y)
+                                    session.autoScrollSpeed = computeAutoScrollSpeed(change.position.y)
+                                    return@withTimeoutOrNull true
+                                } else if (dx > touchSlop && dx > dy) {
+                                    return@withTimeoutOrNull false
+                                }
+                            }
+                        }
+                        if (draggedOrCancelled == null) {
+                            val stillPressed = currentEvent.changes.any { it.id == down.id && it.pressed }
+                            if (stillPressed) {
+                                started = true
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                latestOnEnterMultiSelect()
+                                session.begin(
+                                    startIndex = startIdx,
+                                    anchorKey = anchorKey,
+                                    selected = emptySet(),
+                                    pointerY = downPos.y
+                                )
+                                latestOnDragSelectActiveChange(true)
+                                applyRangeAt(downPos.y)
+                            }
+                        }
+                    }
+                } else if (latestEnableLongPressSelect) {
                     val cancelledBeforeTimeout = withTimeoutOrNull(longPressTimeout) {
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -260,6 +330,7 @@ fun <T, K> Modifier.rememberDragSelectModifier(
                                     selected = baseSel,
                                     pointerY = downPos.y
                                 )
+                                latestOnDragSelectActiveChange(true)
                                 applyRangeAt(downPos.y)
                             }
                         }
@@ -283,6 +354,7 @@ fun <T, K> Modifier.rememberDragSelectModifier(
             } finally {
                 if (started) {
                     val finalSelection = session.reset()
+                    latestOnDragSelectActiveChange(false)
                     latestOnSelectionChange(finalSelection, true)
                 }
             }
