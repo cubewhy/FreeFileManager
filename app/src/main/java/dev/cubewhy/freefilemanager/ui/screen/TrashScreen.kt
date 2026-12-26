@@ -71,6 +71,7 @@ import dev.cubewhy.freefilemanager.viewer.ThumbnailLoader
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.compose.material3.LocalTextStyle
 
 private val TrashSlideEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
 private val TrashAlphaEasing = CubicBezierEasing(0.0f, 0.0f, 0.2f, 1.0f)
@@ -198,7 +199,10 @@ fun TrashScreen(
                 },
                 title = {
                     if (isMultiSelectMode) {
-                        Text(stringResource(R.string.msg_selected_count, validSelectedKeys.size))
+                        AnimatedSelectedCountText(
+                            count = validSelectedKeys.size,
+                            style = LocalTextStyle.current
+                        )
                     } else {
                         Column {
                             Text(stringResource(R.string.trash_title))

@@ -91,6 +91,7 @@ import dev.cubewhy.freefilemanager.vfs.VfsUri
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalLocale
 import dev.cubewhy.freefilemanager.ui.state.WorkspaceLayoutMode
+import androidx.compose.ui.text.TextStyle
 
 @Composable
 internal fun FileManagerTopBar(
@@ -655,7 +656,8 @@ private const val COUNT_PLACEHOLDER = 987
 @Composable
 internal fun AnimatedSelectedCountText(
     count: Int,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    style: TextStyle = MaterialTheme.typography.titleSmall
 ) {
     val locale = LocalLocale.current.platformLocale
     val placeholderToken = remember(locale) {
@@ -665,7 +667,7 @@ internal fun AnimatedSelectedCountText(
     val parts = remember(template, placeholderToken) {
         template.split(placeholderToken, limit = 2)
     }
-    val textStyle = MaterialTheme.typography.titleSmall
+    val textStyle = style
 
     if (parts.size == 2) {
         Row(
