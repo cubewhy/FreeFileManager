@@ -30,8 +30,8 @@ android {
         applicationId = "dev.cubewhy.freefilemanager"
         minSdk = 24
         targetSdk = 37
-        versionCode = 23
-        versionName = "1.9.3"
+        versionCode = 24
+        versionName = "1.10.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
