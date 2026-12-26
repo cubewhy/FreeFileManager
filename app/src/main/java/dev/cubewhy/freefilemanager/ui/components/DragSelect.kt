@@ -30,6 +30,7 @@ private class DragSelectSession<K> {
     var pointerY: Float = 0f
     var anchorIndex: Int = -1
     var lastIndex: Int = -1
+    var hasLeftAnchor: Boolean = false
     var targetSelected: Boolean = true
     var initialSelection: Set<K> = emptySet()
     var currentSelection: Set<K> = emptySet()
@@ -44,6 +45,7 @@ private class DragSelectSession<K> {
         this.currentSelection = selected
         this.pointerY = pointerY
         this.lastIndex = -1
+        this.hasLeftAnchor = false
         if (startIndex != null && anchorKey != null) {
             this.anchorIndex = startIndex
             this.targetSelected = anchorKey !in selected
@@ -60,6 +62,7 @@ private class DragSelectSession<K> {
         autoScrollSpeed = 0f
         anchorIndex = -1
         lastIndex = -1
+        hasLeftAnchor = false
         initialSelection = emptySet()
         currentSelection = emptySet()
         return result
@@ -125,18 +128,26 @@ fun <T, K> Modifier.rememberDragSelectModifier(
         session.lastIndex = currentIdx
         haptic.performTickHapticFeedback()
 
-        val start = minOf(session.anchorIndex, currentIdx).coerceIn(0, currentItems.lastIndex)
-        val end = maxOf(session.anchorIndex, currentIdx).coerceIn(0, currentItems.lastIndex)
-        val rangeKeys = (start..end)
-            .map { currentItems[it] }
-            .filter { latestIsSelectable(it) }
-            .map { latestKeySelector(it) }
-            .toSet()
+        if (currentIdx != session.anchorIndex) {
+            session.hasLeftAnchor = true
+        }
 
-        val nextSelection = if (session.targetSelected) {
-            session.initialSelection + rangeKeys
+        val nextSelection = if (session.hasLeftAnchor && currentIdx == session.anchorIndex) {
+            session.initialSelection
         } else {
-            session.initialSelection - rangeKeys
+            val start = minOf(session.anchorIndex, currentIdx).coerceIn(0, currentItems.lastIndex)
+            val end = maxOf(session.anchorIndex, currentIdx).coerceIn(0, currentItems.lastIndex)
+            val rangeKeys = (start..end)
+                .map { currentItems[it] }
+                .filter { latestIsSelectable(it) }
+                .map { latestKeySelector(it) }
+                .toSet()
+
+            if (session.targetSelected) {
+                session.initialSelection + rangeKeys
+            } else {
+                session.initialSelection - rangeKeys
+            }
         }
         session.currentSelection = nextSelection
         latestOnSelectionChange(nextSelection, false)
