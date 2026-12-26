@@ -111,6 +111,7 @@ sealed interface FileDialogState {
     data class Chmod(val node: VfsNode) : FileDialogState
     data class GoToPath(val pane: PaneSide, val initialPath: String) : FileDialogState
     data class Rename(val pane: PaneSide, val node: VfsNode) : FileDialogState
+    data class BatchRename(val pane: PaneSide, val targets: List<VfsNode>) : FileDialogState
     data class CreateSymlink(
         val pane: PaneSide,
         val initialTargetPath: String = "",

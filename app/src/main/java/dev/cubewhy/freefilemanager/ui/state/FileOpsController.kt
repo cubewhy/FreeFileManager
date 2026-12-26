@@ -349,6 +349,82 @@ class FileOpsController internal constructor(
         }
     }
 
+    fun batchRenameEntries(side: PaneSide, renames: List<Pair<VfsNode, String>>) {
+        val effective = renames
+            .map { (node, name) -> node to name.trim() }
+            .filter { (node, trimmed) -> trimmed.isNotEmpty() && trimmed != node.name }
+        if (effective.isEmpty()) {
+            onDismissDialog()
+            return
+        }
+        onDismissDialog()
+        onExitMultiSelect()
+        val pane = uiState().paneState(side)
+        val affectedDirs = (effective.mapNotNull { vfsManager.parentOf(it.first.uri) } + pane.uri).toSet()
+        val renamedUris = mutableSetOf<VfsUri>()
+
+        launchFileTask(
+            titleRes = R.string.task_renaming,
+            onComplete = {
+                onRefreshAffectedPanes(
+                    affectedDirs,
+                    setOf(pane.instanceId),
+                    pane.uri,
+                    renamedUris
+                )
+            }
+        ) { report ->
+            val conflictSession = ConflictSession()
+            val totalItems = effective.size
+            val sourceNames = effective.map { it.first.name }.toSet()
+            val needsStaging = effective.any { (node, target) ->
+                target != node.name && target in sourceNames
+            }
+
+            val finalPairs: List<Pair<VfsNode, String>> = if (needsStaging) {
+                val stamp = System.nanoTime()
+                effective.mapIndexed { index, (node, targetName) ->
+                    val tempName = ".ffm_batch_${stamp}_$index"
+                    val stagedUri = vfsManager.renameWithProgress(
+                        source = node,
+                        requestedName = tempName,
+                        conflictSession = conflictSession,
+                        onProgress = { _, _ -> }
+                    )
+                    val stagedNode = if (stagedUri != null) {
+                        node.copy(uri = stagedUri, name = tempName)
+                    } else {
+                        node
+                    }
+                    stagedNode to targetName
+                }
+            } else {
+                effective
+            }
+
+            finalPairs.forEachIndexed { index, (node, targetName) ->
+                report(
+                    OperationProgress(
+                        currentItem = targetName,
+                        completedBytes = 0L,
+                        totalBytes = 0L,
+                        completedItems = index,
+                        totalItems = totalItems
+                    )
+                )
+                val resultUri = vfsManager.renameWithProgress(
+                    source = node,
+                    requestedName = targetName,
+                    conflictSession = conflictSession,
+                    onProgress = { _, _ -> }
+                )
+                if (resultUri != null) {
+                    renamedUris.add(resultUri)
+                }
+            }
+        }
+    }
+
     fun deleteEntries(targets: List<VfsNode>) {
         if (targets.isEmpty()) return
         onDismissDialog()

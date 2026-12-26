@@ -356,6 +356,7 @@ fun MultiFileContextBottomSheet(
     onDismiss: () -> Unit,
     onCopy: () -> Unit,
     onMove: () -> Unit,
+    onRename: () -> Unit,
     onShare: () -> Unit,
     onCompress: () -> Unit,
     onDelete: () -> Unit,
@@ -420,6 +421,11 @@ fun MultiFileContextBottomSheet(
             trailingIcon = transfer.directionIcon,
             label = transfer.moveLabel,
             onClick = onMove
+        )
+        SheetActionItem(
+            icon = Icons.Default.DriveFileRenameOutline,
+            label = stringResource(R.string.action_rename),
+            onClick = onRename
         )
         if (canShare) {
             SheetActionItem(

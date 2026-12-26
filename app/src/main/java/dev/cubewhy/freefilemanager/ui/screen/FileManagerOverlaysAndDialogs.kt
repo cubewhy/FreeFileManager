@@ -48,6 +48,7 @@ import dev.cubewhy.freefilemanager.vfs.ExternalStorageKind
 import dev.cubewhy.freefilemanager.vfs.ExternalStorageMonitor
 import dev.cubewhy.freefilemanager.vfs.VfsUri
 import dev.cubewhy.freefilemanager.ui.components.CompareChecksumDialog
+import dev.cubewhy.freefilemanager.ui.components.BatchRenameDialog
 
 @Composable
 internal fun rememberDirectoryPickerRoots(
@@ -412,6 +413,9 @@ internal fun FileManagerContextSheet(viewModel: FileManagerViewModel) {
                 onDismiss = { viewModel.dismissContextSheet() },
                 onCopy = { viewModel.fileOps.copyAction(sheet.pane, sheet.nodes) },
                 onMove = { viewModel.fileOps.moveAction(sheet.pane, sheet.nodes) },
+                onRename = {
+                    viewModel.openDialog(FileDialogState.BatchRename(sheet.pane, sheet.nodes))
+                },
                 onShare = { viewModel.fileOps.shareNodes(sheet.nodes) },
                 onCompress = {
                     viewModel.openDialog(FileDialogState.Compress(sheet.pane, sheet.nodes))
@@ -533,6 +537,12 @@ internal fun FileManagerDialogs(
             node = dialog.node,
             onDismiss = { viewModel.dismissDialog() },
             onConfirm = { newName -> viewModel.fileOps.renameEntry(dialog.pane, dialog.node, newName) }
+        )
+
+        is FileDialogState.BatchRename -> BatchRenameDialog(
+            nodes = dialog.targets,
+            onDismiss = { viewModel.dismissDialog() },
+            onConfirm = { renames -> viewModel.fileOps.batchRenameEntries(dialog.pane, renames) }
         )
 
         is FileDialogState.Compress -> CompressDialog(
