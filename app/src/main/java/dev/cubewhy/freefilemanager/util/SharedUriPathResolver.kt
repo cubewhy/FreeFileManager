@@ -164,7 +164,7 @@ object SharedUriPathResolver {
         extractEmbeddedAbsolutePath(uri)?.let { candidates.add(normalizeStoragePath(it)) }
 
         // 4. Standard AndroidX/Support FileProvider XML metadata parsing
-        resolveViaFileProviderMetadata(context, uri)?.let { candidates.add(normalizeStoragePath(it)) }
+        resolveViaFileProviderMetadata(context, uri).forEach { candidates.add(normalizeStoragePath(it)) }
 
         // 5. Kernel /proc/self/fd readlink (handles custom FileProviders such as WeChat)
         when (val fdResult = resolveViaProcFd(context, uri)) {
@@ -286,9 +286,13 @@ object SharedUriPathResolver {
             .getOrNull()
             ?.let { return it }
 
-        return runCatching {
-            context.contentResolver.openAssetFileDescriptor(uri, "r")?.parcelFileDescriptor
-        }.getOrNull()
+        val afd = runCatching { context.contentResolver.openAssetFileDescriptor(uri, "r") }.getOrNull()
+        if (afd != null) {
+            val pfd = afd.parcelFileDescriptor
+            if (pfd != null) return pfd
+            try { afd.close() } catch (_: Throwable) {}
+        }
+        return null
     }
 
     private fun isVirtualFdTarget(target: String): Boolean {
@@ -303,13 +307,13 @@ object SharedUriPathResolver {
     }
 
     @Suppress("DEPRECATION")
-    private fun resolveViaFileProviderMetadata(context: Context, uri: Uri): String? {
-        val authority = uri.authority ?: return null
-        val rawPath = uri.path?.trimStart('/') ?: return null
-        if (rawPath.isEmpty()) return null
+    private fun resolveViaFileProviderMetadata(context: Context, uri: Uri): List<String> {
+        val authority = uri.authority ?: return emptyList()
+        val rawPath = uri.path?.trimStart('/') ?: return emptyList()
+        if (rawPath.isEmpty()) return emptyList()
 
         val slashIndex = rawPath.indexOf('/')
-        if (slashIndex <= 0) return null
+        if (slashIndex <= 0) return emptyList()
         val rootName = rawPath.substring(0, slashIndex)
         val relativePart = rawPath.substring(slashIndex + 1).trimStart('/')
 
@@ -323,15 +327,19 @@ object SharedUriPathResolver {
             } else {
                 pm.resolveContentProvider(authority, PackageManager.GET_META_DATA)
             }
-        }.getOrNull() ?: return null
+        }.getOrNull() ?: return emptyList()
 
         val parser = runCatching {
             providerInfo.loadXmlMetaData(pm, META_DATA_FILE_PROVIDER_PATHS)
-        }.getOrNull() ?: return null
+        }.getOrNull() ?: return emptyList()
 
         val targetPackage = providerInfo.packageName
         val userId = currentUserId()
+        val appDataDir = providerInfo.applicationInfo?.dataDir?.trimEnd('/')
+            ?.takeIf { it.isNotEmpty() }
+            ?: "/data/user/$userId/$targetPackage"
         val primaryExternal = Environment.getExternalStorageDirectory().absolutePath.trimEnd('/')
+        val matches = mutableListOf<String>()
 
         try {
             var eventType = parser.eventType
@@ -344,8 +352,8 @@ object SharedUriPathResolver {
                     if (nameAttr == rootName) {
                         val baseDir = when (tag) {
                             "root-path" -> "/"
-                            "files-path" -> "/data/user/$userId/$targetPackage/files"
-                            "cache-path" -> "/data/user/$userId/$targetPackage/cache"
+                            "files-path" -> "$appDataDir/files"
+                            "cache-path" -> "$appDataDir/cache"
                             "external-path" -> primaryExternal
                             "external-files-path" -> "$primaryExternal/Android/data/$targetPackage/files"
                             "external-cache-path" -> "$primaryExternal/Android/data/$targetPackage/cache"
@@ -353,18 +361,18 @@ object SharedUriPathResolver {
                             else -> null
                         }
                         if (baseDir != null) {
-                            return joinAndCleanPath(baseDir, pathAttr, relativePart)
+                            matches.add(joinAndCleanPath(baseDir, pathAttr, relativePart))
                         }
                     }
                 }
                 eventType = parser.next()
             }
         } catch (_: Throwable) {
-            return null
+            return matches
         } finally {
             try { parser.close() } catch (_: Throwable) {}
         }
-        return null
+        return matches
     }
 
     private fun extractEmbeddedAbsolutePath(uri: Uri): String? {
@@ -536,7 +544,8 @@ object SharedUriPathResolver {
             "/mnt/runtime/write/emulated/$userId",
             "/mnt/runtime/full/emulated/$userId",
             "/storage/self/primary",
-            "/sdcard"
+            "/sdcard",
+            "/mnt/sdcard"
         )
         for (prefix in primaryPrefixes) {
             if (cleaned == prefix) return primaryRoot
