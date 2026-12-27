@@ -156,6 +156,15 @@ data class DiskUsage(
     val usedPercent: Double get() = if (totalBytes > 0L) (usedBytes * 100.0 / totalBytes) else 0.0
 }
 
+data class FolderSizeResult(
+    val bytes: Long = 0L,
+    val fileCount: Int = 0,
+    val folderCount: Int = 0,
+    val isCalculating: Boolean = false,
+    val skippedCount: Int = 0,
+    val limitReached: Boolean = false
+)
+
 sealed interface CreatePathCheck {
     data object Empty : CreatePathCheck
     data object InvalidPath : CreatePathCheck

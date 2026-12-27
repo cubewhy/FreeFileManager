@@ -63,6 +63,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
+import dev.cubewhy.freefilemanager.vfs.FolderSizeResult
 
 class FileManagerViewModel(application: Application) : AndroidViewModel(application) {
     private val container = FreeFileManagerApp.container(application)
@@ -179,6 +180,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     private val refreshTokens = mutableMapOf<Int, Long>()
     private val scrollPositions = mutableMapOf<Int, LinkedHashMap<VfsUri, ScrollPosition>>()
     private var nextTabInstanceId = 2
+    private val folderSizeJobs = mutableMapOf<VfsUri, Job>()
+    private val folderSizeTokens = mutableMapOf<VfsUri, Long>()
 
     init {
         val autoBackupOnSave = prefs.autoBackupOnSave
@@ -1878,6 +1881,62 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         refreshAll(showSpinner = false)
     }
 
+    fun calculateFolderSize(node: VfsNode) {
+        if (!node.isDirectory || node.isBrokenSymlink) return
+        val uri = node.uri
+        val nextToken = (folderSizeTokens[uri] ?: 0L) + 1L
+        folderSizeTokens[uri] = nextToken
+        folderSizeJobs.remove(uri)?.cancel()
+        _uiState.update { state ->
+            state.copy(
+                folderSizes = state.folderSizes + (uri to FolderSizeResult(isCalculating = true))
+            )
+        }
+        val job = viewModelScope.launch {
+            try {
+                val result = vfsManager.calculateDirectorySize(node) { progress ->
+                    if (folderSizeTokens[uri] == nextToken) {
+                        _uiState.update { state ->
+                            state.copy(folderSizes = state.folderSizes + (uri to progress))
+                        }
+                    }
+                }
+                if (folderSizeTokens[uri] == nextToken) {
+                    _uiState.update { state ->
+                        state.copy(folderSizes = state.folderSizes + (uri to result))
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                if (folderSizeTokens[uri] == nextToken) {
+                    _uiState.update { state ->
+                        state.copy(folderSizes = state.folderSizes - uri)
+                    }
+                    emitString(R.string.msg_folder_size_failed)
+                }
+            } finally {
+                if (folderSizeTokens[uri] == nextToken) {
+                    folderSizeJobs.remove(uri)
+                }
+            }
+        }
+        folderSizeJobs[uri] = job
+    }
+
+    fun cancelFolderSizeCalculation(uri: VfsUri) {
+        folderSizeTokens[uri] = (folderSizeTokens[uri] ?: 0L) + 1L
+        folderSizeJobs.remove(uri)?.cancel()
+        _uiState.update { state ->
+            val current = state.folderSizes[uri]
+            if (current?.isCalculating == true) {
+                state.copy(folderSizes = state.folderSizes - uri)
+            } else {
+                state
+            }
+        }
+    }
+
     fun hideTaskDialog() = FileTaskManager.hideDialog()
     fun showTaskDialog() = FileTaskManager.showDialog()
     fun cancelCurrentTask() = FileTaskManager.cancelCurrentTask()
@@ -1956,6 +2015,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     override fun onCleared() {
         thumbnailLoader.clear()
+        folderSizeJobs.values.forEach { it.cancel() }
+        folderSizeJobs.clear()
         storage.stop()
         search.stop()
         textEditorSession.persistNow()

@@ -12,6 +12,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.io.InputStream
 import java.io.OutputStream
+import android.system.Os
+import android.system.OsConstants
+import kotlinx.coroutines.CancellationException
 
 data class AutoBackupPolicy(
     val enabled: Boolean = false,
@@ -209,6 +212,130 @@ class VfsManager {
             }
         }
         total
+    }
+
+    suspend fun calculateDirectorySize(
+        root: VfsNode,
+        onProgress: ((FolderSizeResult) -> Unit)? = null
+    ): FolderSizeResult = withContext(Dispatchers.IO) {
+        if (root.isBrokenSymlink) {
+            return@withContext FolderSizeResult()
+        }
+        if (!root.isDirectory) {
+            return@withContext FolderSizeResult(
+                bytes = root.size.coerceAtLeast(0L),
+                fileCount = 1
+            )
+        }
+
+        val maxDepth = 128
+        val maxDirectories = 200_000
+        val progressIntervalMs = 150L
+        var lastProgressMs = System.currentTimeMillis()
+
+        val visitedCanonicalKeys = HashSet<String>()
+        val visitedInodes = HashSet<String>()
+
+        var bytes = 0L
+        var fileCount = 0
+        var folderCount = 0
+        var skippedCount = 0
+        var limitReached = false
+
+        val stack = ArrayDeque<Pair<VfsUri, Int>>()
+        if (tryVisitDirectory(root.uri, isRoot = true, visitedCanonicalKeys, visitedInodes)) {
+            stack.addLast(root.uri to 0)
+        }
+
+        while (stack.isNotEmpty()) {
+            currentCoroutineContext().ensureActive()
+            val (dirUri, depth) = stack.removeLast()
+
+            val children = try {
+                list(dirUri)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                skippedCount++
+                continue
+            }
+
+            for (child in children) {
+                currentCoroutineContext().ensureActive()
+                if (child.isParentEntry || child.name.isEmpty() || child.name == "." || child.name == "..") {
+                    continue
+                }
+                if (child.isBrokenSymlink || child.isSymlink) {
+                    continue
+                }
+                if (child.isDirectory) {
+                    if (depth >= maxDepth || visitedCanonicalKeys.size >= maxDirectories) {
+                        limitReached = true
+                        continue
+                    }
+                    if (tryVisitDirectory(child.uri, isRoot = false, visitedCanonicalKeys, visitedInodes)) {
+                        folderCount++
+                        stack.addLast(child.uri to (depth + 1))
+                    }
+                } else {
+                    bytes += child.size.coerceAtLeast(0L)
+                    fileCount++
+                }
+            }
+
+            if (onProgress != null) {
+                val now = System.currentTimeMillis()
+                if (now - lastProgressMs >= progressIntervalMs) {
+                    lastProgressMs = now
+                    onProgress(
+                        FolderSizeResult(
+                            bytes = bytes,
+                            fileCount = fileCount,
+                            folderCount = folderCount,
+                            isCalculating = true,
+                            skippedCount = skippedCount,
+                            limitReached = limitReached
+                        )
+                    )
+                }
+            }
+        }
+
+        FolderSizeResult(
+            bytes = bytes,
+            fileCount = fileCount,
+            folderCount = folderCount,
+            isCalculating = false,
+            skippedCount = skippedCount,
+            limitReached = limitReached
+        )
+    }
+
+    private suspend fun tryVisitDirectory(
+        uri: VfsUri,
+        isRoot: Boolean,
+        visitedCanonicalKeys: MutableSet<String>,
+        visitedInodes: MutableSet<String>
+    ): Boolean {
+        var inodeKey: String? = null
+        if (uri.scheme == VfsUri.SCHEME_LOCAL) {
+            val stat = runCatching {
+                if (isRoot) Os.stat(uri.path) else Os.lstat(uri.path)
+            }.getOrNull()
+            if (stat != null) {
+                if (!isRoot && OsConstants.S_ISLNK(stat.st_mode)) {
+                    return false
+                }
+                inodeKey = "${stat.st_dev}:${stat.st_ino}"
+            }
+        }
+        val canonicalKey = canonicalLocation(uri, followFinalSymlink = isRoot)
+        if ((inodeKey != null && inodeKey in visitedInodes) || canonicalKey in visitedCanonicalKeys) {
+            return false
+        }
+        if (inodeKey != null) visitedInodes.add(inodeKey)
+        visitedCanonicalKeys.add(canonicalKey)
+        return true
     }
 
     fun supportsChmod(uri: VfsUri): Boolean = providerFor(uri).supportsChmod(uri)

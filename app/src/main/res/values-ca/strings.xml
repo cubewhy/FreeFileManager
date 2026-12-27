@@ -693,4 +693,12 @@
     <string name="batch_rename_help_advanced_remove_chars">Elimina caràcters: suprimeix del resultat tots els caràcters indicats.</string>
     <string name="batch_rename_help_advanced_number_format" formatted="false">Format de numeració: format d\'estil printf per a %A (p. ex. (%01d), _%03d).</string>
     <string name="batch_rename_help_advanced_prefix" formatted="false">Prefix: col·loca la numeració autoincremental al principi quan no s\'utilitza %A explícitament.</string>
+    <string name="meta_folder_size_click_to_calculate">Clica per calcular</string>
+    <string name="action_cancel_folder_size">Cancel·la el càlcul de mida</string>
+    <string name="meta_folder_contents_count">%1$d fitxers, %2$d carpetes</string>
+    <string name="meta_folder_size_calculating">Calculant…</string>
+    <string name="meta_folder_size_calculating_progress">%1$s (%2$s)…</string>
+    <string name="meta_folder_size_partial_limit">~%1$s (%2$s, límit de recorregut assolit)</string>
+    <string name="meta_folder_size_partial_skipped">~%1$s (%2$s, %3$d omesos)</string>
+    <string name="msg_folder_size_failed">No s\'ha pogut calcular la mida de la carpeta</string>
 </resources>

@@ -287,6 +287,7 @@ fun FreeFileManagerScreen(
                                     enableSwipeSelect = false,
                                     openerRegistry = viewModel.fileOpenerRegistry,
                                     thumbnailLoader = viewModel.thumbnailLoader,
+                                    folderSizes = uiState.folderSizes,
                                     onActivate = {},
                                     onRefresh = {
                                         viewModel.refreshTab(tab.instanceId, showSpinner = true)
@@ -369,6 +370,7 @@ fun FreeFileManagerScreen(
                             isMultiSelectMode = uiState.isMultiSelectMode,
                             openerRegistry = viewModel.fileOpenerRegistry,
                             thumbnailLoader = viewModel.thumbnailLoader,
+                            folderSizes = uiState.folderSizes,
                             onActivate = { viewModel.activatePane(PaneSide.LEFT) },
                             onRefresh = {
                                 viewModel.refreshPane(
@@ -402,6 +404,7 @@ fun FreeFileManagerScreen(
                             isMultiSelectMode = uiState.isMultiSelectMode,
                             openerRegistry = viewModel.fileOpenerRegistry,
                             thumbnailLoader = viewModel.thumbnailLoader,
+                            folderSizes = uiState.folderSizes,
                             onActivate = { viewModel.activatePane(PaneSide.RIGHT) },
                             onRefresh = {
                                 viewModel.refreshPane(

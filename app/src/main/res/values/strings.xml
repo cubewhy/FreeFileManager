@@ -693,4 +693,12 @@
     <string name="batch_rename_help_advanced_remove_chars">Remove characters: Strip every listed character from the result.</string>
     <string name="batch_rename_help_advanced_number_format" formatted="false">Number format: printf-style format for %A (e.g. (%01d), _%03d).</string>
     <string name="batch_rename_help_advanced_prefix" formatted="false">Prefix: Place auto-increment numbering at the beginning when %A is not explicitly used.</string>
+    <string name="meta_folder_size_click_to_calculate">Click to calculate</string>
+    <string name="action_cancel_folder_size">Cancel size calculation</string>
+    <string name="meta_folder_contents_count">%1$d files, %2$d folders</string>
+    <string name="meta_folder_size_calculating">Calculating…</string>
+    <string name="meta_folder_size_calculating_progress">%1$s (%2$s)…</string>
+    <string name="meta_folder_size_partial_limit">~%1$s (%2$s, traversal limit reached)</string>
+    <string name="meta_folder_size_partial_skipped">~%1$s (%2$s, %3$d skipped)</string>
+    <string name="msg_folder_size_failed">Failed to calculate folder size</string>
 </resources>

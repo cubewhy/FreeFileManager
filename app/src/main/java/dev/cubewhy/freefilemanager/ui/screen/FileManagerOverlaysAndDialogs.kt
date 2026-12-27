@@ -350,6 +350,7 @@ internal fun FileManagerContextSheet(viewModel: FileManagerViewModel) {
                 canCreateSymlinkToOpposite = oppositeSupportsSymlink,
                 canOpenInNewTab = isTabbed && viewModel.canOpenInNewTab(sheet.node),
                 isBookmarked = isBookmarked,
+                folderSize = uiState.folderSizes[sheet.node.uri],
                 onDismiss = { viewModel.dismissContextSheet() },
                 onCopy = { viewModel.fileOps.copyAction(sheet.pane, listOf(sheet.node)) },
                 onMove = { viewModel.fileOps.moveAction(sheet.pane, listOf(sheet.node)) },
@@ -402,6 +403,10 @@ internal fun FileManagerContextSheet(viewModel: FileManagerViewModel) {
                     )
                 },
                 onOpenInNewTab = { viewModel.openInNewTab(sheet.node) },
+                onCalculateFolderSize = if (sheet.node.isDirectory && !sheet.node.isBrokenSymlink) {
+                    { viewModel.calculateFolderSize(sheet.node) }
+                } else null,
+                onCancelFolderSize = { viewModel.cancelFolderSizeCalculation(sheet.node.uri) },
             )
         }
 

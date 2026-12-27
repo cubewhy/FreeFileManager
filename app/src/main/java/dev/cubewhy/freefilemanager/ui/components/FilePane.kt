@@ -85,6 +85,8 @@ import kotlin.time.Duration.Companion.milliseconds
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import dev.cubewhy.freefilemanager.util.performClickHapticFeedback
+import dev.cubewhy.freefilemanager.util.ByteSizeFormatter
+import dev.cubewhy.freefilemanager.vfs.FolderSizeResult
 
 private val SlideEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
 private val AlphaEasing = CubicBezierEasing(0.0f, 0.0f, 0.2f, 1.0f)
@@ -105,6 +107,7 @@ fun FilePane(
     enableSwipeSelect: Boolean = true,
     isItemEnabled: (VfsNode) -> Boolean = { true },
     isItemSwipeSelectable: (VfsNode) -> Boolean = { true },
+    folderSizes: Map<VfsUri, FolderSizeResult> = emptyMap(),
     onActivate: () -> Unit,
     onRefresh: () -> Unit,
     onItemClick: (VfsNode) -> Unit,
@@ -351,6 +354,9 @@ fun FilePane(
                                     itemEnabled &&
                                     isItemSwipeSelectable(node)
                             FileRowItem(
+                                folderSize = if (node.isDirectory && !node.isParentEntry) {
+                                    folderSizes[node.uri]
+                                } else null,
                                 modifier = Modifier
                                     .animateItem(
                                         fadeInSpec = null,
@@ -497,6 +503,7 @@ fun FileRowItem(
     thumbnailLoader: ThumbnailLoader,
     highlightAlpha: Float = 0f,
     metaText: String? = null,
+    folderSize: FolderSizeResult? = null,
     onClick: () -> Unit,
     onContextMenu: () -> Unit = {},
     onSwipeSelect: () -> Unit,
@@ -723,7 +730,7 @@ fun FileRowItem(
                     }
                 )
                 Text(
-                    text = metaText ?: formatMeta(node),
+                    text = metaText ?: formatMeta(node, folderSize),
                     fontSize = 10.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -739,11 +746,11 @@ fun FileRowItem(
 }
 
 @Composable
-private fun formatMeta(node: VfsNode): String {
+private fun formatMeta(node: VfsNode, folderSize: FolderSizeResult? = null): String {
     if (node.isParentEntry) return stringResource(R.string.parent_directory)
     if (node.isSymlink) {
         val target = node.symlinkTarget
-        return when {
+        val base = when {
             node.isBrokenSymlink && !target.isNullOrEmpty() ->
                 stringResource(R.string.meta_symlink_broken_target, target)
 
@@ -753,11 +760,23 @@ private fun formatMeta(node: VfsNode): String {
             !target.isNullOrEmpty() -> "→ $target"
             else -> node.permissions
         }
+        val sizePart = if (node.isDirectory && !node.isBrokenSymlink) {
+            formatFolderSizeBadge(folderSize)
+        } else null
+        return if (sizePart != null) "$sizePart · $base" else base
     }
     if (node.isDirectory) {
+        val sizePart = formatFolderSizeBadge(folderSize)
         return buildString {
-            if (node.permissions.isNotEmpty()) append("${node.permissions} ")
-            if (node.lastModified > 0L) append(formatDate(node.lastModified))
+            if (sizePart != null) append(sizePart)
+            if (node.permissions.isNotEmpty()) {
+                if (isNotEmpty()) append(" · ")
+                append(node.permissions)
+            }
+            if (node.lastModified > 0L) {
+                if (isNotEmpty()) append(' ')
+                append(formatDate(node.lastModified))
+            }
         }.trim()
     }
     val sizeText = formatSize(node.size)
@@ -775,4 +794,17 @@ private fun formatSize(bytes: Long): String {
 
 private fun formatDate(millis: Long): String {
     return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(millis))
+}
+
+@Composable
+private fun formatFolderSizeBadge(folderSize: FolderSizeResult?): String? {
+    val result = folderSize ?: return null
+    val formatted = ByteSizeFormatter.format(result.bytes)
+    return when {
+        result.isCalculating && result.fileCount == 0 && result.folderCount == 0 && result.bytes == 0L ->
+            stringResource(R.string.meta_folder_size_calculating)
+        result.isCalculating -> "$formatted…"
+        result.limitReached || result.skippedCount > 0 -> "~$formatted"
+        else -> formatted
+    }
 }

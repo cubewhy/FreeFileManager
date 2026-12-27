@@ -693,4 +693,12 @@
     <string name="batch_rename_help_advanced_remove_chars">移除字符：从结果中删除输入的任意字符。</string>
     <string name="batch_rename_help_advanced_number_format" formatted="false">递增编号格式：%A 的 printf 格式化模板（如 (%01d)、_%03d）。</string>
     <string name="batch_rename_help_advanced_prefix" formatted="false">前缀：未手动写 %A 时，将自动编号放到名称开头。</string>
+    <string name="meta_folder_size_click_to_calculate">点击计算</string>
+    <string name="action_cancel_folder_size">取消计算大小</string>
+    <string name="meta_folder_contents_count">%1$d 个文件，%2$d 个文件夹</string>
+    <string name="meta_folder_size_calculating">计算中…</string>
+    <string name="meta_folder_size_calculating_progress">%1$s（%2$s）…</string>
+    <string name="meta_folder_size_partial_limit">~%1$s（%2$s，已达遍历上限）</string>
+    <string name="meta_folder_size_partial_skipped">~%1$s（%2$s，跳过 %3$d 项）</string>
+    <string name="msg_folder_size_failed">计算文件夹大小失败</string>
 </resources>

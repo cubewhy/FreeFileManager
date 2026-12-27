@@ -64,6 +64,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import androidx.compose.material.icons.filled.CompareArrows
+import androidx.compose.material.icons.filled.Close
+import dev.cubewhy.freefilemanager.util.ByteSizeFormatter
+import dev.cubewhy.freefilemanager.vfs.FolderSizeResult
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 
 private data class TransferLabels(
     val directionIcon: ImageVector?,
@@ -142,6 +148,7 @@ fun FileContextBottomSheet(
     isBookmarked: Boolean,
     layoutMode: WorkspaceLayoutMode = WorkspaceLayoutMode.DUAL_PANE,
     canOpenInNewTab: Boolean = false,
+    folderSize: FolderSizeResult? = null,
 
     onDismiss: () -> Unit,
     onCopy: () -> Unit,
@@ -160,6 +167,8 @@ fun FileContextBottomSheet(
     onCreateSymlink: () -> Unit,
     onCreateSymlinkCustom: () -> Unit,
     onOpenInNewTab: (() -> Unit)? = null,
+    onCalculateFolderSize: (() -> Unit)? = null,
+    onCancelFolderSize: (() -> Unit)? = null,
 ) {
     val isTabbed = layoutMode == WorkspaceLayoutMode.TABBED
     val transfer = rememberTransferLabels(pane, layoutMode)
@@ -240,12 +249,45 @@ fun FileContextBottomSheet(
                 monospace = true
             )
         }
+        val isFolderCalculable = node.isDirectory && !node.isBrokenSymlink && onCalculateFolderSize != null
+        val isCalculatingSize = isFolderCalculable && folderSize?.isCalculating == true
+        val folderSizeText = if (node.isDirectory && folderSize != null) {
+            formatFolderSizeValue(folderSize)
+        } else {
+            null
+        }
+        val sizeClickAction: (() -> Unit)? = when {
+            isCalculatingSize -> onCancelFolderSize
+            isFolderCalculable -> onCalculateFolderSize
+            else -> null
+        }
+        val sizeValueColor = if (isFolderCalculable && folderSize == null) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        }
         MetadataRow(
             label = stringResource(R.string.meta_size),
             value = when {
                 node.isBrokenSymlink -> stringResource(R.string.meta_symlink_broken)
-                node.isDirectory -> stringResource(R.string.meta_directory)
+                node.isDirectory -> folderSizeText ?: if (isFolderCalculable) {
+                    stringResource(R.string.meta_folder_size_click_to_calculate)
+                } else {
+                    stringResource(R.string.meta_directory)
+                }
                 else -> formatBytes(node.size)
+            },
+            valueColor = sizeValueColor,
+            onValueClick = sizeClickAction,
+            trailingValueIcon = if (isCalculatingSize && onCancelFolderSize != null) {
+                Icons.Default.Close
+            } else {
+                null
+            },
+            trailingValueIconContentDescription = if (isCalculatingSize && onCancelFolderSize != null) {
+                stringResource(R.string.action_cancel_folder_size)
+            } else {
+                null
             }
         )
         MetadataRow(
@@ -469,7 +511,11 @@ fun MultiFileContextBottomSheet(
 private fun MetadataRow(
     label: String,
     value: String,
-    monospace: Boolean = false
+    monospace: Boolean = false,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface,
+    onValueClick: (() -> Unit)? = null,
+    trailingValueIcon: ImageVector? = null,
+    trailingValueIconContentDescription: String? = null
 ) {
     Row(
         modifier = Modifier
@@ -483,12 +529,34 @@ private fun MetadataRow(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.width(96.dp)
         )
-        Text(
-            text = value,
-            fontSize = 12.sp,
-            fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
-            color = MaterialTheme.colorScheme.onSurface
-        )
+        Row(
+            modifier = if (onValueClick != null) {
+                Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .clickable(onClick = onValueClick)
+                    .padding(horizontal = 2.dp, vertical = 1.dp)
+            } else {
+                Modifier
+            },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = value,
+                fontSize = 12.sp,
+                fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
+                color = valueColor,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            if (trailingValueIcon != null) {
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(
+                    imageVector = trailingValueIcon,
+                    contentDescription = trailingValueIconContentDescription,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
     }
 }
 
@@ -552,4 +620,25 @@ private fun formatBytes(bytes: Long): String {
 
 private fun formatDateTime(millis: Long): String {
     return SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(millis))
+}
+
+@Composable
+private fun formatFolderSizeValue(result: FolderSizeResult): String {
+    val sizeText = ByteSizeFormatter.format(result.bytes)
+    val countText = stringResource(
+        R.string.meta_folder_contents_count,
+        result.fileCount,
+        result.folderCount
+    )
+    return when {
+        result.isCalculating && result.fileCount == 0 && result.folderCount == 0 && result.bytes == 0L ->
+            stringResource(R.string.meta_folder_size_calculating)
+        result.isCalculating ->
+            stringResource(R.string.meta_folder_size_calculating_progress, sizeText, countText)
+        result.limitReached ->
+            stringResource(R.string.meta_folder_size_partial_limit, sizeText, countText)
+        result.skippedCount > 0 ->
+            stringResource(R.string.meta_folder_size_partial_skipped, sizeText, countText, result.skippedCount)
+        else -> "$sizeText ($countText)"
+    }
 }

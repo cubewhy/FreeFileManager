@@ -693,4 +693,12 @@
     <string name="batch_rename_help_advanced_remove_chars">Eliminar caracteres: quita del resultado cada carácter indicado.</string>
     <string name="batch_rename_help_advanced_number_format" formatted="false">Formato de numeración: formato estilo printf para %A (p. ej. (%01d), _%03d).</string>
     <string name="batch_rename_help_advanced_prefix" formatted="false">Prefijo: coloca la numeración autoincremental al principio cuando no se usa %A explícitamente.</string>
+    <string name="meta_folder_size_click_to_calculate">Pulsa para calcular</string>
+    <string name="action_cancel_folder_size">Cancelar cálculo de tamaño</string>
+    <string name="meta_folder_contents_count">%1$d archivos, %2$d carpetas</string>
+    <string name="meta_folder_size_calculating">Calculando…</string>
+    <string name="meta_folder_size_calculating_progress">%1$s (%2$s)…</string>
+    <string name="meta_folder_size_partial_limit">~%1$s (%2$s, límite de recorrido alcanzado)</string>
+    <string name="meta_folder_size_partial_skipped">~%1$s (%2$s, %3$d omitidos)</string>
+    <string name="msg_folder_size_failed">Error al calcular el tamaño de la carpeta</string>
 </resources>

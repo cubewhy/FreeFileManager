@@ -13,6 +13,7 @@ import dev.cubewhy.freefilemanager.vfs.VfsNode
 import dev.cubewhy.freefilemanager.vfs.VfsUri
 import dev.cubewhy.freefilemanager.vfs.remote.RemoteStorageConfig
 import dev.cubewhy.freefilemanager.viewer.ViewerOpener
+import dev.cubewhy.freefilemanager.vfs.FolderSizeResult
 
 
 enum class PaneSide {
@@ -149,6 +150,7 @@ data class FileManagerUiState(
     val rightHomeUri: VfsUri,
     val sortMode: SortMode = SortMode.NAME_ASC,
     val showHidden: Boolean = false,
+    val folderSizes: Map<VfsUri, FolderSizeResult> = emptyMap(),
     val isMultiSelectMode: Boolean = false,
     val isFilterVisible: Boolean = false,
     val filterQuery: String = "",
