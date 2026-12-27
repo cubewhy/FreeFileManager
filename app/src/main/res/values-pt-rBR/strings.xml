@@ -703,4 +703,8 @@
     <string name="msg_folder_size_failed">Falha ao calcular o tamanho da pasta</string>
     <string name="settings_remember_last_paths_title">Lembrar últimos painéis e caminhos</string>
     <string name="settings_remember_last_paths_desc">Restaura ao iniciar o último painel ativo, as guias abertas e os caminhos em vez de abrir os diretórios iniciais.</string>
+    <string name="settings_long_press_hints_title">Mostrar indicadores de ponto de pressão longa</string>
+    <string name="settings_long_press_hints_desc">Exibe um pequeno indicador de ponto nos itens de menu que suportam ações de pressão longa.</string>
+    <string name="msg_long_press_hint_banner">Itens com um ponto suportam pressão longa para ações adicionais.</string>
+    <string name="action_got_it">Entendi</string>
 </resources>

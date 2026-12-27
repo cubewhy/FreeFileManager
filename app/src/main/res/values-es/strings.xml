@@ -703,4 +703,8 @@
     <string name="msg_folder_size_failed">Error al calcular el tamaño de la carpeta</string>
     <string name="settings_remember_last_paths_title">Recordar últimos paneles y rutas</string>
     <string name="settings_remember_last_paths_desc">Restaura al iniciar el último panel activo, las pestañas abiertas y las rutas en lugar de abrir los directorios de inicio.</string>
+    <string name="settings_long_press_hints_title">Mostrar insignias de punto de pulsación larga</string>
+    <string name="settings_long_press_hints_desc">Muestra un pequeño indicador de punto en los elementos de menú que admiten acciones de pulsación larga.</string>
+    <string name="msg_long_press_hint_banner">Los elementos con un punto admiten la pulsación larga para acciones adicionales.</string>
+    <string name="action_got_it">Entendido</string>
 </resources>

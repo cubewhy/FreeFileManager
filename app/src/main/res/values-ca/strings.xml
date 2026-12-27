@@ -703,4 +703,8 @@
     <string name="msg_folder_size_failed">No s\'ha pogut calcular la mida de la carpeta</string>
     <string name="settings_remember_last_paths_title">Recorda els últims panells i rutes</string>
     <string name="settings_remember_last_paths_desc">Restaura en iniciar l\'últim panell actiu, les pestanyes obertes i les rutes en lloc d\'obrir els directoris d\'inici.</string>
+    <string name="settings_long_press_hints_title">Mostra els indicadors de punt de pressió llarga</string>
+    <string name="settings_long_press_hints_desc">Mostra un petit indicador de punt als elements de menú que admeten accions de pressió llarga.</string>
+    <string name="msg_long_press_hint_banner">Els elements amb un punt admeten la pressió llarga per a accions addicionals.</string>
+    <string name="action_got_it">Entès</string>
 </resources>

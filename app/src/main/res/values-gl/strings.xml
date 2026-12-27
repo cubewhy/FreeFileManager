@@ -703,4 +703,8 @@
     <string name="msg_folder_size_failed">Erro ao calcular o tamaño do cartafol</string>
     <string name="settings_remember_last_paths_title">Lembrar os últimos paneis e rutas</string>
     <string name="settings_remember_last_paths_desc">Restaura ao iniciar o último panel activo, as lapelas abertas e as rutas en lugar de abrir os directorios de inicio.</string>
+    <string name="settings_long_press_hints_title">Mostrar indicadores de punto de pulsación longa</string>
+    <string name="settings_long_press_hints_desc">Mostra un pequeno indicador de punto nos elementos de menú que admiten accións de pulsación longa.</string>
+    <string name="msg_long_press_hint_banner">Os elementos cun punto admiten a pulsación longa para accións adicionais.</string>
+    <string name="action_got_it">Entendido</string>
 </resources>
