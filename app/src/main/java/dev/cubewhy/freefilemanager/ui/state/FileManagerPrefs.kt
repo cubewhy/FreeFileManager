@@ -68,6 +68,14 @@ internal class FileManagerPrefs(context: Context) {
         get() = readEnum(KEY_QUICK_SHEET_TAB, QuickSheetTab.HISTORY)
         set(value) = settings.edit { putString(KEY_QUICK_SHEET_TAB, value.name) }
 
+    var sortMode: SortMode
+        get() = readEnum(KEY_SORT_MODE, SortMode.NAME_ASC)
+        set(value) = settings.edit { putString(KEY_SORT_MODE, value.name) }
+
+    var showHidden: Boolean
+        get() = settings.getBoolean(KEY_SHOW_HIDDEN, false)
+        set(value) = settings.edit { putBoolean(KEY_SHOW_HIDDEN, value) }
+
     fun loadHomeUri(side: PaneSide, fallback: VfsUri): VfsUri {
         val key = if (side == PaneSide.LEFT) KEY_LEFT_HOME_URI else KEY_RIGHT_HOME_URI
         val raw = settings.getString(key, null)?.takeIf { it.isNotBlank() } ?: return fallback
@@ -217,5 +225,7 @@ internal class FileManagerPrefs(context: Context) {
         private const val KEY_EDITOR_THEME_DARK = "editor_theme_dark"
         private const val KEY_EDITOR_THEME_FIXED = "editor_theme_fixed"
         private const val KEY_EDITOR_THEME_FOLLOW_APP_BG = "editor_theme_follow_app_bg"
+        private const val KEY_SORT_MODE = "sort_mode"
+        private const val KEY_SHOW_HIDDEN = "show_hidden"
     }
 }

@@ -123,6 +123,8 @@ class VfsPickerViewModel(application: Application) : AndroidViewModel(applicatio
     private val _uiState = MutableStateFlow(
         VfsPickerUiState(
             pane = PaneState(instanceId = 100, uri = initialUri),
+            sortMode = prefs.sortMode,
+            showHidden = prefs.showHidden,
             searchHistory = searchHistoryStore.load()
         )
     )
@@ -580,7 +582,12 @@ class VfsPickerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun toggleShowHidden() {
-        _uiState.update { it.copy(showHidden = !it.showHidden) }
+        var next = false
+        _uiState.update {
+            next = !it.showHidden
+            it.copy(showHidden = next)
+        }
+        prefs.showHidden = next
         refresh(showSpinner = false)
     }
 
@@ -589,6 +596,7 @@ class VfsPickerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun setSortMode(mode: SortMode) {
+        prefs.sortMode = mode
         _uiState.update { it.copy(sortMode = mode, showSortDialog = false) }
         refresh(showSpinner = false)
     }

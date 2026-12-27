@@ -255,7 +255,9 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 maxCompressionThreads = maxThreads,
                 compressionThreads = prefs.compressionThreads,
                 quickSheetInitialTab = prefs.quickSheetTab,
-                lastQuickSheetTab = prefs.quickSheetTab
+                lastQuickSheetTab = prefs.quickSheetTab,
+                sortMode = prefs.sortMode,
+                showHidden = prefs.showHidden
             )
         )
         uiState = _uiState.asStateFlow()
@@ -1861,12 +1863,18 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun setSortMode(mode: SortMode) {
+        prefs.sortMode = mode
         _uiState.update { it.copy(sortMode = mode, dialog = FileDialogState.None) }
         refreshAll(showSpinner = false)
     }
 
     fun toggleShowHidden() {
-        _uiState.update { it.copy(showHidden = !it.showHidden) }
+        var next = false
+        _uiState.update {
+            next = !it.showHidden
+            it.copy(showHidden = next)
+        }
+        prefs.showHidden = next
         refreshAll(showSpinner = false)
     }
 
