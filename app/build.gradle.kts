@@ -398,7 +398,7 @@ abstract class SyncTextMateAssetsTask : DefaultTask() {
             }
 
             val assetPath = manifestEntry?.grammarPath ?: "textmate/grammars/${source.file.name}"
-            val entry = linkedMapOf<String, Any?>(
+            val entry = linkedMapOf(
                 "id" to id,
                 "displayName" to displayName,
                 "scopeName" to scopeName,
@@ -513,6 +513,12 @@ abstract class SyncTextMateAssetsTask : DefaultTask() {
                 val value = v as? String ?: return@forEach
                 normalizeColorForAndroid(value)?.let { sanitizedColors[key] = it }
             }
+            sanitizedColors["editorIndentGuide.background1"]?.let {
+                sanitizedColors.putIfAbsent("editorIndentGuide.background", it)
+            }
+            sanitizedColors["editorIndentGuide.activeBackground1"]?.let {
+                sanitizedColors.putIfAbsent("editorIndentGuide.activeBackground", it)
+            }
             root["colors"] = sanitizedColors
         }
 
@@ -535,7 +541,7 @@ abstract class SyncTextMateAssetsTask : DefaultTask() {
             settings.forEach { (k, v) ->
                 val key = k.toString()
                 if ((key == "foreground" || key == "background") && v is String) {
-                    normalizeColorForTm4e(v)?.let { sanitizedSettings[key] = it }
+                    normalizeColorForAndroid(v)?.let { sanitizedSettings[key] = it }
                 } else {
                     sanitizedSettings[key] = v
                 }
@@ -577,20 +583,6 @@ abstract class SyncTextMateAssetsTask : DefaultTask() {
         } else {
             val a = Math.round((aRaw.toDoubleOrNull() ?: 1.0).coerceIn(0.0, 1.0) * 255.0).toInt()
             String.format(Locale.US, "#%02X%02X%02X%02X", a, r, g, b)
-        }
-    }
-
-    private fun normalizeColorForTm4e(raw: String): String? {
-        val value = raw.trim()
-        if (!value.startsWith("#")) return null
-        val hex = value.substring(1)
-        if (!hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
-        val upper = hex.uppercase(Locale.US)
-        return when (upper.length) {
-            3 -> "#${upper[0]}${upper[0]}${upper[1]}${upper[1]}${upper[2]}${upper[2]}"
-            4 -> "#${upper[0]}${upper[0]}${upper[1]}${upper[1]}${upper[2]}${upper[2]}${upper[3]}${upper[3]}"
-            6, 8 -> "#$upper"
-            else -> null
         }
     }
 
