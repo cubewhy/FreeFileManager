@@ -212,7 +212,7 @@ fun ApkViewerScreen(
             busyMessage = installingText
             val result = ApkInstaller.install(
                 context = context,
-                apkFile = info.file,
+                apkFiles = info.apkFiles,
                 backend = selectedBackend,
                 options = effectiveOptions,
                 backendManager = backendManager
@@ -291,7 +291,7 @@ fun ApkViewerScreen(
             busyMessage = installingText
             val installResult = ApkInstaller.install(
                 context = context,
-                apkFile = info.file,
+                apkFiles = info.apkFiles,
                 backend = selectedBackend,
                 options = options,
                 backendManager = backendManager

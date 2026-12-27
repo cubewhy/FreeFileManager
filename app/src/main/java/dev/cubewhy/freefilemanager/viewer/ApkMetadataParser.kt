@@ -21,6 +21,9 @@ import java.security.MessageDigest
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import androidx.core.graphics.createBitmap
+import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 
 data class ApkSignatureInfo(
     val sha256: String,
@@ -54,6 +57,20 @@ data class ParsedApkInfo(
 )
 
 object ApkMetadataParser {
+    private const val THUMB_CACHE_DIR = "apk_thumb_cache"
+    private const val MAX_THUMBNAIL_SPLIT_BYTES = 128L * 1024L * 1024L
+
+    private data class SplitApkEntry(
+        val name: String,
+        val size: Long
+    )
+
+    private sealed interface ArchiveKind {
+        data object MonolithicApk : ArchiveKind
+        data class SplitBundle(val entries: List<SplitApkEntry>) : ArchiveKind
+        data object Invalid : ArchiveKind
+    }
+
     suspend fun parse(
         context: Context,
         node: VfsNode,
@@ -78,24 +95,31 @@ object ApkMetadataParser {
         val apkFiles: List<File>
         val baseApk: File
 
-        if (isSplitApkArchive(sourceFile)) {
-            val extractDir = File(
-                context.cacheDir,
-                "apks_extract_${System.currentTimeMillis()}"
-            ).apply { mkdirs() }
-            tempDir = extractDir
+        when (inspectArchive(sourceFile)) {
+            is ArchiveKind.SplitBundle -> {
+                val extractDir = File(
+                    context.cacheDir,
+                    "apks_extract_${System.currentTimeMillis()}"
+                ).apply { mkdirs() }
+                tempDir = extractDir
 
-            val extracted = runCatching { extractApksFromZip(sourceFile, extractDir) }.getOrNull()
-            if (extracted.isNullOrEmpty()) {
-                tempDir.deleteRecursively()
+                val extracted = runCatching { extractApksFromZip(sourceFile, extractDir) }.getOrNull()
+                if (extracted.isNullOrEmpty()) {
+                    tempDir.deleteRecursively()
+                    tempFile?.delete()
+                    return@withContext null
+                }
+                baseApk = pickBaseApk(context.packageManager, extracted)
+                apkFiles = listOf(baseApk) + extracted.filter { it != baseApk }
+            }
+            ArchiveKind.MonolithicApk -> {
+                baseApk = sourceFile
+                apkFiles = listOf(sourceFile)
+            }
+            ArchiveKind.Invalid -> {
                 tempFile?.delete()
                 return@withContext null
             }
-            baseApk = pickBaseApk(context.packageManager, extracted)
-            apkFiles = listOf(baseApk) + extracted.filter { it != baseApk }
-        } else {
-            baseApk = sourceFile
-            apkFiles = listOf(sourceFile)
         }
 
         val pm = context.packageManager
@@ -146,20 +170,85 @@ object ApkMetadataParser {
         )
     }
 
-    private fun isSplitApkArchive(file: File): Boolean {
+    private fun inspectArchive(file: File): ArchiveKind {
         return runCatching {
-            java.util.zip.ZipFile(file).use { zip ->
-                if (zip.getEntry("AndroidManifest.xml") != null) return@use false
+            ZipFile(file).use { zip ->
+                if (zip.getEntry("AndroidManifest.xml") != null) {
+                    return@use ArchiveKind.MonolithicApk
+                }
+                val apkEntries = mutableListOf<SplitApkEntry>()
                 val entries = zip.entries()
                 while (entries.hasMoreElements()) {
                     val entry = entries.nextElement()
                     if (!entry.isDirectory && entry.name.endsWith(".apk", ignoreCase = true)) {
-                        return@use true
+                        apkEntries += SplitApkEntry(name = entry.name, size = entry.size)
                     }
                 }
-                false
+                if (apkEntries.isNotEmpty()) {
+                    ArchiveKind.SplitBundle(apkEntries)
+                } else {
+                    ArchiveKind.Invalid
+                }
             }
-        }.getOrDefault(false)
+        }.getOrDefault(ArchiveKind.Invalid)
+    }
+
+    private fun isBaseApkFileName(fileName: String): Boolean {
+        val lower = fileName.lowercase(Locale.US)
+        return lower == "base.apk" ||
+            lower == "base-master.apk" ||
+            lower.endsWith("_base.apk") ||
+            lower.endsWith("_base-master.apk")
+    }
+
+    private fun isConfigSplitFileName(fileName: String): Boolean {
+        val lower = fileName.lowercase(Locale.US)
+        return lower.startsWith("config.") ||
+            lower.startsWith("split_config.") ||
+            lower.contains("-config.")
+    }
+
+    private fun splitEntryPriority(entryName: String): Int {
+        val baseName = File(entryName).name
+        return when {
+            isBaseApkFileName(baseName) -> 0
+            !isConfigSplitFileName(baseName) -> 1
+            else -> 2
+        }
+    }
+
+    private fun copyEntryToTemp(
+        zip: ZipFile,
+        entry: ZipEntry,
+        cacheDir: File
+    ): File? {
+        if (entry.size > MAX_THUMBNAIL_SPLIT_BYTES) return null
+        val dir = File(cacheDir, THUMB_CACHE_DIR).apply { mkdirs() }
+        val tempFile = File.createTempFile("apk_thumb_", ".apk", dir)
+        var succeeded = false
+        try {
+            var total = 0L
+            zip.getInputStream(entry).use { input ->
+                FileOutputStream(tempFile).use { output ->
+                    val buffer = ByteArray(8 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        if (total > MAX_THUMBNAIL_SPLIT_BYTES) return null
+                        output.write(buffer, 0, read)
+                    }
+                }
+            }
+            succeeded = true
+            return tempFile
+        } catch (_: Throwable) {
+            return null
+        } finally {
+            if (!succeeded) {
+                tempFile.delete()
+            }
+        }
     }
 
     private fun extractApksFromZip(zipFile: File, targetDir: File): List<File> {
@@ -182,10 +271,7 @@ object ApkMetadataParser {
     }
 
     private fun pickBaseApk(pm: PackageManager, apks: List<File>): File {
-        apks.firstOrNull {
-            val n = it.name.lowercase()
-            n.endsWith("_base.apk") || n.endsWith("_base-master.apk") || n == "base.apk"
-        }?.let { return it }
+        apks.firstOrNull { isBaseApkFileName(it.name) }?.let { return it }
 
         apks.firstOrNull { file ->
             val info = getPackageArchiveInfoCompat(pm, file.absolutePath, 0)
@@ -206,12 +292,19 @@ object ApkMetadataParser {
         if (!file.isFile || !file.canRead()) return null
 
         val pm = context.packageManager
-        val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.getPackageArchiveInfo(file.absolutePath, PackageManager.PackageInfoFlags.of(0L))
-        } else {
-            pm.getPackageArchiveInfo(file.absolutePath, 0)
-        } ?: return null
+        return when (val kind = inspectArchive(file)) {
+            ArchiveKind.MonolithicApk -> loadIconFromApkFile(pm, file, sizePx)
+            is ArchiveKind.SplitBundle -> loadIconFromSplitBundle(context, file, kind.entries, sizePx)
+            ArchiveKind.Invalid -> null
+        }
+    }
 
+    private fun loadIconFromApkFile(
+        pm: PackageManager,
+        file: File,
+        sizePx: Int
+    ): Bitmap? {
+        val pkgInfo = getPackageArchiveInfoCompat(pm, file.absolutePath, 0) ?: return null
         val appInfo = pkgInfo.applicationInfo?.apply {
             sourceDir = file.absolutePath
             publicSourceDir = file.absolutePath
@@ -219,6 +312,42 @@ object ApkMetadataParser {
 
         val drawable = runCatching { appInfo.loadIcon(pm) }.getOrNull() ?: return null
         return drawable.toScaledBitmapOrNull(sizePx)
+    }
+
+    private fun loadIconFromSplitBundle(
+        context: Context,
+        bundleFile: File,
+        entries: List<SplitApkEntry>,
+        sizePx: Int
+    ): Bitmap? {
+        val candidates = entries.sortedWith(
+            compareBy<SplitApkEntry>(
+                { splitEntryPriority(it.name) },
+                { -it.size }
+            )
+        )
+        val pm = context.packageManager
+        return runCatching {
+            ZipFile(bundleFile).use { zip ->
+                for (candidate in candidates) {
+                    val entry = zip.getEntry(candidate.name) ?: continue
+                    val tempApk = copyEntryToTemp(zip, entry, context.cacheDir) ?: continue
+                    try {
+                        val pkgInfo = getPackageArchiveInfoCompat(pm, tempApk.absolutePath, 0)
+                            ?: continue
+                        val appInfo = pkgInfo.applicationInfo ?: continue
+                        if (appInfo.icon == 0 && candidates.size > 1) continue
+                        appInfo.sourceDir = tempApk.absolutePath
+                        appInfo.publicSourceDir = tempApk.absolutePath
+                        val drawable = runCatching { appInfo.loadIcon(pm) }.getOrNull() ?: continue
+                        return@use drawable.toScaledBitmapOrNull(sizePx)
+                    } finally {
+                        tempApk.delete()
+                    }
+                }
+                null
+            }
+        }.getOrNull()
     }
 
     private fun Drawable.toScaledBitmapOrNull(sizePx: Int): Bitmap {
