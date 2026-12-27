@@ -1,6 +1,9 @@
 package dev.cubewhy.freefilemanager.ui.components
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -25,6 +30,7 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.BookmarkRemove
 import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
@@ -40,12 +46,15 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Text
 import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -61,16 +70,12 @@ import androidx.compose.ui.unit.sp
 import dev.cubewhy.freefilemanager.R
 import dev.cubewhy.freefilemanager.ui.state.PaneSide
 import dev.cubewhy.freefilemanager.ui.state.WorkspaceLayoutMode
+import dev.cubewhy.freefilemanager.util.ByteSizeFormatter
+import dev.cubewhy.freefilemanager.vfs.FolderSizeResult
 import dev.cubewhy.freefilemanager.vfs.VfsNode
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import androidx.compose.material.icons.filled.Close
-import dev.cubewhy.freefilemanager.util.ByteSizeFormatter
-import dev.cubewhy.freefilemanager.vfs.FolderSizeResult
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
 
 private data class TransferLabels(
     val directionIcon: ImageVector?,
@@ -105,9 +110,13 @@ private fun rememberTransferLabels(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ContextSheetContainer(
+    showLongPressHints: Boolean = true,
+    showFirstTimeLongPressHint: Boolean = false,
+    hasLongPressActions: Boolean = false,
+    onLongPressHintShown: () -> Unit = {},
     onDismiss: () -> Unit,
     header: @Composable () -> Unit,
-    content: @Composable () -> Unit
+    content: @Composable () -> Unit,
 ) {
     val density = LocalDensity.current
     val maxSheetHeight = with(density) {
@@ -130,6 +139,11 @@ private fun ContextSheetContainer(
                 .navigationBarsPadding()
         ) {
             header()
+
+            if (showFirstTimeLongPressHint && showLongPressHints && hasLongPressActions) {
+                LongPressHintBanner(onDismiss = onLongPressHintShown)
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -153,6 +167,9 @@ fun FileContextBottomSheet(
     layoutMode: WorkspaceLayoutMode = WorkspaceLayoutMode.DUAL_PANE,
     canOpenInNewTab: Boolean = false,
     folderSize: FolderSizeResult? = null,
+    showLongPressHints: Boolean = true,
+    showFirstTimeLongPressHint: Boolean = false,
+    onLongPressHintShown: () -> Unit = {},
 
     onDismiss: () -> Unit,
     onCopy: () -> Unit,
@@ -176,9 +193,14 @@ fun FileContextBottomSheet(
 ) {
     val isTabbed = layoutMode == WorkspaceLayoutMode.TABBED
     val transfer = rememberTransferLabels(pane, layoutMode)
+    val hasLongPressActions = canCreateSymlink || onDeletePermanently != null
 
     ContextSheetContainer(
         onDismiss = onDismiss,
+        showLongPressHints = showLongPressHints,
+        showFirstTimeLongPressHint = showFirstTimeLongPressHint,
+        hasLongPressActions = hasLongPressActions,
+        onLongPressHintShown = onLongPressHintShown,
         header = {
             Row(
                 modifier = Modifier
@@ -218,7 +240,7 @@ fun FileContextBottomSheet(
                     )
                 }
             }
-        }
+        },
     ) {
         if (node.isSymlink) {
             val targetDisplay = when {
@@ -361,6 +383,7 @@ fun FileContextBottomSheet(
                 icon = Icons.Default.Link,
                 trailingIcon = if (canCreateSymlinkToOpposite) transfer.directionIcon else null,
                 label = stringResource(R.string.action_create_symlink),
+                showLongPressDot = showLongPressHints,
                 onClick = if (canCreateSymlinkToOpposite) onCreateSymlink else onCreateSymlinkCustom,
                 onLongClick = onCreateSymlinkCustom
             )
@@ -388,6 +411,7 @@ fun FileContextBottomSheet(
             icon = Icons.Default.Delete,
             label = stringResource(R.string.action_delete),
             tint = MaterialTheme.colorScheme.error,
+            showLongPressDot = showLongPressHints,
             onClick = onDelete,
             onLongClick = onDeletePermanently
         )
@@ -399,6 +423,9 @@ fun MultiFileContextBottomSheet(
     pane: PaneSide,
     nodes: List<VfsNode>,
     layoutMode: WorkspaceLayoutMode = WorkspaceLayoutMode.DUAL_PANE,
+    showLongPressHints: Boolean = true,
+    showFirstTimeLongPressHint: Boolean = false,
+    onLongPressHintShown: () -> Unit = {},
     onDismiss: () -> Unit,
     onCopy: () -> Unit,
     onMove: () -> Unit,
@@ -417,8 +444,14 @@ fun MultiFileContextBottomSheet(
         .filterNot { it.isDirectory || it.isBrokenSymlink }
         .sumOf { it.size.coerceAtLeast(0L) }
 
+    val hasLongPressActions = onDeletePermanently != null
+
     ContextSheetContainer(
         onDismiss = onDismiss,
+        showLongPressHints = showLongPressHints,
+        showFirstTimeLongPressHint = showFirstTimeLongPressHint,
+        hasLongPressActions = hasLongPressActions,
+        onLongPressHintShown = onLongPressHintShown,
         header = {
             Row(
                 modifier = Modifier
@@ -505,6 +538,7 @@ fun MultiFileContextBottomSheet(
             icon = Icons.Default.Delete,
             label = stringResource(R.string.action_delete),
             tint = MaterialTheme.colorScheme.error,
+            showLongPressDot = showLongPressHints,
             onClick = onDelete,
             onLongClick = onDeletePermanently
         )
@@ -565,11 +599,48 @@ private fun MetadataRow(
 }
 
 @Composable
+private fun LongPressHintBanner(
+    onDismiss: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .background(MaterialTheme.colorScheme.primary, CircleShape)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.msg_long_press_hint_banner),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_got_it))
+            }
+        }
+    }
+}
+
+@Composable
 private fun SheetActionItem(
     icon: ImageVector,
     label: String,
     trailingIcon: ImageVector? = null,
     tint: Color = MaterialTheme.colorScheme.onSurface,
+    showLongPressDot: Boolean = false,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null
 ) {
@@ -602,6 +673,14 @@ private fun SheetActionItem(
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.weight(1f)
         )
+        if (onLongClick != null && showLongPressDot) {
+            Box(
+                modifier = Modifier
+                    .padding(end = if (trailingIcon != null) 8.dp else 0.dp)
+                    .size(6.dp)
+                    .background(MaterialTheme.colorScheme.primary, CircleShape)
+            )
+        }
         if (trailingIcon != null) {
             Icon(
                 imageVector = trailingIcon,

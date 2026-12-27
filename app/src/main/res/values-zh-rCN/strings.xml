@@ -703,4 +703,8 @@
     <string name="msg_folder_size_failed">计算文件夹大小失败</string>
     <string name="settings_remember_last_paths_title">记住上次的面板和路径</string>
     <string name="settings_remember_last_paths_desc">启动时恢复上次激活的面板、打开的标签页和目录路径，而不是打开主页目录。</string>
+    <string name="settings_long_press_hints_title">显示长按圆点角标</string>
+    <string name="settings_long_press_hints_desc">在支持长按操作的菜单项旁显示小圆点提示。</string>
+    <string name="msg_long_press_hint_banner">带圆点的菜单项支持长按触发更多操作。</string>
+    <string name="action_got_it">知道了</string>
 </resources>

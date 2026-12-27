@@ -276,7 +276,9 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 lastQuickSheetTab = prefs.quickSheetTab,
                 sortMode = prefs.sortMode,
                 showHidden = prefs.showHidden,
-                rememberLastPaths = rememberLastPaths
+                rememberLastPaths = rememberLastPaths,
+                showLongPressHints = prefs.showLongPressHints,
+                longPressHintShown = prefs.longPressHintShown
             )
         )
         uiState = _uiState.asStateFlow()
@@ -557,6 +559,17 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         } else {
             prefs.clearLastWorkspace()
         }
+    }
+
+    fun setShowLongPressHints(enabled: Boolean) {
+        prefs.showLongPressHints = enabled
+        _uiState.update { it.copy(showLongPressHints = enabled) }
+    }
+
+    fun markLongPressHintShown() {
+        if (prefs.longPressHintShown) return
+        prefs.longPressHintShown = true
+        _uiState.update { it.copy(longPressHintShown = true) }
     }
 
     private fun persistWorkspaceStateIfEnabled() {

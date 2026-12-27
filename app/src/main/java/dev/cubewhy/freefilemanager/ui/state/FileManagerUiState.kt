@@ -152,6 +152,8 @@ data class FileManagerUiState(
     val showHidden: Boolean = false,
     val folderSizes: Map<VfsUri, FolderSizeResult> = emptyMap(),
     val rememberLastPaths: Boolean = false,
+    val showLongPressHints: Boolean = true,
+    val longPressHintShown: Boolean = false,
     val isMultiSelectMode: Boolean = false,
     val isFilterVisible: Boolean = false,
     val filterQuery: String = "",

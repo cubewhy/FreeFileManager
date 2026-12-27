@@ -56,6 +56,14 @@ internal class FileManagerPrefs(context: Context) {
         get() = settings.getBoolean(KEY_AUTO_CHECK_UPDATES, true)
         set(value) = settings.edit { putBoolean(KEY_AUTO_CHECK_UPDATES, value) }
 
+    var showLongPressHints: Boolean
+        get() = settings.getBoolean(KEY_SHOW_LONG_PRESS_HINTS, true)
+        set(value) = settings.edit { putBoolean(KEY_SHOW_LONG_PRESS_HINTS, value) }
+
+    var longPressHintShown: Boolean
+        get() = settings.getBoolean(KEY_LONG_PRESS_HINT_SHOWN, false)
+        set(value) = settings.edit { putBoolean(KEY_LONG_PRESS_HINT_SHOWN, value) }
+
     var ignoredUpdateTag: String?
         get() = settings.getString(KEY_IGNORED_UPDATE_TAG, null)
         set(value) = settings.edit { putString(KEY_IGNORED_UPDATE_TAG, value) }
@@ -290,5 +298,7 @@ internal class FileManagerPrefs(context: Context) {
         private const val KEY_LAST_ACTIVE_PANE = "last_active_pane"
         private const val KEY_LAST_TAB_URIS = "last_tab_uris_v1"
         private const val KEY_LAST_ACTIVE_TAB_INDEX = "last_active_tab_index"
+        private const val KEY_SHOW_LONG_PRESS_HINTS = "show_long_press_hints"
+        private const val KEY_LONG_PRESS_HINT_SHOWN = "long_press_hint_shown"
     }
 }

@@ -151,6 +151,7 @@ fun SettingsScreen(
     knownSshHosts: List<KnownSshHost>,
     layoutMode: WorkspaceLayoutMode,
     rememberLastPaths: Boolean,
+    showLongPressHints: Boolean = true,
     trashEnabled: Boolean,
     editorThemeSettings: EditorThemeSettings,
 
@@ -171,6 +172,7 @@ fun SettingsScreen(
     onSelectBackButtonBehavior: (BackButtonBehavior) -> Unit,
     onSelectLayoutMode: (WorkspaceLayoutMode) -> Unit,
     onToggleRememberLastPaths: (Boolean) -> Unit,
+    onToggleShowLongPressHints: (Boolean) -> Unit = {},
     onSetEditorThemeMode: (EditorThemeMode) -> Unit,
     onSetEditorLightTheme: (String) -> Unit,
     onSetEditorDarkTheme: (String) -> Unit,
@@ -201,6 +203,7 @@ fun SettingsScreen(
         leftHomeUri = leftHomeUri,
         rightHomeUri = rightHomeUri,
         calculateChecksumRemotely = calculateChecksumRemotely,
+        showLongPressHints = showLongPressHints,
         autoCheckUpdates = autoCheckUpdates,
         isCheckingUpdate = isCheckingUpdate,
         autoBackupOnSave = autoBackupOnSave,
@@ -219,6 +222,7 @@ fun SettingsScreen(
         onSelectMode = onSelectMode,
         onSelectLayoutMode = onSelectLayoutMode,
         onToggleRememberLastPaths = onToggleRememberLastPaths,
+        onToggleShowLongPressHints = onToggleShowLongPressHints,
         onOpenSuPathDialog = { showSuPathDialog = true },
         onPickHomePane = { pickingHomeForPane = it },
         onSelectBackButtonBehavior = onSelectBackButtonBehavior,
@@ -344,12 +348,14 @@ private fun buildSettingsSections(
     knownSshHostsCount: Int,
     layoutMode: WorkspaceLayoutMode,
     rememberLastPaths: Boolean,
+    showLongPressHints: Boolean,
     trashEnabled: Boolean,
     editorThemeSettings: EditorThemeSettings,
 
     onSelectMode: (BackendMode) -> Unit,
     onSelectLayoutMode: (WorkspaceLayoutMode) -> Unit,
     onToggleRememberLastPaths: (Boolean) -> Unit,
+    onToggleShowLongPressHints: (Boolean) -> Unit,
     onOpenSuPathDialog: () -> Unit,
     onPickHomePane: (PaneSide) -> Unit,
     onSelectBackButtonBehavior: (BackButtonBehavior) -> Unit,
@@ -383,6 +389,8 @@ private fun buildSettingsSections(
     val rightHomePath = rightHomeUri.displayPath()
     val rememberLastPathsTitle = stringResource(R.string.settings_remember_last_paths_title)
     val rememberLastPathsDesc = stringResource(R.string.settings_remember_last_paths_desc)
+    val longPressHintsTitle = stringResource(R.string.settings_long_press_hints_title)
+    val longPressHintsDesc = stringResource(R.string.settings_long_press_hints_desc)
 
     val navSectionTitle = stringResource(R.string.settings_navigation_section)
     val backBehaviorLabel = stringResource(R.string.settings_back_behavior_label)
@@ -577,6 +585,20 @@ private fun buildSettingsSections(
                             options = BackButtonBehavior.entries,
                             valueLabel = { backBehaviorTitle(it) },
                             onSelect = onSelectBackButtonBehavior
+                        )
+                    }
+                ),
+                SettingItemSpec(
+                    id = "long_press_hints",
+                    title = longPressHintsTitle,
+                    subtitle = longPressHintsDesc,
+                    keywords = listOf("long", "press", "hint", "dot", "badge", "menu"),
+                    content = {
+                        SettingsSwitchRow(
+                            title = longPressHintsTitle,
+                            description = longPressHintsDesc,
+                            checked = showLongPressHints,
+                            onCheckedChange = onToggleShowLongPressHints
                         )
                     }
                 )

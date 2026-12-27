@@ -703,4 +703,8 @@
     <string name="msg_folder_size_failed">Failed to calculate folder size</string>
     <string name="settings_remember_last_paths_title">Remember last panes &amp; paths</string>
     <string name="settings_remember_last_paths_desc">Restore the last active pane, open tabs, and folder paths on launch instead of opening home directories.</string>
+    <string name="settings_long_press_hints_title">Show long-press dot badges</string>
+    <string name="settings_long_press_hints_desc">Display a small dot indicator on menu items that support long-press actions.</string>
+    <string name="msg_long_press_hint_banner">Items with a dot support long-press for additional actions.</string>
+    <string name="action_got_it">Got it</string>
 </resources>
