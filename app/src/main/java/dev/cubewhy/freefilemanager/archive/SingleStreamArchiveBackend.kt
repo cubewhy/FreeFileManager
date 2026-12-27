@@ -116,7 +116,7 @@ class SingleStreamArchiveBackend(
         return try {
             wrapInput(buffered)
         } catch (t: Throwable) {
-            runCatching { buffered.close() }
+            try { buffered.close() } catch (_: Throwable) {}
             throw t
         }
     }

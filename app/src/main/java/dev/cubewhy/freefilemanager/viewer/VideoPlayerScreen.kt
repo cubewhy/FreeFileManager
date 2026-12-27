@@ -72,6 +72,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -79,6 +80,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -284,35 +286,35 @@ fun VideoPlayerScreen(
 
     fun releaseSession(target: PreparedVideoSession?) {
         if (target == null) return
-        runCatching {
+        try {
             if (target.player.isPlaying) {
                 target.player.stop()
             }
             target.player.release()
-        }
+        } catch (_: Throwable) {}
         target.tempFile?.delete()
     }
 
     fun applyPlaybackSpeed(player: MediaPlayer, speed: Float) {
         val wasPlaying = player.isPlaying
-        runCatching {
+        try {
             player.playbackParams = player.playbackParams.setSpeed(speed)
             if (!wasPlaying && player.isPlaying) {
                 player.pause()
             }
-        }
+        } catch (_: Throwable) {}
     }
 
     fun seekToTarget(targetMs: Int) {
         val active = session ?: return
         val clamped = targetMs.coerceIn(0, active.durationMs.coerceAtLeast(0))
-        runCatching {
+        try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 active.player.seekTo(clamped.toLong(), MediaPlayer.SEEK_CLOSEST)
             } else {
                 active.player.seekTo(clamped)
             }
-        }
+        } catch (_: Throwable) {}
         positionMs = clamped
     }
 
@@ -327,7 +329,7 @@ fun VideoPlayerScreen(
         if (positionMs >= active.durationMs - 200 && active.durationMs > 0) {
             seekToTarget(0)
         }
-        runCatching { active.player.start() }
+        try { active.player.start() } catch (_: Throwable) {}
         applyPlaybackSpeed(
             active.player,
             if (isSpeedBoostActive) boostSpeedFor(selectedSpeed) else selectedSpeed
@@ -337,12 +339,12 @@ fun VideoPlayerScreen(
 
     fun pausePlayback() {
         val active = session ?: return
-        runCatching {
+        try {
             if (active.player.isPlaying) {
                 active.player.pause()
             }
             positionMs = active.player.currentPosition
-        }
+        } catch (_: Throwable) {}
         isPlaying = false
     }
 
@@ -440,7 +442,7 @@ fun VideoPlayerScreen(
         if (!supportsPip || activity == null) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val params = buildPipParams(autoEnter = true) ?: return
-            runCatching { activity.enterPictureInPictureMode(params) }
+            try { activity.enterPictureInPictureMode(params) } catch (_: Throwable) {}
         }
     }
 
@@ -480,13 +482,13 @@ fun VideoPlayerScreen(
                 activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && activity != null) {
-                runCatching {
+                try {
                     activity.setPictureInPictureParams(
                         PictureInPictureParams.Builder()
                             .setAutoEnterEnabled(false)
                             .build()
                     )
-                }
+                } catch (_: Throwable) {}
             }
         }
     }
@@ -528,15 +530,15 @@ fun VideoPlayerScreen(
             addAction(ACTION_PIP_REWIND)
             addAction(ACTION_PIP_FORWARD)
         }
-        runCatching {
+        try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 appContext.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
             } else {
                 appContext.registerReceiver(receiver, filter)
             }
-        }
+        } catch (_: Throwable) {}
         onDispose {
-            runCatching { appContext.unregisterReceiver(receiver) }
+            try { appContext.unregisterReceiver(receiver) } catch (_: Throwable) {}
         }
     }
 
@@ -555,7 +557,7 @@ fun VideoPlayerScreen(
         ) {
             val params = buildPipParams(autoEnter = isPlaying)
             if (params != null) {
-                runCatching { activity.setPictureInPictureParams(params) }
+                try { activity.setPictureInPictureParams(params) } catch (_: Throwable) {}
             }
         }
     }
@@ -614,7 +616,7 @@ fun VideoPlayerScreen(
             videoHeight = s.videoHeight
             durationMs = s.durationMs
             surfaceHolder?.let { holder ->
-                runCatching { s.player.setDisplay(holder) }
+                try { s.player.setDisplay(holder) } catch (_: Throwable) {}
             }
             session = s
             s.player.start()
@@ -641,7 +643,7 @@ fun VideoPlayerScreen(
     LaunchedEffect(session, surfaceHolder) {
         val active = session ?: return@LaunchedEffect
         val holder = surfaceHolder ?: return@LaunchedEffect
-        runCatching { active.player.setDisplay(holder) }
+        try { active.player.setDisplay(holder) } catch (_: Throwable) {}
     }
 
     // Poll playback position
@@ -649,7 +651,7 @@ fun VideoPlayerScreen(
         val player = session?.player ?: return@LaunchedEffect
         while (isPlaying) {
             if (!isSeekingSlider && !isDragSeeking) {
-                runCatching { positionMs = player.currentPosition }
+                try { positionMs = player.currentPosition } catch (_: Throwable) {}
             }
             delay(200L.milliseconds)
         }
@@ -738,7 +740,7 @@ fun VideoPlayerScreen(
                             if (surfaceHolder === holder) {
                                 surfaceHolder = null
                             }
-                            runCatching { latestSession?.player?.setDisplay(null) }
+                            try { latestSession?.player?.setDisplay(null) } catch (_: Throwable) {}
                         }
                     })
                 }
@@ -1250,10 +1252,20 @@ fun VideoPlayerScreen(
                                 color = Color.White,
                                 style = MaterialTheme.typography.labelSmall
                             )
+                            val safeDurationFloat = safeDuration.toFloat()
+                            val sliderState = key(safeDuration) {
+                                rememberSliderState(
+                                    value = displayedPosition.toFloat().coerceIn(0f, safeDurationFloat),
+                                    trackRange = 0f..safeDurationFloat
+                                )
+                            }
+                            LaunchedEffect(displayedPosition, isSeekingSlider, sliderState) {
+                                if (!isSeekingSlider && !sliderState.isDragging) {
+                                    sliderState.value = displayedPosition.toFloat().coerceIn(0f, safeDurationFloat)
+                                }
+                            }
                             Slider(
-                                value = displayedPosition.toFloat()
-                                    .coerceIn(0f, safeDuration.toFloat()),
-                                valueRange = 0f..safeDuration.toFloat(),
+                                state = sliderState,
                                 onValueChange = { value ->
                                     val prevSec = displayedPosition / 1000
                                     val nextSec = value.toInt() / 1000
@@ -1262,6 +1274,7 @@ fun VideoPlayerScreen(
                                     } else if (nextSec != prevSec) {
                                         haptic.performTickHapticFeedback(frequent = true)
                                     }
+                                    sliderState.value = value
                                     isSeekingSlider = true
                                     sliderDraft = value
                                 },
@@ -1542,7 +1555,7 @@ private fun extractSeekPreviewFrame(file: File, positionMs: Long): Bitmap? {
     } catch (_: Throwable) {
         null
     } finally {
-        runCatching { retriever.release() }
+        try { retriever.release() } catch (_: Throwable) {}
     }
 }
 
@@ -1582,7 +1595,7 @@ object VideoPlayerOpener : ViewerOpener {
         } catch (_: Throwable) {
             null
         } finally {
-            runCatching { retriever.release() }
+            try { retriever.release() } catch (_: Throwable) {}
         }
     }
 

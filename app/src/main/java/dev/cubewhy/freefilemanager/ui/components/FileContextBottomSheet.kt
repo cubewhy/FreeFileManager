@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -40,7 +41,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,7 +65,6 @@ import dev.cubewhy.freefilemanager.vfs.VfsNode
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.Close
 import dev.cubewhy.freefilemanager.util.ByteSizeFormatter
 import dev.cubewhy.freefilemanager.vfs.FolderSizeResult
@@ -112,7 +113,10 @@ private fun ContextSheetContainer(
     val maxSheetHeight = with(density) {
         (LocalWindowInfo.current.containerSize.height * 0.80f).toDp()
     }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+    )
     val scrollState = rememberScrollState()
 
     ModalBottomSheet(
@@ -486,7 +490,7 @@ fun MultiFileContextBottomSheet(
             }
             if (onCompareDiff != null) {
                 SheetActionItem(
-                    icon = Icons.Default.CompareArrows,
+                    icon = Icons.AutoMirrored.Filled.CompareArrows,
                     label = stringResource(R.string.action_compare_diff),
                     onClick = onCompareDiff
                 )

@@ -53,8 +53,7 @@ object UpdateChecker {
                     if (!response.isSuccessful) {
                         throw IOException("HTTP ${response.code}")
                     }
-                    val raw = response.body?.string()
-                        ?: throw IOException("Empty response body")
+                    val raw = response.body.string()
                     parseRelease(JSONObject(raw))
                 }
             }.fold(

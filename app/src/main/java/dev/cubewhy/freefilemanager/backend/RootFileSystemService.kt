@@ -67,7 +67,7 @@ class RootFileSystemService : RootService() {
                         }
                     }
                 } catch (_: Throwable) {
-                    runCatching { writeEnd.close() }
+                    try { writeEnd.close() } catch (_: Throwable) {}
                 }
             }
             return readEnd
@@ -326,7 +326,7 @@ class RootFileSystemService : RootService() {
         when {
             OsConstants.S_ISLNK(st.st_mode) -> {
                 val target = Os.readlink(srcPath)
-                runCatching { Os.remove(dstPath) }
+                try { Os.remove(dstPath) } catch (_: Throwable) {}
                 Os.symlink(target, dstPath)
             }
             OsConstants.S_ISDIR(st.st_mode) -> {
@@ -340,7 +340,7 @@ class RootFileSystemService : RootService() {
                 for (child in children) {
                     copyRecursively(srcPrefix + child, dstPrefix + child)
                 }
-                runCatching { Os.chmod(dstPath, permBits) }
+                try { Os.chmod(dstPath, permBits) } catch (_: Throwable) {}
             }
             else -> {
                 FileInputStream(srcPath).use { input ->
@@ -348,7 +348,7 @@ class RootFileSystemService : RootService() {
                         input.copyTo(output, bufferSize = 64 * 1024)
                     }
                 }
-                runCatching { Os.chmod(dstPath, permBits) }
+                try { Os.chmod(dstPath, permBits) } catch (_: Throwable) {}
             }
         }
     }
@@ -465,11 +465,11 @@ class RootFileSystemService : RootService() {
                     }
                 }
             }
-            runCatching { callback.onComplete(scanned, null) }
+            try { callback.onComplete(scanned, null) } catch (_: Throwable) {}
         } catch (_: RemoteException) {
             cancelled.set(true)
         } catch (t: Throwable) {
-            runCatching { callback.onComplete(scanned, t.message ?: t.javaClass.simpleName) }
+            try { callback.onComplete(scanned, t.message ?: t.javaClass.simpleName) } catch (_: Throwable) {}
         }
     }
 

@@ -113,7 +113,7 @@ object ShareImportHandler {
         var displayName: String? = null
         var size = -1L
 
-        runCatching {
+        try {
             resolver.query(
                 uri,
                 arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
@@ -128,7 +128,7 @@ object ShareImportHandler {
                     if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) size = cursor.getLong(sizeIdx)
                 }
             }
-        }
+        } catch (_: Throwable) {}
 
         if (displayName.isNullOrBlank()) {
             displayName = uri.lastPathSegment?.substringAfterLast('/')
@@ -139,7 +139,7 @@ object ShareImportHandler {
             val suffix = if (!ext.isNullOrBlank()) ".$ext" else ""
             displayName = "shared_${System.currentTimeMillis()}$suffix"
         }
-        return displayName!! to size
+        return displayName to size
     }
 
     private fun sanitizeFileName(raw: String): String {

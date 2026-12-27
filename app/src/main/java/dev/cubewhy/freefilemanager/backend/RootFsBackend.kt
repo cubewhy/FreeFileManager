@@ -99,7 +99,7 @@ class RootFsBackend(
                 false
             }
         } finally {
-            runCatching { process.destroy() }
+            try { process.destroy() } catch (_: Throwable) {}
         }
     }.getOrDefault(false)
 
@@ -108,7 +108,7 @@ class RootFsBackend(
         evictNonRootShell()
         val shell = Shell.getShell()
         if (!shell.isRoot) {
-            runCatching { shell.close() }
+            try { shell.close() } catch (_: Throwable) {}
             return@withContext false
         }
         runCatching { requireSession() }.isSuccess
@@ -119,7 +119,7 @@ class RootFsBackend(
         evictNonRootShell()
         val shell = Shell.getShell()
         if (!shell.isRoot) {
-            runCatching { shell.close() }
+            try { shell.close() } catch (_: Throwable) {}
             throw IOException("Root access not available or not granted")
         }
         return shell
@@ -128,7 +128,7 @@ class RootFsBackend(
     private fun evictNonRootShell() {
         Shell.getCachedShell()?.let { cached ->
             if (!cached.isRoot) {
-                runCatching { cached.close() }
+                try { cached.close() } catch (_: Throwable) {}
             }
         }
     }
@@ -188,7 +188,7 @@ class RootFsBackend(
             val fsManager = FileSystemManager.getRemote(service.fileSystemService)
             RootSession(rawBinder, service, fsManager, conn)
         } catch (t: Throwable) {
-            mainHandler.post { runCatching { RootService.unbind(conn) } }
+            mainHandler.post { try { RootService.unbind(conn) } catch (_: Throwable) {} }
             throw t as? IOException ?: IOException("Failed to bind RootFileSystemService", t)
         }
     }
@@ -197,7 +197,7 @@ class RootFsBackend(
         if (session === target) {
             session = null
         }
-        mainHandler.post { runCatching { RootService.unbind(target.connection) } }
+        mainHandler.post { try { RootService.unbind(target.connection) } catch (_: Throwable) {} }
     }
 
     private suspend inline fun <T> withSession(block: (RootSession) -> T): T {
@@ -219,9 +219,9 @@ class RootFsBackend(
         val current = session
         session = null
         if (current != null) {
-            mainHandler.post { runCatching { RootService.unbind(current.connection) } }
+            mainHandler.post { try { RootService.unbind(current.connection) } catch (_: Throwable) {} }
         }
-        runCatching { Shell.getCachedShell()?.close() }
+        try { Shell.getCachedShell()?.close() } catch (_: Throwable) {}
     }
 
     override suspend fun list(path: String): List<FsEntry> = withContext(Dispatchers.IO) {
@@ -397,11 +397,11 @@ class RootFsBackend(
 
         if (request.nameQuery.isNotEmpty() && request.nameMatchMode == NameMatchMode.REGEX) {
             val opts = if (request.nameMatchCase) emptySet() else setOf(RegexOption.IGNORE_CASE)
-            Regex(request.nameQuery, opts)
+            Regex(request.nameQuery, opts).let {}
         }
         if (request.contentQuery.isNotEmpty() && request.contentUseRegex) {
             val opts = if (request.contentMatchCase) emptySet() else setOf(RegexOption.IGNORE_CASE)
-            Regex(request.contentQuery, opts)
+            Regex(request.contentQuery, opts).let {}
         }
 
         val current = requireSession()
@@ -518,7 +518,7 @@ class RootFsBackend(
         } finally {
             eventChannel.close()
             if (!finishedNormally) {
-                runCatching { cancellation?.cancel() }
+                try { cancellation?.cancel() } catch (_: Throwable) {}
             }
         }
     }.flowOn(Dispatchers.IO)
@@ -622,7 +622,7 @@ class RootFsBackend(
                 } else {
                     builder.setFlags(Shell.FLAG_MOUNT_MASTER)
                 }
-                runCatching { Shell.setDefaultBuilder(builder) }
+                try { Shell.setDefaultBuilder(builder) } catch (_: Throwable) {}
                 configuredSuPath = customSuPath
             }
         }

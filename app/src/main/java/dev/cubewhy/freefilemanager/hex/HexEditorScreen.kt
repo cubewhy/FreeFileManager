@@ -501,7 +501,7 @@ fun HexEditorScreen(
         } else if (dialogState == HexDialogState.None) {
             imm?.hideSoftInputFromWindow(bridge.windowToken, 0)
             bridge.clearFocus()
-            runCatching { rootFocusRequester.requestFocus() }
+            try { rootFocusRequester.requestFocus() } catch (_: Throwable) {}
         } else {
             bridge.clearFocus()
         }
@@ -528,7 +528,7 @@ fun HexEditorScreen(
     }
 
     LaunchedEffect(isLoading) {
-        if (!isLoading) runCatching { rootFocusRequester.requestFocus() }
+        if (!isLoading) try { rootFocusRequester.requestFocus() } catch (_: Throwable) {}
     }
 
     DisposableEffect(node.uri) {

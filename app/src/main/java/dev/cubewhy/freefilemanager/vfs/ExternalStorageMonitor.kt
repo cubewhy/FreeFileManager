@@ -132,7 +132,7 @@ class ExternalStorageMonitor(context: Context) {
         api30CallbackHandle = null
 
         mediaReceiver?.let { receiver ->
-            runCatching { appContext.unregisterReceiver(receiver) }
+            try { appContext.unregisterReceiver(receiver) } catch (_: Throwable) {}
         }
         mediaReceiver = null
     }
@@ -218,7 +218,7 @@ class ExternalStorageMonitor(context: Context) {
 
         fun unregister(storageManager: StorageManager, handle: Any) {
             val callback = handle as? StorageManager.StorageVolumeCallback ?: return
-            runCatching { storageManager.unregisterStorageVolumeCallback(callback) }
+            try { storageManager.unregisterStorageVolumeCallback(callback) } catch (_: Throwable) {}
         }
     }
 

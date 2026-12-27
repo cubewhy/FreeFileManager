@@ -85,7 +85,7 @@ object SmbShareEnumerator {
             } catch (t: Throwable) {
                 lastError = t
             } finally {
-                runCatching { client.close() }
+                try { client.close() } catch (_: Throwable) {}
             }
         }
 

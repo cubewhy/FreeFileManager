@@ -116,7 +116,7 @@ internal class ParallelZstdOutputStream(
             cancelled.set(true)
             pendingChunks.clear()
             executor.shutdownNow()
-            runCatching { delegate.close() }
+            try { delegate.close() } catch (_: Throwable) {}
         }
     }
 

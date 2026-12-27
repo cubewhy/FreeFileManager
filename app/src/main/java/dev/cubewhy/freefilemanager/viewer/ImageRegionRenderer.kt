@@ -200,7 +200,7 @@ class ImageRegionRenderer(
 
     override fun close() {
         synchronized(lock) {
-            runCatching { regionDecoder?.recycle() }
+            try { regionDecoder?.recycle() } catch (_: Throwable) {}
             regionDecoder = null
         }
     }

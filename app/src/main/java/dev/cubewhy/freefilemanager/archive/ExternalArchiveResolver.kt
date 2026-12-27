@@ -24,7 +24,7 @@ object ExternalArchiveResolver {
     fun cleanupStaleCache(cacheDir: File) {
         val dir = File(cacheDir, CACHE_DIR_NAME)
         if (dir.exists()) {
-            runCatching { dir.deleteRecursively() }
+            try { dir.deleteRecursively() } catch (_: Throwable) {}
         }
     }
 

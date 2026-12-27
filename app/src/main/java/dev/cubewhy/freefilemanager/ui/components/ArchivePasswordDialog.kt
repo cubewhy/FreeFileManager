@@ -2,8 +2,9 @@ package dev.cubewhy.freefilemanager.ui.components
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -11,13 +12,14 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -25,8 +27,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import dev.cubewhy.freefilemanager.R
 import dev.cubewhy.freefilemanager.archive.ArchivePasswordPrompt
@@ -38,7 +39,7 @@ fun ArchivePasswordDialog(
     onCancel: () -> Unit
 ) {
     val focusRequester = remember { FocusRequester() }
-    var password by remember(prompt) { mutableStateOf("") }
+    val passwordState = key(prompt) { rememberTextFieldState() }
     var passwordVisible by remember { mutableStateOf(false) }
 
     LaunchedEffect(prompt) {
@@ -60,11 +61,9 @@ fun ArchivePasswordDialog(
             }
         },
         text = {
-            OutlinedTextField(
-                value = password,
-                onValueChange = { password = it },
+            OutlinedSecureTextField(
+                state = passwordState,
                 label = { Text(stringResource(R.string.dialog_archive_password_label)) },
-                singleLine = true,
                 isError = prompt.wrongPassword,
                 supportingText = {
                     Text(
@@ -77,10 +76,10 @@ fun ArchivePasswordDialog(
                         )
                     )
                 },
-                visualTransformation = if (passwordVisible) {
-                    VisualTransformation.None
+                textObfuscationMode = if (passwordVisible) {
+                    TextObfuscationMode.Visible
                 } else {
-                    PasswordVisualTransformation()
+                    TextObfuscationMode.Hidden
                 },
                 trailingIcon = {
                     IconButton(onClick = { passwordVisible = !passwordVisible }) {
@@ -94,12 +93,15 @@ fun ArchivePasswordDialog(
                         )
                     }
                 },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(
-                    onDone = {
-                        if (password.isNotEmpty()) onSubmit(password)
-                    }
+                keyboardOptions = KeyboardOptions(
+                    autoCorrectEnabled = false,
+                    keyboardType = KeyboardType.Password,
+                    imeAction = ImeAction.Done
                 ),
+                onKeyboardAction = {
+                    val value = passwordState.text.toString()
+                    if (value.isNotEmpty()) onSubmit(value)
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(focusRequester)
@@ -107,8 +109,8 @@ fun ArchivePasswordDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onSubmit(password) },
-                enabled = password.isNotEmpty()
+                onClick = { onSubmit(passwordState.text.toString()) },
+                enabled = passwordState.text.isNotEmpty()
             ) {
                 Text(stringResource(R.string.action_confirm))
             }

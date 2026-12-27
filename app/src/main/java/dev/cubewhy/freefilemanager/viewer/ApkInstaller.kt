@@ -202,11 +202,11 @@ object ApkInstaller {
 
             resultDeferred.await()
         } catch (t: Throwable) {
-            runCatching { session?.abandon() }
-            runCatching { session?.close() }
+            try { session?.abandon() } catch (_: Throwable) {}
+            try { session?.close() } catch (_: Throwable) {}
             ApkInstallResult.Error(t.message ?: "PackageInstaller error")
         } finally {
-            runCatching { appCtx.unregisterReceiver(receiver) }
+            try { appCtx.unregisterReceiver(receiver) } catch (_: Throwable) {}
         }
     }
 
@@ -277,7 +277,7 @@ object ApkInstaller {
         } catch (t: Throwable) {
             ApkInstallResult.Error(t.message ?: "Uninstall error")
         } finally {
-            runCatching { appCtx.unregisterReceiver(receiver) }
+            try { appCtx.unregisterReceiver(receiver) } catch (_: Throwable) {}
         }
     }
 
@@ -317,7 +317,7 @@ object ApkInstaller {
                 val writeCmd = "cmd package install-write -S ${file.length()} $sessionId $splitName -"
                 val (writeExit, writeOut) = execSuWithStdin(writeCmd, file)
                 if (writeExit != 0 || !writeOut.contains("Success", ignoreCase = true)) {
-                    runCatching { execSu("cmd package install-abandon $sessionId") }
+                    try { execSu("cmd package install-abandon $sessionId") } catch (_: Throwable) {}
                     return@withContext classifyFailure(
                         writeOut.ifEmpty { "Root install-write failed for $splitName (exit=$writeExit)" }
                     )
@@ -327,7 +327,7 @@ object ApkInstaller {
             val (commitExit, commitOut) = execSu("cmd package install-commit $sessionId")
             parseShellInstallResult(commitExit, commitOut)
         } catch (t: Throwable) {
-            sessionId?.let { id -> runCatching { execSu("cmd package install-abandon $id") } }
+            sessionId?.let { id -> try { execSu("cmd package install-abandon $id") } catch (_: Throwable) {} }
             ApkInstallResult.Error(t.message ?: "Root install failed")
         }
     }
@@ -390,7 +390,7 @@ object ApkInstaller {
             } catch (t: Throwable) {
                 ApkInstallResult.Error(t.message ?: "Shizuku install failed")
             } finally {
-                runCatching { pfd.close() }
+                try { pfd.close() } catch (_: Throwable) {}
             }
         }
 
@@ -409,7 +409,7 @@ object ApkInstaller {
         } catch (t: Throwable) {
             ApkInstallResult.Error(t.message ?: "Shizuku split install failed")
         } finally {
-            pfds.forEach { runCatching { it.close() } }
+            pfds.forEach { try { it.close() } catch (_: Throwable) {} }
         }
     }
 

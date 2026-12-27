@@ -226,7 +226,7 @@ fun TextEditorScreen(
             editor.searcher.stopSearch()
             return
         }
-        runCatching {
+        try {
             val effectiveRegex = useRegex || wholeWord
             val effectiveQuery = when {
                 wholeWord && useRegex -> "(?<!\\w)(?:$query)(?!\\w)"
@@ -235,7 +235,7 @@ fun TextEditorScreen(
             }
             val options = EditorSearcher.SearchOptions(!matchCase, effectiveRegex)
             editor.searcher.search(effectiveQuery, options)
-        }
+        } catch (_: Throwable) {}
     }
 
     val density = LocalDensity.current
@@ -967,10 +967,10 @@ fun TextEditorScreen(
                                 editorRef?.searcher?.gotoNext()
                             },
                             onReplaceOne = {
-                                runCatching { editorRef?.searcher?.replaceCurrentMatch(replaceQuery) }
+                                try { editorRef?.searcher?.replaceCurrentMatch(replaceQuery) } catch (_: Throwable) {}
                             },
                             onReplaceAll = {
-                                runCatching { editorRef?.searcher?.replaceAll(replaceQuery) }
+                                try { editorRef?.searcher?.replaceAll(replaceQuery) } catch (_: Throwable) {}
                             },
                             onClose = { session.closeSearch() }
                         )

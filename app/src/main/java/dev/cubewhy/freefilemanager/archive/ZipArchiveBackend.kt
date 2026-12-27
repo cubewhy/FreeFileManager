@@ -269,8 +269,8 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
             if (isEncrypted) {
                 // CommonsZipFile does not decrypt WinZip AES entries; for raw byte-split ZIPs,
                 // assemble a single archive file and delegate decryption to libarchive.
-                runCatching { zipFile.close() }
-                runCatching { channel.close() }
+                try { zipFile.close() } catch (_: Throwable) {}
+                try { channel.close() } catch (_: Throwable) {}
                 if (!isPkwareSplitSet(volumeFiles)) {
                     val assembled = assembleByteSplitZipToCache(volumeFiles)
                     return try {
@@ -280,12 +280,12 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
                                 try {
                                     super.close()
                                 } finally {
-                                    runCatching { assembled.delete() }
+                                    try { assembled.delete() } catch (_: Throwable) {}
                                 }
                             }
                         }
                     } catch (t: Throwable) {
-                        runCatching { assembled.delete() }
+                        try { assembled.delete() } catch (_: Throwable) {}
                         throw t
                     }
                 }
@@ -313,14 +313,14 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
                     try {
                         super.close()
                     } finally {
-                        runCatching { boundZip.close() }
-                        runCatching { boundChannel.close() }
+                        try { boundZip.close() } catch (_: Throwable) {}
+                        try { boundChannel.close() } catch (_: Throwable) {}
                     }
                 }
             }
         } catch (t: Throwable) {
-            runCatching { zipFile?.close() }
-            runCatching { channel?.close() }
+            try { zipFile?.close() } catch (_: Throwable) {}
+            try { channel?.close() } catch (_: Throwable) {}
             throw t
         }
     }
@@ -371,16 +371,16 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
                 val n = rawStream.read(probe)
                 if (n < 0) 0 else n
             } catch (e: IOException) {
-                runCatching { rawStream.close() }
+                try { rawStream.close() } catch (_: Throwable) {}
                 throw ArchivePasswordRequiredException(wrongPassword = true, cause = e)
             }
 
             return ProbedEntryInputStream(probe, probeRead, rawStream) {
-                runCatching { rawStream.close() }
+                try { rawStream.close() } catch (_: Throwable) {}
             }
         } catch (t: Throwable) {
-            runCatching { Archive.readFree(archive) }
-            runCatching { pfd.close() }
+            try { Archive.readFree(archive) } catch (_: Throwable) {}
+            try { pfd.close() } catch (_: Throwable) {}
             throw t
         }
     }
@@ -407,7 +407,7 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         } catch (e: ZipException) {
             throw IOException(e.message ?: "Failed to read split ZIP archive", e)
         } finally {
-            runCatching { channel.close() }
+            try { channel.close() } catch (_: Throwable) {}
         }
     }
 
@@ -421,7 +421,7 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
             }
             return tempFile
         } catch (t: Throwable) {
-            runCatching { tempFile.delete() }
+            try { tempFile.delete() } catch (_: Throwable) {}
             throw t
         }
     }
@@ -571,7 +571,7 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
                 cancelled.set(true)
                 executor.shutdownNow()
                 activeStreams.forEach { stream ->
-                    runCatching { stream.close() }
+                    try { stream.close() } catch (_: Throwable) {}
                 }
             }
         }
@@ -587,8 +587,8 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
             if (cancelled.get()) {
                 backingStores.remove(store)
                 scatterFiles.remove(scatterFile)
-                runCatching { store.close() }
-                runCatching { scatterFile.delete() }
+                try { store.close() } catch (_: Throwable) {}
+                try { scatterFile.delete() } catch (_: Throwable) {}
                 throw IOException("Compression cancelled")
             }
             store
@@ -671,7 +671,7 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
                         }
 
                         if (cancelled.get()) {
-                            runCatching { rawStream.close() }
+                            try { rawStream.close() } catch (_: Throwable) {}
                             throw IOException("Compression cancelled")
                         }
                         activeStreams.add(rawStream)
@@ -797,18 +797,18 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
             cancellationHandle?.dispose()
             executor.shutdownNow()
             activeStreams.forEach { stream ->
-                runCatching { stream.close() }
+                try { stream.close() } catch (_: Throwable) {}
             }
-            runCatching {
+            try {
                 executor.awaitTermination(2, TimeUnit.SECONDS)
-            }
+            } catch (_: Throwable) {}
             backingStores.forEach { store ->
-                runCatching { store.close() }
+                try { store.close() } catch (_: Throwable) {}
             }
             scatterFiles.forEach { file ->
-                runCatching {
+                try {
                     if (file.exists()) file.delete()
-                }
+                } catch (_: Throwable) {}
             }
         }
     }
@@ -919,8 +919,8 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
 
             Archive.writeClose(archive)
         } finally {
-            runCatching { Archive.writeFree(archive) }
-            runCatching { pfd.close() }
+            try { Archive.writeFree(archive) } catch (_: Throwable) {}
+            try { pfd.close() } catch (_: Throwable) {}
         }
     }
 
@@ -1004,8 +1004,8 @@ class ZipArchiveBackend(private val cacheDir: File) : ArchiveBackend {
             Archive.readOpenFd(archive, pfd.fd, READ_BLOCK_SIZE)
             return block(archive)
         } finally {
-            runCatching { Archive.readFree(archive) }
-            runCatching { pfd.close() }
+            try { Archive.readFree(archive) } catch (_: Throwable) {}
+            try { pfd.close() } catch (_: Throwable) {}
         }
     }
 
@@ -1060,7 +1060,7 @@ private class LibArchiveEntryInputStream(
     override fun close() {
         if (closed) return
         closed = true
-        runCatching { Archive.readFree(archive) }
-        runCatching { pfd.close() }
+        try { Archive.readFree(archive) } catch (_: Throwable) {}
+        try { pfd.close() } catch (_: Throwable) {}
     }
 }

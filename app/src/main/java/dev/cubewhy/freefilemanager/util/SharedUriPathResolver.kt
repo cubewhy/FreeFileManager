@@ -76,7 +76,7 @@ object SharedUriPathResolver {
     fun cleanupTempDir(cacheDir: File) {
         val dir = tempDir(cacheDir)
         if (dir.exists()) {
-            runCatching { dir.deleteRecursively() }
+            try { dir.deleteRecursively() } catch (_: Throwable) {}
         }
     }
 
@@ -87,7 +87,7 @@ object SharedUriPathResolver {
             if (afd.parcelFileDescriptor != null) {
                 return afd.createInputStream()
             }
-            runCatching { afd.close() }
+            try { afd.close() } catch (_: Throwable) {}
         }
 
         val pfd = runCatching { resolver.openFileDescriptor(uri, "r") }.getOrNull()
@@ -129,7 +129,7 @@ object SharedUriPathResolver {
             }
             targetFile
         } catch (t: Throwable) {
-            runCatching { targetFile.delete() }
+            try { targetFile.delete() } catch (_: Throwable) {}
             throw t
         }
     }
@@ -362,7 +362,7 @@ object SharedUriPathResolver {
         } catch (_: Throwable) {
             return null
         } finally {
-            runCatching { parser.close() }
+            try { parser.close() } catch (_: Throwable) {}
         }
         return null
     }

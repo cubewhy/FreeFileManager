@@ -56,7 +56,7 @@ class FtpServerEngine(
     }
 
     fun stop() {
-        runCatching { serverSocket?.close() }
+        try { serverSocket?.close() } catch (_: Throwable) {}
         serverSocket = null
         acceptJob?.cancel()
         scope.cancel()
@@ -101,7 +101,7 @@ class FtpServerEngine(
                 android.util.Log.e("FtpServerEngine", "Client session error", t)
             } finally {
                 closePassive()
-                runCatching { socket.close() }
+                try { socket.close() } catch (_: Throwable) {}
             }
         }
 
@@ -111,7 +111,7 @@ class FtpServerEngine(
         }
 
         private fun closePassive() {
-            runCatching { passiveServer?.close() }
+            try { passiveServer?.close() } catch (_: Throwable) {}
             passiveServer = null
         }
 

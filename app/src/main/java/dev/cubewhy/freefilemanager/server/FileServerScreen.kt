@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -33,6 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -44,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,8 +57,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.cubewhy.freefilemanager.R
 import dev.cubewhy.freefilemanager.ui.components.DirectoryPickerDialog
@@ -81,6 +83,7 @@ fun FileServerScreen(
     var webDavPortText by remember { mutableStateOf(config.webDavPort.toString()) }
     var rootPathText by remember { mutableStateOf(config.rootUri.displayPath()) }
     var showPassword by remember { mutableStateOf(false) }
+    val passwordState = rememberTextFieldState(initialText = config.password)
     var showDirPicker by remember { mutableStateOf(false) }
 
     val copiedMsg = stringResource(R.string.server_url_copied)
@@ -95,6 +98,15 @@ fun FileServerScreen(
         val next = transform(config)
         config = next
         store.save(next)
+    }
+
+    LaunchedEffect(passwordState) {
+        snapshotFlow { passwordState.text.toString() }
+            .collect { next ->
+                if (next != config.password) {
+                    updateConfig { it.copy(password = next) }
+                }
+            }
     }
 
     fun copyUrl(url: String) {
@@ -290,13 +302,15 @@ fun FileServerScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(
-                        value = config.password,
-                        onValueChange = { p -> updateConfig { it.copy(password = p) } },
+                    OutlinedSecureTextField(
+                        state = passwordState,
                         enabled = isEditable,
                         label = { Text(stringResource(R.string.remote_password)) },
-                        singleLine = true,
-                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        textObfuscationMode = if (showPassword) {
+                            TextObfuscationMode.Visible
+                        } else {
+                            TextObfuscationMode.Hidden
+                        },
                         trailingIcon = {
                             IconButton(onClick = { showPassword = !showPassword }) {
                                 Icon(

@@ -69,13 +69,13 @@ class RemoteVfsProvider(
     }
 
     fun invalidateClient(configId: String) {
-        clients.remove(configId)?.let { runCatching { it.close() } }
+        clients.remove(configId)?.let { try { it.close() } catch (_: Throwable) {} }
     }
 
     fun closeAll() {
         val snapshot = clients.values.toList()
         clients.clear()
-        snapshot.forEach { runCatching { it.close() } }
+        snapshot.forEach { try { it.close() } catch (_: Throwable) {} }
     }
 
     override fun isWritable(uri: VfsUri): Boolean = true

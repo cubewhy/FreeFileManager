@@ -125,12 +125,12 @@ object SmbDiscovery {
         awaitClose {
             wsJob.cancel()
             subnetJob.cancel()
-            runCatching { nsdCleanup() }
-            runCatching {
+            try { nsdCleanup() } catch (_: Throwable) {}
+            try {
                 if (multicastLock?.isHeld == true) {
                     multicastLock.release()
                 }
-            }
+            } catch (_: Throwable) {}
         }
     }.flowOn(Dispatchers.IO)
 
@@ -181,9 +181,9 @@ object SmbDiscovery {
                     synchronized(activeCallbacks) {
                         activeCallbacks += cb
                     }
-                    runCatching {
+                    try {
                         nsdManager.registerServiceInfoCallback(service, executor, cb)
-                    }
+                    } catch (_: Throwable) {}
                 } else {
                     resolveQueue.trySend(service)
                 }
@@ -199,14 +199,14 @@ object SmbDiscovery {
             legacyResolveJob?.cancel()
             resolveQueue.close()
             if (started) {
-                runCatching { nsdManager.stopServiceDiscovery(discoveryListener) }
+                try { nsdManager.stopServiceDiscovery(discoveryListener) } catch (_: Throwable) {}
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 synchronized(activeCallbacks) {
                     activeCallbacks.forEach { cb ->
-                        runCatching {
+                        try {
                             nsdManager.unregisterServiceInfoCallback(cb as NsdManager.ServiceInfoCallback)
-                        }
+                        } catch (_: Throwable) {}
                     }
                     activeCallbacks.clear()
                 }
@@ -270,7 +270,7 @@ object SmbDiscovery {
             </soap:Envelope>
         """.trimIndent().toByteArray(Charsets.UTF_8)
 
-        runCatching {
+        try {
             DatagramSocket().use { socket ->
                 socket.soTimeout = 400
                 val group = InetAddress.getByName(WS_DISCOVERY_ADDR)
@@ -293,7 +293,7 @@ object SmbDiscovery {
                     }
                 }
             }
-        }
+        } catch (_: Throwable) {}
     }
 
     private suspend fun scanLocalSubnet(onHostOpen: (String) -> Unit) = coroutineScope {
@@ -365,8 +365,8 @@ object SmbDiscovery {
         queryNetBiosName(ip)?.let { return it }
         return runCatching {
             val addr = InetAddress.getByName(ip)
-            val canonical = addr.canonicalHostName?.trim()?.removeSuffix(".")
-            canonical?.takeIf { it.isNotEmpty() && it != ip }
+            val canonical = addr.canonicalHostName.trim().removeSuffix(".")
+            canonical.takeIf { it.isNotEmpty() && it != ip }
         }.getOrNull()
     }
 

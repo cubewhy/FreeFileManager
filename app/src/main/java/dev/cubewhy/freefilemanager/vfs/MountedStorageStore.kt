@@ -34,9 +34,9 @@ class MountedStorageStore(private val context: Context) {
         val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         runCatching { resolver.takePersistableUriPermission(treeUri, flags) }
             .onFailure {
-                runCatching {
+                try {
                     resolver.takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
+                } catch (_: Throwable) {}
             }
 
         if (!isMountAlive(treeUri)) return null
@@ -145,10 +145,10 @@ class MountedStorageStore(private val context: Context) {
     }
 
     private fun releasePermission(treeUriString: String) {
-        runCatching {
+        try {
             val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             context.contentResolver.releasePersistableUriPermission(treeUriString.toUri(), flags)
-        }
+        } catch (_: Throwable) {}
     }
 
     private fun save(mounts: List<MountedStorage>) {

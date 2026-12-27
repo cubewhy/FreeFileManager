@@ -54,7 +54,7 @@ class WebDavServerEngine(
     }
 
     fun stop() {
-        runCatching { serverSocket?.close() }
+        try { serverSocket?.close() } catch (_: Throwable) {}
         serverSocket = null
         acceptJob?.cancel()
         scope.cancel()
@@ -139,7 +139,7 @@ class WebDavServerEngine(
             }
         } catch (_: Throwable) {
         } finally {
-            runCatching { socket.close() }
+            try { socket.close() } catch (_: Throwable) {}
         }
     }
 

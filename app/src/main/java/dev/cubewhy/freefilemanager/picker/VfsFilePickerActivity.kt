@@ -147,7 +147,7 @@ private fun VfsFilePickerScreen(
 
     LaunchedEffect(uiState.isFilterVisible) {
         if (uiState.isFilterVisible) {
-            runCatching { filterFocusRequester.requestFocus() }
+            try { filterFocusRequester.requestFocus() } catch (_: Throwable) {}
         }
     }
 

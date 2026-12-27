@@ -29,6 +29,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
@@ -49,6 +52,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -72,8 +76,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -360,8 +362,8 @@ fun CompressDialog(
     }
 
     var advancedExpanded by remember { mutableStateOf(false) }
-    var password by remember { mutableStateOf("") }
-    var confirmPassword by remember { mutableStateOf("") }
+    val passwordState = rememberTextFieldState()
+    val confirmPasswordState = rememberTextFieldState()
     var passwordVisible by remember { mutableStateOf(false) }
     var splitSizeMb by remember { mutableStateOf("") }
 
@@ -371,7 +373,7 @@ fun CompressDialog(
                 caps.supportedAlgorithms.size > 1 ||
                 levelSpec != null
     val isPasswordValid =
-        !caps.supportsPassword || passwordVisible || password == confirmPassword
+        !caps.supportsPassword || passwordVisible || passwordState.text.toString() == confirmPasswordState.text.toString()
 
     val arrowRotation by animateFloatAsState(
         targetValue = if (advancedExpanded) 180f else 0f,
@@ -462,10 +464,8 @@ fun CompressDialog(
                                 compressionLevel = compressionLevel,
                                 onCompressionLevelChange = { compressionLevel = it },
                                 supportsPassword = caps.supportsPassword,
-                                password = password,
-                                onPasswordChange = { password = it },
-                                confirmPassword = confirmPassword,
-                                onConfirmPasswordChange = { confirmPassword = it },
+                                passwordState = passwordState,
+                                confirmPasswordState = confirmPasswordState,
                                 passwordVisible = passwordVisible,
                                 onPasswordVisibleChange = { passwordVisible = it },
                                 supportsSplit = caps.supportsSplit,
@@ -485,7 +485,11 @@ fun CompressDialog(
                     val resolvedLevel = levelSpec?.let { spec ->
                         compressionLevel.coerceIn(spec.min, spec.max)
                     }
-                    val pwd = if (caps.supportsPassword && password.isNotEmpty()) password else null
+                    val pwd = if (caps.supportsPassword && passwordState.text.isNotEmpty()) {
+                        passwordState.text.toString()
+                    } else {
+                        null
+                    }
                     val splitBytes = if (caps.supportsSplit) {
                         splitSizeMb.toLongOrNull()?.takeIf { it > 0L }?.times(1024L * 1024L)
                     } else {
@@ -557,10 +561,8 @@ private fun CompressAdvancedOptions(
     compressionLevel: Int,
     onCompressionLevelChange: (Int) -> Unit,
     supportsPassword: Boolean,
-    password: String,
-    onPasswordChange: (String) -> Unit,
-    confirmPassword: String,
-    onConfirmPasswordChange: (String) -> Unit,
+    passwordState: TextFieldState,
+    confirmPasswordState: TextFieldState,
     passwordVisible: Boolean,
     onPasswordVisibleChange: (Boolean) -> Unit,
     supportsSplit: Boolean,
@@ -671,17 +673,28 @@ private fun CompressAdvancedOptions(
                         }
                     }
                 }
+                val sliderState = key(levelScopeKey, levelSpec.min, levelSpec.max, levelSpec.steps) {
+                    rememberSliderState(
+                        value = clampedLevel.toFloat(),
+                        steps = levelSpec.steps,
+                        trackRange = levelSpec.min.toFloat()..levelSpec.max.toFloat()
+                    )
+                }
+                LaunchedEffect(clampedLevel, sliderState) {
+                    if (!sliderState.isDragging) {
+                        sliderState.value = clampedLevel.toFloat()
+                    }
+                }
                 Slider(
-                    value = clampedLevel.toFloat(),
+                    state = sliderState,
                     onValueChange = { raw ->
                         val nextLevel = raw.roundToInt().coerceIn(levelSpec.min, levelSpec.max)
+                        sliderState.value = nextLevel.toFloat()
                         if (nextLevel != clampedLevel) {
                             haptic.performTickHapticFeedback()
                             onCompressionLevelChange(nextLevel)
                         }
                     },
-                    valueRange = levelSpec.min.toFloat()..levelSpec.max.toFloat(),
-                    steps = levelSpec.steps,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -690,19 +703,20 @@ private fun CompressAdvancedOptions(
 
         if (supportsPassword) {
             val showMismatchError =
-                !passwordVisible && confirmPassword.isNotEmpty() && password != confirmPassword
+                !passwordVisible &&
+                        confirmPasswordState.text.isNotEmpty() &&
+                        passwordState.text.toString() != confirmPasswordState.text.toString()
 
-            OutlinedTextField(
-                value = password,
-                onValueChange = onPasswordChange,
+            OutlinedSecureTextField(
+                state = passwordState,
                 label = { Text(stringResource(R.string.compress_password)) },
-                singleLine = true,
-                visualTransformation = if (passwordVisible) {
-                    VisualTransformation.None
+                textObfuscationMode = if (passwordVisible) {
+                    TextObfuscationMode.Visible
                 } else {
-                    PasswordVisualTransformation()
+                    TextObfuscationMode.Hidden
                 },
                 keyboardOptions = KeyboardOptions(
+                    autoCorrectEnabled = false,
                     keyboardType = KeyboardType.Password,
                     imeAction = if (passwordVisible && !supportsSplit) {
                         ImeAction.Done
@@ -744,19 +758,18 @@ private fun CompressAdvancedOptions(
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = confirmPassword,
-                        onValueChange = onConfirmPasswordChange,
+                    OutlinedSecureTextField(
+                        state = confirmPasswordState,
                         label = { Text(stringResource(R.string.compress_confirm_password)) },
-                        singleLine = true,
                         isError = showMismatchError,
                         supportingText = if (showMismatchError) {
                             { Text(stringResource(R.string.compress_password_mismatch)) }
                         } else {
                             null
                         },
-                        visualTransformation = PasswordVisualTransformation(),
+                        textObfuscationMode = TextObfuscationMode.Hidden,
                         keyboardOptions = KeyboardOptions(
+                            autoCorrectEnabled = false,
                             keyboardType = KeyboardType.Password,
                             imeAction = if (supportsSplit) ImeAction.Next else ImeAction.Done
                         ),

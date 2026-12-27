@@ -57,6 +57,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -66,6 +67,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -1251,17 +1253,28 @@ private fun CompressionThreadsControl(
                     )
                 }
             }
+            val sliderState = key(maxThreads) {
+                rememberSliderState(
+                    value = clampedThreads.toFloat(),
+                    steps = (maxThreads - 3).coerceAtLeast(0),
+                    trackRange = 2f..maxThreads.toFloat()
+                )
+            }
+            LaunchedEffect(clampedThreads, sliderState) {
+                if (!sliderState.isDragging) {
+                    sliderState.value = clampedThreads.toFloat()
+                }
+            }
             Slider(
-                value = clampedThreads.toFloat(),
+                state = sliderState,
                 onValueChange = { raw ->
                     val nextThreads = raw.roundToInt().coerceIn(2, maxThreads)
+                    sliderState.value = nextThreads.toFloat()
                     if (nextThreads != clampedThreads) {
                         haptic.performTickHapticFeedback()
                         onSetThreads(nextThreads)
                     }
                 },
-                valueRange = 2f..maxThreads.toFloat(),
-                steps = (maxThreads - 3).coerceAtLeast(0),
                 modifier = Modifier.fillMaxWidth()
             )
         }

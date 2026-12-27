@@ -135,7 +135,7 @@ fun HexSelectRangeDialog(
                     isError = endInput.isNotBlank() && (endVal == null || endVal !in 0L..maxAddr || (startVal != null && endVal < startVal)),
                     modifier = Modifier.fillMaxWidth()
                 )
-                if (isValid && startVal != null && endVal != null) {
+                if (isValid) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = stringResource(R.string.hex_selected_bytes, endVal - startVal + 1L),
@@ -148,7 +148,7 @@ fun HexSelectRangeDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    if (isValid && startVal != null && endVal != null) {
+                    if (isValid) {
                         onConfirm(startVal, endVal)
                     }
                 },

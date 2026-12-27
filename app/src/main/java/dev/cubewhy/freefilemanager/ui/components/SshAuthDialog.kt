@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fingerprint
@@ -23,10 +26,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,8 +42,6 @@ import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -80,10 +82,8 @@ fun SshChallengeDialog(
     onCancel: () -> Unit
 ) {
     val challenge = state.activeChallenge
-    val answers = remember(challenge) {
-        mutableStateListOf<String>().apply {
-            repeat(challenge?.fields?.size ?: 0) { add("") }
-        }
+    val answers = key(challenge) {
+        List(challenge?.fields?.size ?: 0) { rememberTextFieldState() }
     }
 
     val linkColor = MaterialTheme.colorScheme.primary
@@ -133,18 +133,22 @@ fun SshChallengeDialog(
 
                 if (challenge != null) {
                     challenge.fields.forEachIndexed { index, field ->
-                        OutlinedTextField(
-                            value = answers.getOrElse(index) { "" },
-                            onValueChange = { if (index < answers.size) answers[index] = it },
-                            label = { Text(field.prompt.trim().trimEnd(':')) },
-                            singleLine = true,
-                            visualTransformation = if (field.echo) {
-                                VisualTransformation.None
-                            } else {
-                                PasswordVisualTransformation()
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        val answerState = answers.getOrNull(index) ?: return@forEachIndexed
+                        if (field.echo) {
+                            OutlinedTextField(
+                                state = answerState,
+                                label = { Text(field.prompt.trim().trimEnd(':')) },
+                                lineLimits = TextFieldLineLimits.SingleLine,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            OutlinedSecureTextField(
+                                state = answerState,
+                                label = { Text(field.prompt.trim().trimEnd(':')) },
+                                textObfuscationMode = TextObfuscationMode.Hidden,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -164,7 +168,9 @@ fun SshChallengeDialog(
         },
         confirmButton = {
             if (challenge != null) {
-                TextButton(onClick = { onSubmitChallenge(answers.toTypedArray()) }) {
+                TextButton(onClick = {
+                    onSubmitChallenge(Array(answers.size) { answers[it].text.toString() })
+                }) {
                     Text(stringResource(R.string.action_confirm))
                 }
             }

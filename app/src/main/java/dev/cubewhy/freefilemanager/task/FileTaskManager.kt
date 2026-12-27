@@ -158,12 +158,12 @@ object FileTaskManager {
     }
 
     private fun startForegroundServiceSafely(appContext: Context) {
-        runCatching {
+        try {
             ContextCompat.startForegroundService(
                 appContext,
                 Intent(appContext, FileOperationService::class.java)
             )
-        }
+        } catch (_: Throwable) {}
     }
 
     suspend fun requestConflictDecision(

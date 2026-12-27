@@ -77,7 +77,7 @@ class SftpRemoteClient(
                 store = store,
                 host = options.host,
                 port = options.port,
-                onExtendTimeout = { runCatching { newSession.timeout = 180_000 } },
+                onExtendTimeout = { try { newSession.timeout = 180_000 } catch (_: Throwable) {} },
                 onRejected = { cancelledByUser.set(true) }
             )
             newSession.setConfig("StrictHostKeyChecking", "yes")
@@ -87,7 +87,7 @@ class SftpRemoteClient(
             host = options.host,
             onCancel = {
                 cancelledByUser.set(true)
-                runCatching { newSession.disconnect() }
+                try { newSession.disconnect() } catch (_: Throwable) {}
             }
         )
 
@@ -105,9 +105,9 @@ class SftpRemoteClient(
 
         try {
             newSession.connect(15_000)
-            runCatching { newSession.timeout = 30_000 }
+            try { newSession.timeout = 30_000 } catch (_: Throwable) {}
         } catch (t: Throwable) {
-            runCatching { newSession.disconnect() }
+            try { newSession.disconnect() } catch (_: Throwable) {}
             if (cancelledByUser.get()) throw SshAuthCancelledException()
             throw t
         } finally {
@@ -146,7 +146,7 @@ class SftpRemoteClient(
             val text = message?.trim().orEmpty()
             if (text.isEmpty()) return
 
-            runCatching { session.timeout = 180_000 }
+            try { session.timeout = 180_000 } catch (_: Throwable) {}
             val hasUrl = text.contains("https://") || text.contains("http://")
             SshAuthInteractionManager.appendLog(text, showImmediately = hasUrl)
             if (!hasUrl) scheduleReveal()
@@ -179,7 +179,7 @@ class SftpRemoteClient(
                 SshAuthInteractionManager.appendLog(header, showImmediately = true)
             }
 
-            runCatching { session.timeout = 180_000 }
+            try { session.timeout = 180_000 } catch (_: Throwable) {}
             if (prompts.isEmpty()) return emptyArray()
 
             val fields = prompts.mapIndexed { idx, label ->
@@ -269,12 +269,12 @@ class SftpRemoteClient(
                 val text = stderrBuf.toString().trim()
                 if (text.contains("https://") || text.contains("http://")) {
                     if (authToken == null) {
-                        runCatching { activeSession.timeout = 180_000 }
+                        try { activeSession.timeout = 180_000 } catch (_: Throwable) {}
                         authToken = SshAuthInteractionManager.begin(
                             host = options.host,
                             onCancel = {
                                 cancelledByUser.set(true)
-                                runCatching { channel.disconnect() }
+                                try { channel.disconnect() } catch (_: Throwable) {}
                             }
                         )
                     }
@@ -286,10 +286,10 @@ class SftpRemoteClient(
 
         try {
             channel.connect(180_000)
-            runCatching { activeSession.timeout = 30_000 }
+            try { activeSession.timeout = 30_000 } catch (_: Throwable) {}
             return channel
         } catch (t: Throwable) {
-            runCatching { channel.disconnect() }
+            try { channel.disconnect() } catch (_: Throwable) {}
             if (cancelledByUser.get()) throw SshAuthCancelledException()
             throw t
         } finally {
@@ -307,7 +307,7 @@ class SftpRemoteClient(
                         val ch = if (existing != null && existing.isConnected && session?.isConnected == true) {
                             existing
                         } else {
-                            runCatching { existing?.disconnect() }
+                            try { existing?.disconnect() } catch (_: Throwable) {}
                             openSftpChannel().also { metaChannel = it }
                         }
                         return@withLock block(ch)
@@ -318,7 +318,7 @@ class SftpRemoteClient(
                         if (isNoSuchFile || isAuthCancelled || attempt == 1) {
                             throw e as? IOException ?: IOException(e.message ?: "SFTP error", e)
                         }
-                        runCatching { metaChannel?.disconnect() }
+                        try { metaChannel?.disconnect() } catch (_: Throwable) {}
                         metaChannel = null
                         sessionMutex.withLock { closeSessionInternal() }
                     }
@@ -347,7 +347,7 @@ class SftpRemoteClient(
                 val stdout = execChannel.inputStream
                 cancellationHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
                     if (cause is CancellationException) {
-                        runCatching { execChannel.disconnect() }
+                        try { execChannel.disconnect() } catch (_: Throwable) {}
                     }
                 }
 
@@ -374,7 +374,7 @@ class SftpRemoteClient(
                 }
             } finally {
                 cancellationHandle?.dispose()
-                runCatching { channel?.disconnect() }
+                try { channel?.disconnect() } catch (_: Throwable) {}
             }
         }
         fallback
@@ -441,12 +441,12 @@ class SftpRemoteClient(
                         try {
                             super.close()
                         } finally {
-                            runCatching { streamChannel.disconnect() }
+                            try { streamChannel.disconnect() } catch (_: Throwable) {}
                         }
                     }
                 }
             } catch (t: Throwable) {
-                runCatching { streamChannel.disconnect() }
+                try { streamChannel.disconnect() } catch (_: Throwable) {}
                 throw IOException(t.message ?: "Failed to read '$fullPath'", t)
             }
         }
@@ -464,12 +464,12 @@ class SftpRemoteClient(
                         try {
                             super.close()
                         } finally {
-                            runCatching { streamChannel.disconnect() }
+                            try { streamChannel.disconnect() } catch (_: Throwable) {}
                         }
                     }
                 }
             } catch (t: Throwable) {
-                runCatching { streamChannel.disconnect() }
+                try { streamChannel.disconnect() } catch (_: Throwable) {}
                 throw IOException(t.message ?: "Failed to write '$fullPath'", t)
             }
         }
@@ -668,13 +668,13 @@ class SftpRemoteClient(
     }
 
     override fun close() {
-        runCatching { metaChannel?.disconnect() }
+        try { metaChannel?.disconnect() } catch (_: Throwable) {}
         metaChannel = null
         closeSessionInternal()
     }
 
     private fun closeSessionInternal() {
-        runCatching { session?.disconnect() }
+        try { session?.disconnect() } catch (_: Throwable) {}
         session = null
     }
 

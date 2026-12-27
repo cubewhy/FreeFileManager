@@ -158,7 +158,7 @@ class ShizukuFsUserService : IShizukuFsService.Stub() {
             val exitCode = process.waitFor()
             "$exitCode\n$output"
         }.getOrElse { err ->
-            runCatching { pfd.close() }
+            try { pfd.close() } catch (_: Throwable) {}
             "-1\n${err.message ?: "Shizuku install failed"}"
         }
     }
@@ -206,7 +206,7 @@ class ShizukuFsUserService : IShizukuFsService.Stub() {
         args: Array<String>
     ): String {
         if (pfds.isEmpty() || pfds.size != sizes.size) {
-            pfds.forEach { runCatching { it.close() } }
+            pfds.forEach { try { it.close() } catch (_: Throwable) {} }
             return "-1\nInvalid APK file descriptors"
         }
 
@@ -265,18 +265,18 @@ class ShizukuFsUserService : IShizukuFsService.Stub() {
             sessionId?.let { abandonInstallSession(it) }
             return "-1\n${err.message ?: "Shizuku split install failed"}"
         } finally {
-            pfds.forEach { runCatching { it.close() } }
+            pfds.forEach { try { it.close() } catch (_: Throwable) {} }
         }
     }
 
     private fun abandonInstallSession(sessionId: String) {
-        runCatching {
+        try {
             val process = ProcessBuilder("cmd", "package", "install-abandon", sessionId)
                 .redirectErrorStream(true)
                 .start()
-            process.inputStream.bufferedReader().use { it.readText() }
+            process.inputStream.bufferedReader().forEachLine {}
             process.waitFor()
-        }
+        } catch (_: Throwable) {}
     }
 
     companion object {

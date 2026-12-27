@@ -93,20 +93,22 @@ class ServerConfigStore(context: Context) {
 object LanAddressResolver {
     fun getLanIpv4Addresses(): List<String> {
         val result = linkedSetOf<String>()
-        runCatching {
-            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching
-            while (interfaces.hasMoreElements()) {
-                val nif = interfaces.nextElement()
-                if (!nif.isUp || nif.isLoopback || nif.isVirtual) continue
-                val addrs = nif.inetAddresses
-                while (addrs.hasMoreElements()) {
-                    val addr = addrs.nextElement()
-                    if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
-                        addr.hostAddress?.let { result.add(it) }
+        try {
+            val interfaces = NetworkInterface.getNetworkInterfaces()
+            if (interfaces != null) {
+                while (interfaces.hasMoreElements()) {
+                    val nif = interfaces.nextElement()
+                    if (!nif.isUp || nif.isLoopback || nif.isVirtual) continue
+                    val addrs = nif.inetAddresses
+                    while (addrs.hasMoreElements()) {
+                        val addr = addrs.nextElement()
+                        if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
+                            addr.hostAddress?.let { result.add(it) }
+                        }
                     }
                 }
             }
-        }
+        } catch (_: Throwable) {}
         return result.sortedBy {
             when {
                 it.startsWith("192.168.") -> 0

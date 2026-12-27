@@ -72,14 +72,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -237,14 +240,14 @@ private class AudioNotificationController(
             addAction(ACTION_FORWARD)
             addAction(ACTION_STOP)
         }
-        runCatching {
+        try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 context.registerReceiver(actionReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
             } else {
                 context.registerReceiver(actionReceiver, filter)
             }
             isReceiverRegistered = true
-        }
+        } catch (_: Throwable) {}
     }
 
     fun bindTrack(
@@ -389,9 +392,9 @@ private class AudioNotificationController(
         contentIntent?.let { builder.setContentIntent(it) }
         info.albumArt?.let { builder.setLargeIcon(it) }
 
-        runCatching {
+        try {
             notificationManager.notify(NOTIFICATION_ID, builder.build())
-        }
+        } catch (_: Throwable) {}
     }
 
     private fun buildAction(
@@ -418,15 +421,15 @@ private class AudioNotificationController(
     }
 
     fun release() {
-        runCatching { notificationManager.cancel(NOTIFICATION_ID) }
+        try { notificationManager.cancel(NOTIFICATION_ID) } catch (_: Throwable) {}
         if (isReceiverRegistered) {
-            runCatching { context.unregisterReceiver(actionReceiver) }
+            try { context.unregisterReceiver(actionReceiver) } catch (_: Throwable) {}
             isReceiverRegistered = false
         }
-        runCatching {
+        try {
             mediaSession.isActive = false
             mediaSession.release()
-        }
+        } catch (_: Throwable) {}
         currentInfo = null
     }
 }
@@ -473,32 +476,32 @@ fun AudioPlayerScreen(
 
     fun releaseSession(target: PreparedAudioSession?) {
         if (target == null) return
-        runCatching {
+        try {
             if (target.player.isPlaying) {
                 target.player.stop()
             }
             target.player.release()
-        }
+        } catch (_: Throwable) {}
         target.tempFile?.delete()
     }
 
     fun applySpeed(player: MediaPlayer, speed: Float) {
         val wasPlaying = player.isPlaying
-        runCatching {
+        try {
             player.playbackParams = player.playbackParams.setSpeed(speed)
             if (!wasPlaying && player.isPlaying) {
                 player.pause()
             }
-        }
+        } catch (_: Throwable) {}
     }
 
     fun startPlayback() {
         val active = session ?: return
         if (positionMs >= active.durationMs - 200 && active.durationMs > 0) {
-            runCatching { active.player.seekTo(0) }
+            try { active.player.seekTo(0) } catch (_: Throwable) {}
             positionMs = 0
         }
-        runCatching { active.player.start() }
+        try { active.player.start() } catch (_: Throwable) {}
         applySpeed(active.player, playbackSpeeds[speedIndex])
         isPlaying = true
         notificationController?.updatePlaybackState(
@@ -510,12 +513,12 @@ fun AudioPlayerScreen(
 
     fun pausePlayback() {
         val active = session ?: return
-        runCatching {
+        try {
             if (active.player.isPlaying) {
                 active.player.pause()
             }
             positionMs = active.player.currentPosition
-        }
+        } catch (_: Throwable) {}
         isPlaying = false
         notificationController?.updatePlaybackState(
             isPlaying = false,
@@ -531,7 +534,7 @@ fun AudioPlayerScreen(
     fun seekToTarget(targetMs: Int) {
         val active = session ?: return
         val clamped = targetMs.coerceIn(0, active.durationMs.coerceAtLeast(0))
-        runCatching { active.player.seekTo(clamped) }
+        try { active.player.seekTo(clamped) } catch (_: Throwable) {}
         positionMs = clamped
         notificationController?.updatePlaybackState(
             isPlaying = isPlaying,
@@ -589,10 +592,10 @@ fun AudioPlayerScreen(
         when (playbackMode) {
             AudioPlaybackMode.REPEAT_ONE -> {
                 // Fallback in case MediaPlayer.isLooping did not restart playback
-                runCatching {
+                try {
                     completedSession.player.seekTo(0)
                     completedSession.player.start()
-                }
+                } catch (_: Throwable) {}
                 positionMs = 0
                 isPlaying = true
             }
@@ -706,7 +709,7 @@ fun AudioPlayerScreen(
         val player = session?.player ?: return@LaunchedEffect
         while (isPlaying) {
             if (!isSeeking) {
-                runCatching { positionMs = player.currentPosition }
+                try { positionMs = player.currentPosition } catch (_: Throwable) {}
             }
             delay(200L.milliseconds)
         }
@@ -903,10 +906,22 @@ fun AudioPlayerScreen(
 
                         Spacer(modifier = Modifier.height(primarySpacer))
 
+                        val durationFloat = duration.toFloat()
+                        val sliderState = key(duration) {
+                            rememberSliderState(
+                                value = displayedPosition.toFloat().coerceIn(0f, durationFloat),
+                                trackRange = 0f..durationFloat
+                            )
+                        }
+                        LaunchedEffect(displayedPosition, isSeeking, sliderState) {
+                            if (!isSeeking && !sliderState.isDragging) {
+                                sliderState.value = displayedPosition.toFloat().coerceIn(0f, durationFloat)
+                            }
+                        }
                         Slider(
-                            value = displayedPosition.toFloat().coerceIn(0f, duration.toFloat()),
-                            valueRange = 0f..duration.toFloat(),
+                            state = sliderState,
                             onValueChange = { value ->
+                                sliderState.value = value
                                 isSeeking = true
                                 sliderDraft = value
                             },
@@ -1188,7 +1203,10 @@ private fun AudioMetadataBottomSheet(
     info: AudioTrackInfo,
     onDismiss: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+    )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1414,7 +1432,7 @@ private fun extractAudioMetadata(
             )
         )
     } finally {
-        runCatching { retriever.release() }
+        try { retriever.release() } catch (_: Throwable) {}
     }
 }
 
@@ -1483,7 +1501,7 @@ object AudioPlayerOpener : ViewerOpener {
         } catch (_: Throwable) {
             null
         } finally {
-            runCatching { retriever.release() }
+            try { retriever.release() } catch (_: Throwable) {}
         }
     }
 

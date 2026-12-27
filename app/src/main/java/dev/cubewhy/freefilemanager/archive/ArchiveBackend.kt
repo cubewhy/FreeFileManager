@@ -225,7 +225,7 @@ internal class ProbedEntryInputStream(
         try {
             delegate.close()
         } finally {
-            runCatching { onClose() }
+            try { onClose() } catch (_: Throwable) {}
         }
     }
 }
@@ -491,7 +491,7 @@ internal object ArchiveUtils {
             // Remove stale split volumes from a previous larger archive
             for (oldPart in existingParts) {
                 if (oldPart.name !in writtenPartNames && !(oldPart.isDirectory && !oldPart.isSymlink)) {
-                    runCatching { vfsManager.delete(oldPart.uri) }
+                    try { vfsManager.delete(oldPart.uri) } catch (_: Throwable) {}
                 }
             }
         }
@@ -741,7 +741,7 @@ internal object ArchiveUtils {
                 val count = stream.read(b, off, len)
                 if (count >= 0) return count
 
-                runCatching { stream.close() }
+                try { stream.close() } catch (_: Throwable) {}
                 currentIndex++
                 currentStream = if (currentIndex < files.size) {
                     FileInputStream(files[currentIndex])
@@ -757,7 +757,7 @@ internal object ArchiveUtils {
         override fun close() {
             if (closed) return
             closed = true
-            runCatching { currentStream?.close() }
+            try { currentStream?.close() } catch (_: Throwable) {}
             currentStream = null
         }
     }

@@ -95,12 +95,12 @@ object FileServerManager {
     }
 
     private fun stopFtpInternal() {
-        runCatching { ftpEngine?.stop() }
+        try { ftpEngine?.stop() } catch (_: Throwable) {}
         ftpEngine = null
     }
 
     private fun stopWebDavInternal() {
-        runCatching { webDavEngine?.stop() }
+        try { webDavEngine?.stop() } catch (_: Throwable) {}
         webDavEngine = null
     }
 

@@ -122,7 +122,7 @@ abstract class LibArchiveReadOnlyBackend : ArchiveBackend {
         }
         val archive = Archive.readNew()
         if (archive == 0L) {
-            runCatching { pfd.close() }
+            try { pfd.close() } catch (_: Throwable) {}
             throw IOException("Failed to allocate libarchive reader")
         }
         try {
@@ -157,7 +157,7 @@ abstract class LibArchiveReadOnlyBackend : ArchiveBackend {
                         }
                     }
                 } catch (_: Throwable) {
-                    runCatching { writeFd.close() }
+                    try { writeFd.close() } catch (_: Throwable) {}
                 }
             },
             "$id-split-volume-pipe"
@@ -185,10 +185,10 @@ abstract class LibArchiveReadOnlyBackend : ArchiveBackend {
 
     private fun closeNativeArchive(archive: Long, pfd: ParcelFileDescriptor) {
         if (archive != 0L) {
-            runCatching { Archive.readClose(archive) }
-            runCatching { Archive.readFree(archive) }
+            try { Archive.readClose(archive) } catch (_: Throwable) {}
+            try { Archive.readFree(archive) } catch (_: Throwable) {}
         }
-        runCatching { pfd.close() }
+        try { pfd.close() } catch (_: Throwable) {}
     }
 
     private class LibArchiveEntryInputStream(
@@ -233,9 +233,9 @@ abstract class LibArchiveReadOnlyBackend : ArchiveBackend {
 
         override fun close() {
             if (!closed.compareAndSet(false, true)) return
-            runCatching { Archive.readClose(archive) }
-            runCatching { Archive.readFree(archive) }
-            runCatching { pfd.close() }
+            try { Archive.readClose(archive) } catch (_: Throwable) {}
+            try { Archive.readFree(archive) } catch (_: Throwable) {}
+            try { pfd.close() } catch (_: Throwable) {}
         }
     }
 

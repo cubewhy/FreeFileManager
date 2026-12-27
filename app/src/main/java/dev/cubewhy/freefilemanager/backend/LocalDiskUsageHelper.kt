@@ -13,7 +13,7 @@ object LocalDiskUsageHelper {
         }
         val validPath = target?.absolutePath ?: return null
 
-        runCatching {
+        try {
             val statFs = StatFs(validPath)
             val total = statFs.totalBytes
             val avail = statFs.availableBytes
@@ -23,7 +23,7 @@ object LocalDiskUsageHelper {
                     totalBytes = total
                 )
             }
-        }
+        } catch (_: Throwable) {}
 
         return runCatching {
             val st = Os.statvfs(validPath)

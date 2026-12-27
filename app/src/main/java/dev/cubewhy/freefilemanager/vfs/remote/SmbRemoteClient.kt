@@ -83,7 +83,7 @@ class SmbRemoteClient(private val displayName: String, private val options: SmbO
             share = connectedShare
             return connectedShare
         } catch (t: Throwable) {
-            runCatching { newClient.close() }
+            try { newClient.close() } catch (_: Throwable) {}
             closeInternal()
             throw if (t is IOException) t else IOException(t.message ?: "SMB connection failed", t)
         }
@@ -186,7 +186,7 @@ class SmbRemoteClient(private val displayName: String, private val options: SmbO
                     try {
                         super.close()
                     } finally {
-                        runCatching { smbFile.close() }
+                        try { smbFile.close() } catch (_: Throwable) {}
                     }
                 }
             }
@@ -216,7 +216,7 @@ class SmbRemoteClient(private val displayName: String, private val options: SmbO
                     try {
                         super.close()
                     } finally {
-                        runCatching { smbFile.close() }
+                        try { smbFile.close() } catch (_: Throwable) {}
                     }
                 }
             }
@@ -281,10 +281,10 @@ class SmbRemoteClient(private val displayName: String, private val options: SmbO
     }
 
     private fun closeInternal() {
-        runCatching { share?.close() }
-        runCatching { session?.close() }
-        runCatching { connection?.close() }
-        runCatching { client?.close() }
+        try { share?.close() } catch (_: Throwable) {}
+        try { session?.close() } catch (_: Throwable) {}
+        try { connection?.close() } catch (_: Throwable) {}
+        try { client?.close() } catch (_: Throwable) {}
         share = null
         session = null
         connection = null

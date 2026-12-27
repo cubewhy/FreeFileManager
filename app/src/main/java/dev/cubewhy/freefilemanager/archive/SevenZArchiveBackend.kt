@@ -73,16 +73,16 @@ class SevenZArchiveBackend(private val cacheDir: File) : ArchiveBackend {
             }
             builder.get()
         } catch (e: PasswordRequiredException) {
-            runCatching { channel?.close() }
+            try { channel?.close() } catch (_: Throwable) {}
             throw ArchivePasswordRequiredException(wrongPassword = password != null, cause = e)
         } catch (e: IOException) {
-            runCatching { channel?.close() }
+            try { channel?.close() } catch (_: Throwable) {}
             if (password != null && hasEncryptedHeaders(volumeFiles)) {
                 throw ArchivePasswordRequiredException(wrongPassword = true, cause = e)
             }
             throw e
         } catch (t: Throwable) {
-            runCatching { channel?.close() }
+            try { channel?.close() } catch (_: Throwable) {}
             throw t
         }
     }
@@ -103,7 +103,7 @@ class SevenZArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         } catch (_: Throwable) {
             false
         } finally {
-            runCatching { channel?.close() }
+            try { channel?.close() } catch (_: Throwable) {}
         }
     }
 
@@ -164,15 +164,15 @@ class SevenZArchiveBackend(private val cacheDir: File) : ArchiveBackend {
                         val n = raw.read(probe)
                         if (n < 0) 0 else n
                     } catch (ex: PasswordRequiredException) {
-                        runCatching { raw.close() }
-                        runCatching { sevenZ.close() }
+                        try { raw.close() } catch (_: Throwable) {}
+                        try { sevenZ.close() } catch (_: Throwable) {}
                         throw ArchivePasswordRequiredException(
                             wrongPassword = true,
                             cause = ex
                         )
                     } catch (ex: IOException) {
-                        runCatching { raw.close() }
-                        runCatching { sevenZ.close() }
+                        try { raw.close() } catch (_: Throwable) {}
+                        try { sevenZ.close() } catch (_: Throwable) {}
                         throw ArchivePasswordRequiredException(
                             wrongPassword = true,
                             cause = ex
@@ -186,7 +186,7 @@ class SevenZArchiveBackend(private val cacheDir: File) : ArchiveBackend {
             sevenZ.close()
             throw FileNotFoundException(innerPath)
         } catch (t: Throwable) {
-            runCatching { sevenZ.close() }
+            try { sevenZ.close() } catch (_: Throwable) {}
             throw t
         }
     }

@@ -169,7 +169,7 @@ class TrashManager(
                     val payloadExists = runCatching { vfsManager.exists(parsed.trashedUri) }
                         .getOrDefault(false)
                     if (!payloadExists) {
-                        runCatching { vfsManager.delete(metaNode.uri) }
+                        try { vfsManager.delete(metaNode.uri) } catch (_: Throwable) {}
                         continue
                     }
                     result.add(parsed)
@@ -185,7 +185,7 @@ class TrashManager(
     ): VfsUri? = withContext(Dispatchers.IO) {
         currentCoroutineContext().ensureActive()
         if (!vfsManager.exists(entry.trashedUri)) {
-            runCatching { vfsManager.delete(entry.metadataUri) }
+            try { vfsManager.delete(entry.metadataUri) } catch (_: Throwable) {}
             throw IOException("Trashed item no longer exists: ${entry.name}")
         }
 
@@ -200,7 +200,7 @@ class TrashManager(
         )
 
         if (restoredUri != null) {
-            runCatching { vfsManager.delete(entry.metadataUri) }
+            try { vfsManager.delete(entry.metadataUri) } catch (_: Throwable) {}
         }
         restoredUri
     }

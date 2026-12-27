@@ -84,7 +84,7 @@ class FtpRemoteClient private constructor(
                 throw IOException("FTP login failed: ${client.replyString?.trim()}")
             }
 
-            runCatching { client.sendCommand("OPTS UTF8 ON") }
+            try { client.sendCommand("OPTS UTF8 ON") } catch (_: Throwable) {}
             client.setFileType(FTP.BINARY_FILE_TYPE)
             if (passiveMode) {
                 client.enterLocalPassiveMode()
@@ -206,7 +206,7 @@ class FtpRemoteClient private constructor(
                     try {
                         super.close()
                     } finally {
-                        runCatching { dataClient.completePendingCommand() }
+                        try { dataClient.completePendingCommand() } catch (_: Throwable) {}
                         safeDisconnect(dataClient)
                     }
                 }
@@ -325,8 +325,8 @@ class FtpRemoteClient private constructor(
 
     private fun safeDisconnect(client: FTPClient?) {
         if (client == null) return
-        runCatching { if (client.isConnected) client.logout() }
-        runCatching { if (client.isConnected) client.disconnect() }
+        try { if (client.isConnected) client.logout() } catch (_: Throwable) {}
+        try { if (client.isConnected) client.disconnect() } catch (_: Throwable) {}
     }
 
     private fun FTPFile.toRemoteEntry(resolvedName: String): RemoteEntry {

@@ -124,7 +124,7 @@ class TarArchiveBackend(private val cacheDir: File) : ArchiveBackend {
             tar.close()
             throw FileNotFoundException(innerPath)
         } catch (t: Throwable) {
-            runCatching { tar.close() }
+            try { tar.close() } catch (_: Throwable) {}
             throw t
         }
     }
@@ -324,7 +324,7 @@ class TarArchiveBackend(private val cacheDir: File) : ArchiveBackend {
             val unwrapped = unwrapCompressedStream(buffered, magic, readTotal) ?: buffered
             TarArchiveInputStream(unwrapped)
         } catch (t: Throwable) {
-            runCatching { buffered.close() }
+            try { buffered.close() } catch (_: Throwable) {}
             throw t
         }
     }
@@ -349,7 +349,7 @@ class TarArchiveBackend(private val cacheDir: File) : ArchiveBackend {
         } catch (_: Throwable) {
             false
         } finally {
-            runCatching { buffered.close() }
+            try { buffered.close() } catch (_: Throwable) {}
         }
     }
 

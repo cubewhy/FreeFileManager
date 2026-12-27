@@ -113,7 +113,7 @@ internal fun FileManagerTopBar(
 
     LaunchedEffect(uiState.isFilterVisible) {
         if (uiState.isFilterVisible) {
-            runCatching { filterFocusRequester.requestFocus() }
+            try { filterFocusRequester.requestFocus() } catch (_: Throwable) {}
         }
     }
 

@@ -488,7 +488,7 @@ class HexDocument private constructor(
 
             // 2. Release open handle before writing back (avoids truncating our own RAF on local files)
             synchronized(ioLock) {
-                runCatching { raf.close() }
+                try { raf.close() } catch (_: Throwable) {}
                 pageCache.clear()
             }
 
@@ -530,7 +530,7 @@ class HexDocument private constructor(
                 stagingFile.delete()
             }
             synchronized(ioLock) {
-                runCatching { raf = RandomAccessFile(backingFile, "r") }
+                try { raf = RandomAccessFile(backingFile, "r") } catch (_: Throwable) {}
             }
             throw t
         }
@@ -538,7 +538,7 @@ class HexDocument private constructor(
 
     override fun close() {
         synchronized(ioLock) {
-            runCatching { raf.close() }
+            try { raf.close() } catch (_: Throwable) {}
             pageCache.clear()
             addBuffer.clear()
             undoStack.clear()

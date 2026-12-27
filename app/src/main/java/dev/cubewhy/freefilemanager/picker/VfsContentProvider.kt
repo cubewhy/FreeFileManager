@@ -87,7 +87,7 @@ class VfsContentProvider : ContentProvider() {
                     }
                 }
             } catch (e: Throwable) {
-                runCatching { pipe[1].closeWithError(e.message ?: "Stream failed") }
+                try { pipe[1].closeWithError(e.message ?: "Stream failed") } catch (_: Throwable) {}
             }
         }
         return pipe[0]
