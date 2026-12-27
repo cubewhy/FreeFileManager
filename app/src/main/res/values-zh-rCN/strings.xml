@@ -701,4 +701,6 @@
     <string name="meta_folder_size_partial_limit">~%1$s（%2$s，已达遍历上限）</string>
     <string name="meta_folder_size_partial_skipped">~%1$s（%2$s，跳过 %3$d 项）</string>
     <string name="msg_folder_size_failed">计算文件夹大小失败</string>
+    <string name="settings_remember_last_paths_title">记住上次的面板和路径</string>
+    <string name="settings_remember_last_paths_desc">启动时恢复上次激活的面板、打开的标签页和目录路径，而不是打开主页目录。</string>
 </resources>

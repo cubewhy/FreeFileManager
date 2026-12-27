@@ -184,6 +184,7 @@ internal fun FileManagerOverlays(
                 maxCompressionThreads = uiState.maxCompressionThreads,
                 knownSshHosts = knownSshHosts,
                 layoutMode = uiState.layoutMode,
+                rememberLastPaths = uiState.rememberLastPaths,
                 trashEnabled = trashState.enabled,
                 editorThemeSettings = uiState.editorThemeSettings,
 
@@ -203,6 +204,7 @@ internal fun FileManagerOverlays(
                 onSetCompressionThreads = { viewModel.setCompressionThreads(it) },
                 onSelectBackButtonBehavior = { viewModel.setBackButtonBehavior(it) },
                 onSelectLayoutMode = { viewModel.setWorkspaceLayoutMode(it) },
+                onToggleRememberLastPaths = { viewModel.setRememberLastPaths(it) },
                 onSetEditorThemeMode = { viewModel.setEditorThemeMode(it) },
                 onSetEditorLightTheme = { viewModel.setEditorLightTheme(it) },
                 onSetEditorDarkTheme = { viewModel.setEditorDarkTheme(it) },

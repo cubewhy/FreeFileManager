@@ -701,4 +701,6 @@
     <string name="meta_folder_size_partial_limit">~%1$s (%2$s, límite de percorrido acadado)</string>
     <string name="meta_folder_size_partial_skipped">~%1$s (%2$s, %3$d omitidos)</string>
     <string name="msg_folder_size_failed">Erro ao calcular o tamaño do cartafol</string>
+    <string name="settings_remember_last_paths_title">Lembrar os últimos paneis e rutas</string>
+    <string name="settings_remember_last_paths_desc">Restaura ao iniciar o último panel activo, as lapelas abertas e as rutas en lugar de abrir os directorios de inicio.</string>
 </resources>

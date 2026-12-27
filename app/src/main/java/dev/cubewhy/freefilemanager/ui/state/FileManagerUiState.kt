@@ -151,6 +151,7 @@ data class FileManagerUiState(
     val sortMode: SortMode = SortMode.NAME_ASC,
     val showHidden: Boolean = false,
     val folderSizes: Map<VfsUri, FolderSizeResult> = emptyMap(),
+    val rememberLastPaths: Boolean = false,
     val isMultiSelectMode: Boolean = false,
     val isFilterVisible: Boolean = false,
     val filterQuery: String = "",

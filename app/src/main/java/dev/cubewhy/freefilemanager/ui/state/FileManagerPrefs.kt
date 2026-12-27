@@ -12,6 +12,14 @@ import dev.cubewhy.freefilemanager.vfs.VfsUri
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal data class LastWorkspaceState(
+    val leftUri: VfsUri? = null,
+    val rightUri: VfsUri? = null,
+    val activePane: PaneSide = PaneSide.LEFT,
+    val tabUris: List<VfsUri> = emptyList(),
+    val activeTabIndex: Int = 0
+)
+
 internal class FileManagerPrefs(context: Context) {
     private val settings = context.getSharedPreferences("ffm_settings", Context.MODE_PRIVATE)
     private val bookmarks = context.getSharedPreferences("ffm_bookmarks", Context.MODE_PRIVATE)
@@ -75,6 +83,55 @@ internal class FileManagerPrefs(context: Context) {
     var showHidden: Boolean
         get() = settings.getBoolean(KEY_SHOW_HIDDEN, false)
         set(value) = settings.edit { putBoolean(KEY_SHOW_HIDDEN, value) }
+
+    var rememberLastPaths: Boolean
+        get() = settings.getBoolean(KEY_REMEMBER_LAST_PATHS, false)
+        set(value) = settings.edit { putBoolean(KEY_REMEMBER_LAST_PATHS, value) }
+
+    fun loadLastWorkspace(): LastWorkspaceState {
+        val leftUri = settings.getString(KEY_LAST_LEFT_URI, null)
+            ?.takeIf { it.isNotBlank() }
+            ?.let(VfsUri::parse)
+        val rightUri = settings.getString(KEY_LAST_RIGHT_URI, null)
+            ?.takeIf { it.isNotBlank() }
+            ?.let(VfsUri::parse)
+        val activePane = readEnum(KEY_LAST_ACTIVE_PANE, PaneSide.LEFT)
+        val tabUris = readJsonStringList(KEY_LAST_TAB_URIS)
+            .filter { it.isNotBlank() }
+            .map(VfsUri::parse)
+        val activeTabIndex = settings.getInt(KEY_LAST_ACTIVE_TAB_INDEX, 0)
+        return LastWorkspaceState(
+            leftUri = leftUri,
+            rightUri = rightUri,
+            activePane = activePane,
+            tabUris = tabUris,
+            activeTabIndex = activeTabIndex
+        )
+    }
+
+    fun saveLastWorkspace(workspace: LastWorkspaceState) {
+        val tabArray = JSONArray()
+        workspace.tabUris.forEach { tabArray.put(it.toUriString()) }
+        settings.edit {
+            workspace.leftUri?.let { putString(KEY_LAST_LEFT_URI, it.toUriString()) }
+                ?: remove(KEY_LAST_LEFT_URI)
+            workspace.rightUri?.let { putString(KEY_LAST_RIGHT_URI, it.toUriString()) }
+                ?: remove(KEY_LAST_RIGHT_URI)
+            putString(KEY_LAST_ACTIVE_PANE, workspace.activePane.name)
+            putString(KEY_LAST_TAB_URIS, tabArray.toString())
+            putInt(KEY_LAST_ACTIVE_TAB_INDEX, workspace.activeTabIndex)
+        }
+    }
+
+    fun clearLastWorkspace() {
+        settings.edit {
+            remove(KEY_LAST_LEFT_URI)
+            remove(KEY_LAST_RIGHT_URI)
+            remove(KEY_LAST_ACTIVE_PANE)
+            remove(KEY_LAST_TAB_URIS)
+            remove(KEY_LAST_ACTIVE_TAB_INDEX)
+        }
+    }
 
     fun loadHomeUri(side: PaneSide, fallback: VfsUri): VfsUri {
         val key = if (side == PaneSide.LEFT) KEY_LEFT_HOME_URI else KEY_RIGHT_HOME_URI
@@ -227,5 +284,11 @@ internal class FileManagerPrefs(context: Context) {
         private const val KEY_EDITOR_THEME_FOLLOW_APP_BG = "editor_theme_follow_app_bg"
         private const val KEY_SORT_MODE = "sort_mode"
         private const val KEY_SHOW_HIDDEN = "show_hidden"
+        private const val KEY_REMEMBER_LAST_PATHS = "remember_last_paths"
+        private const val KEY_LAST_LEFT_URI = "last_left_uri"
+        private const val KEY_LAST_RIGHT_URI = "last_right_uri"
+        private const val KEY_LAST_ACTIVE_PANE = "last_active_pane"
+        private const val KEY_LAST_TAB_URIS = "last_tab_uris_v1"
+        private const val KEY_LAST_ACTIVE_TAB_INDEX = "last_active_tab_index"
     }
 }

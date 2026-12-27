@@ -701,4 +701,6 @@
     <string name="meta_folder_size_partial_limit">~%1$s (%2$s, límite de recorrido alcanzado)</string>
     <string name="meta_folder_size_partial_skipped">~%1$s (%2$s, %3$d omitidos)</string>
     <string name="msg_folder_size_failed">Error al calcular el tamaño de la carpeta</string>
+    <string name="settings_remember_last_paths_title">Recordar últimos paneles y rutas</string>
+    <string name="settings_remember_last_paths_desc">Restaura al iniciar el último panel activo, las pestañas abiertas y las rutas en lugar de abrir los directorios de inicio.</string>
 </resources>

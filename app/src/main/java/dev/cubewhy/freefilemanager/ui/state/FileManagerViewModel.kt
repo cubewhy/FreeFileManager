@@ -232,15 +232,30 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         prefs.initDefaultBookmarks()
 
         val maxThreads = ArchiveUtils.maxWorkerCount()
-        val initialTab = PaneState(uri = savedLeftHome, instanceId = nextTabInstanceId++)
+        val rememberLastPaths = prefs.rememberLastPaths
+        val savedWorkspace = if (rememberLastPaths) prefs.loadLastWorkspace() else null
+        val initialLeftUri = savedWorkspace?.leftUri ?: savedLeftHome
+        val initialRightUri = savedWorkspace?.rightUri ?: savedRightHome
+        val initialActivePane = savedWorkspace?.activePane ?: PaneSide.LEFT
+        val initialTabs = if (savedWorkspace != null && savedWorkspace.tabUris.isNotEmpty()) {
+            savedWorkspace.tabUris.map { uri ->
+                PaneState(uri = uri, instanceId = nextTabInstanceId++)
+            }
+        } else {
+            listOf(PaneState(uri = initialLeftUri, instanceId = nextTabInstanceId++))
+        }
+        val initialActiveTabId = initialTabs[
+            (savedWorkspace?.activeTabIndex ?: 0).coerceIn(0, initialTabs.lastIndex)
+        ].instanceId
 
         _uiState = MutableStateFlow(
             FileManagerUiState(
                 layoutMode = prefs.workspaceLayoutMode,
-                leftPane = PaneState(uri = savedLeftHome, instanceId = 0),
-                rightPane = PaneState(uri = savedRightHome, instanceId = 1),
-                tabs = listOf(initialTab),
-                activeTabId = initialTab.instanceId,
+                activePane = initialActivePane,
+                leftPane = PaneState(uri = initialLeftUri, instanceId = 0),
+                rightPane = PaneState(uri = initialRightUri, instanceId = 1),
+                tabs = initialTabs,
+                activeTabId = initialActiveTabId,
                 leftHomeUri = savedLeftHome,
                 rightHomeUri = savedRightHome,
                 backendMode = backendManager.currentMode,
@@ -260,7 +275,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 quickSheetInitialTab = prefs.quickSheetTab,
                 lastQuickSheetTab = prefs.quickSheetTab,
                 sortMode = prefs.sortMode,
-                showHidden = prefs.showHidden
+                showHidden = prefs.showHidden,
+                rememberLastPaths = rememberLastPaths
             )
         )
         uiState = _uiState.asStateFlow()
@@ -354,6 +370,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             }
         }
         refreshIds.forEach { refreshPaneById(it, showSpinner = false) }
+        persistWorkspaceStateIfEnabled()
     }
 
     fun addTab(
@@ -380,6 +397,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             )
         }
         recordNavigationHistory(targetUri)
+        persistWorkspaceStateIfEnabled()
         refreshPaneById(
             instanceId = newTab.instanceId,
             showSpinner = false,
@@ -399,6 +417,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 tabs = current.tabs.map { it.copy(selectedUris = emptySet()) }
             )
         }
+        persistWorkspaceStateIfEnabled()
         if (targetTab.entriesUri != targetTab.uri || targetTab.entries.isEmpty()) {
             refreshPaneById(tabId, showSpinner = false)
         }
@@ -429,6 +448,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 isMultiSelectMode = current.activeTabId != tabId && current.isMultiSelectMode
             )
         }
+        persistWorkspaceStateIfEnabled()
         if (state.activeTabId == tabId) {
             refreshPaneById(nextActiveId, showSpinner = false)
         }
@@ -479,6 +499,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 isMultiSelectMode = current.activeTabId == keepTabId && current.isMultiSelectMode
             )
         }
+        persistWorkspaceStateIfEnabled()
         if (state.activeTabId != keepTabId) {
             refreshPaneById(kept.instanceId, showSpinner = false)
         }
@@ -526,6 +547,33 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         prefs.remoteSearchEnabled = enabled
         remoteVfsProvider.remoteSearchEnabled = enabled
         _uiState.update { it.copy(remoteSearchEnabled = enabled) }
+    }
+
+    fun setRememberLastPaths(enabled: Boolean) {
+        prefs.rememberLastPaths = enabled
+        _uiState.update { it.copy(rememberLastPaths = enabled) }
+        if (enabled) {
+            persistWorkspaceStateIfEnabled()
+        } else {
+            prefs.clearLastWorkspace()
+        }
+    }
+
+    private fun persistWorkspaceStateIfEnabled() {
+        if (!prefs.rememberLastPaths) return
+        val state = _uiState.value
+        val activeTabIndex = state.tabs
+            .indexOfFirst { it.instanceId == state.activeTabId }
+            .coerceAtLeast(0)
+        prefs.saveLastWorkspace(
+            LastWorkspaceState(
+                leftUri = state.leftPane.uri,
+                rightUri = state.rightPane.uri,
+                activePane = state.activePane,
+                tabUris = state.tabs.map { it.uri },
+                activeTabIndex = activeTabIndex
+            )
+        )
     }
 
     fun cancelPaneLoading(side: PaneSide = _uiState.value.activePane) {
@@ -707,6 +755,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 isMultiSelectMode = false
             )
         }
+        persistWorkspaceStateIfEnabled()
         if (!isTabbed) {
             updatePaneById(targetId) { it.copy(isLoading = true, isNavigating = true, error = null) }
         }
@@ -1071,6 +1120,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     private fun refreshResetPanes(resetIds: Set<Int>) {
         if (resetIds.isEmpty()) return
+        persistWorkspaceStateIfEnabled()
         val state = _uiState.value
         val activeId = state.activePaneState.instanceId
         resetIds.forEach { id ->
@@ -1149,6 +1199,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             )
         }
         recordNavigationHistory(uri)
+        persistWorkspaceStateIfEnabled()
         refreshPane(
             side = side,
             showSpinner = false,
@@ -1176,6 +1227,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
         _uiState.update { it.copy(isMultiSelectMode = false) }
         recordNavigationHistory(prev)
+        persistWorkspaceStateIfEnabled()
         refreshPane(side, showSpinner = false, isNavigation = true)
     }
 
@@ -1198,6 +1250,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
         _uiState.update { it.copy(isMultiSelectMode = false) }
         recordNavigationHistory(next)
+        persistWorkspaceStateIfEnabled()
         refreshPane(side, showSpinner = false, isNavigation = true)
     }
 
@@ -1224,6 +1277,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             )
         }
         refreshAll(showSpinner = false)
+        persistWorkspaceStateIfEnabled()
     }
 
     fun refreshPane(
@@ -1326,6 +1380,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                                 error = null
                             )
                         }
+                        persistWorkspaceStateIfEnabled()
                         refreshPaneById(instanceId, showSpinner = false)
                     } else {
                         updatePaneById(instanceId) { current ->
@@ -1601,6 +1656,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 rightPane = if (changed) it.rightPane.copy(selectedUris = emptySet()) else it.rightPane
             )
         }
+        if (changed) persistWorkspaceStateIfEnabled()
         if (changed) refreshPane(side, showSpinner = false)
     }
 
@@ -2017,6 +2073,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         thumbnailLoader.clear()
         folderSizeJobs.values.forEach { it.cancel() }
         folderSizeJobs.clear()
+        persistWorkspaceStateIfEnabled()
         storage.stop()
         search.stop()
         textEditorSession.persistNow()

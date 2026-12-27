@@ -148,6 +148,7 @@ fun SettingsScreen(
     maxCompressionThreads: Int,
     knownSshHosts: List<KnownSshHost>,
     layoutMode: WorkspaceLayoutMode,
+    rememberLastPaths: Boolean,
     trashEnabled: Boolean,
     editorThemeSettings: EditorThemeSettings,
 
@@ -167,6 +168,7 @@ fun SettingsScreen(
     onSetCompressionThreads: (Int) -> Unit,
     onSelectBackButtonBehavior: (BackButtonBehavior) -> Unit,
     onSelectLayoutMode: (WorkspaceLayoutMode) -> Unit,
+    onToggleRememberLastPaths: (Boolean) -> Unit,
     onSetEditorThemeMode: (EditorThemeMode) -> Unit,
     onSetEditorLightTheme: (String) -> Unit,
     onSetEditorDarkTheme: (String) -> Unit,
@@ -208,11 +210,13 @@ fun SettingsScreen(
         maxCompressionThreads = maxCompressionThreads,
         knownSshHostsCount = knownSshHosts.size,
         layoutMode = layoutMode,
+        rememberLastPaths = rememberLastPaths,
         trashEnabled = trashEnabled,
         editorThemeSettings = editorThemeSettings,
 
         onSelectMode = onSelectMode,
         onSelectLayoutMode = onSelectLayoutMode,
+        onToggleRememberLastPaths = onToggleRememberLastPaths,
         onOpenSuPathDialog = { showSuPathDialog = true },
         onPickHomePane = { pickingHomeForPane = it },
         onSelectBackButtonBehavior = onSelectBackButtonBehavior,
@@ -337,11 +341,13 @@ private fun buildSettingsSections(
     maxCompressionThreads: Int,
     knownSshHostsCount: Int,
     layoutMode: WorkspaceLayoutMode,
+    rememberLastPaths: Boolean,
     trashEnabled: Boolean,
     editorThemeSettings: EditorThemeSettings,
 
     onSelectMode: (BackendMode) -> Unit,
     onSelectLayoutMode: (WorkspaceLayoutMode) -> Unit,
+    onToggleRememberLastPaths: (Boolean) -> Unit,
     onOpenSuPathDialog: () -> Unit,
     onPickHomePane: (PaneSide) -> Unit,
     onSelectBackButtonBehavior: (BackButtonBehavior) -> Unit,
@@ -373,6 +379,8 @@ private fun buildSettingsSections(
     val leftHomePath = leftHomeUri.displayPath()
     val rightHomeTitle = stringResource(R.string.settings_home_right_pane)
     val rightHomePath = rightHomeUri.displayPath()
+    val rememberLastPathsTitle = stringResource(R.string.settings_remember_last_paths_title)
+    val rememberLastPathsDesc = stringResource(R.string.settings_remember_last_paths_desc)
 
     val navSectionTitle = stringResource(R.string.settings_navigation_section)
     val backBehaviorLabel = stringResource(R.string.settings_back_behavior_label)
@@ -468,7 +476,22 @@ private fun buildSettingsSections(
         SettingSectionSpec(
             id = "home",
             title = homeSectionTitle,
-            items = if (layoutMode == WorkspaceLayoutMode.TABBED) {
+            items = listOf(
+                SettingItemSpec(
+                    id = "remember_last_paths",
+                    title = rememberLastPathsTitle,
+                    subtitle = rememberLastPathsDesc,
+                    keywords = listOf("remember", "restore", "last", "session", "pane", "tab", "path", "startup", "directory", "folder"),
+                    content = {
+                        SettingsSwitchRow(
+                            title = rememberLastPathsTitle,
+                            description = rememberLastPathsDesc,
+                            checked = rememberLastPaths,
+                            onCheckedChange = onToggleRememberLastPaths
+                        )
+                    }
+                )
+            ) + if (layoutMode == WorkspaceLayoutMode.TABBED) {
                 listOf(
                     SettingItemSpec(
                         id = "default_tab_home",

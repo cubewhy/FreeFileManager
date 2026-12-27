@@ -701,4 +701,6 @@
     <string name="meta_folder_size_partial_limit">~%1$s (%2$s, limite de varredura atingido)</string>
     <string name="meta_folder_size_partial_skipped">~%1$s (%2$s, %3$d ignorados)</string>
     <string name="msg_folder_size_failed">Falha ao calcular o tamanho da pasta</string>
+    <string name="settings_remember_last_paths_title">Lembrar últimos painéis e caminhos</string>
+    <string name="settings_remember_last_paths_desc">Restaura ao iniciar o último painel ativo, as guias abertas e os caminhos em vez de abrir os diretórios iniciais.</string>
 </resources>

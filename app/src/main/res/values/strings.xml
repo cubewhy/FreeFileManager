@@ -701,4 +701,6 @@
     <string name="meta_folder_size_partial_limit">~%1$s (%2$s, traversal limit reached)</string>
     <string name="meta_folder_size_partial_skipped">~%1$s (%2$s, %3$d skipped)</string>
     <string name="msg_folder_size_failed">Failed to calculate folder size</string>
+    <string name="settings_remember_last_paths_title">Remember last panes &amp; paths</string>
+    <string name="settings_remember_last_paths_desc">Restore the last active pane, open tabs, and folder paths on launch instead of opening home directories.</string>
 </resources>

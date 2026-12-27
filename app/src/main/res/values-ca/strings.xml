@@ -701,4 +701,6 @@
     <string name="meta_folder_size_partial_limit">~%1$s (%2$s, límit de recorregut assolit)</string>
     <string name="meta_folder_size_partial_skipped">~%1$s (%2$s, %3$d omesos)</string>
     <string name="msg_folder_size_failed">No s\'ha pogut calcular la mida de la carpeta</string>
+    <string name="settings_remember_last_paths_title">Recorda els últims panells i rutes</string>
+    <string name="settings_remember_last_paths_desc">Restaura en iniciar l\'últim panell actiu, les pestanyes obertes i les rutes en lloc d\'obrir els directoris d\'inici.</string>
 </resources>
