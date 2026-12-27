@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -12,7 +13,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -66,9 +66,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -82,6 +87,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.exifinterface.media.ExifInterface
@@ -120,6 +126,9 @@ import kotlinx.coroutines.delay
 import java.io.ByteArrayInputStream
 import kotlin.math.min
 import kotlin.time.Duration.Companion.milliseconds
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.background
+import androidx.compose.ui.geometry.Size as ComposeSize
 
 private data class ImageMetadata(
     val width: Int,
@@ -137,12 +146,18 @@ private data class ImageMetadata(
     val gps: String?
 )
 
+private data class TransparencyAnalysis(
+    val hasTransparency: Boolean = false,
+    val averageLuminance: Float? = null
+)
+
 private data class PreparedImageSource(
     val file: File,
     val tempFile: File?,
     val metadata: ImageMetadata,
     val exifOrientation: Int = ExifInterface.ORIENTATION_NORMAL,
-    val svg: SVG? = null
+    val svg: SVG? = null,
+    val transparency: TransparencyAnalysis = TransparencyAnalysis()
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -554,10 +569,10 @@ private fun ImageViewerPage(
         rememberAsyncImagePainter(model = req, imageLoader = imageLoader)
     }
 
-    fun maxBoundsForScale(targetScale: Float): Pair<Float, Float> {
+    fun computeFitSize(): Pair<Float, Float> {
         val cw = containerSize.width.toFloat()
         val ch = containerSize.height.toFloat()
-        if (targetScale <= 1f || cw <= 0f || ch <= 0f) return 0f to 0f
+        if (cw <= 0f || ch <= 0f) return 0f to 0f
 
         val meta = prepared?.metadata
         val intrinsic = painter?.intrinsicSize
@@ -574,17 +589,21 @@ private fun ImageViewerPage(
 
         val imgAspect = imgW / imgH
         val containerAspect = cw / ch
-        val fitW: Float
-        val fitH: Float
-        if (imgAspect > containerAspect) {
-            fitW = cw
-            fitH = cw / imgAspect
+        return if (imgAspect > containerAspect) {
+            cw to (cw / imgAspect)
         } else {
-            fitH = ch
-            fitW = ch * imgAspect
+            (ch * imgAspect) to ch
         }
-        val maxX = ((fitW * targetScale - cw) / 2f).coerceAtLeast(0f)
-        val maxY = ((fitH * targetScale - ch) / 2f).coerceAtLeast(0f)
+    }
+
+    fun maxBoundsForScale(targetScale: Float): Pair<Float, Float> {
+        val cw = containerSize.width.toFloat()
+        val ch = containerSize.height.toFloat()
+        if (targetScale <= 1f || cw <= 0f || ch <= 0f) return 0f to 0f
+
+        val fitSize = computeFitSize()
+        val maxX = ((fitSize.first * targetScale - cw) / 2f).coerceAtLeast(0f)
+        val maxY = ((fitSize.second * targetScale - ch) / 2f).coerceAtLeast(0f)
         return maxX to maxY
     }
 
@@ -606,9 +625,47 @@ private fun ImageViewerPage(
             isLoading -> CircularProgressIndicator()
             prepared != null && painter != null -> {
                 val painterState by painter.state.collectAsState()
+                val isDarkTheme = isSystemInDarkTheme()
+                val transparency = prepared?.transparency
+                val showCheckerboard = transparency?.hasTransparency == true &&
+                    painterState is AsyncImagePainter.State.Success
+                val useDarkCheckerboard = resolveCheckerboardUseDark(
+                    averageLuminance = transparency?.averageLuminance,
+                    isDarkTheme = isDarkTheme
+                )
+                val checkerboardBrush = rememberCheckerboardBrush(
+                    firstColor = if (useDarkCheckerboard) Color(0xFF262626) else Color(0xFFFFFFFF),
+                    secondColor = if (useDarkCheckerboard) Color(0xFF474747) else Color(0xFFCFCFCF),
+                    cellSize = 14.dp,
+                    enabled = transparency?.hasTransparency == true
+                )
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .drawBehind {
+                            val brush = checkerboardBrush
+                            if (showCheckerboard && brush != null) {
+                                val fitSize = computeFitSize()
+                                if (fitSize.first > 0f && fitSize.second > 0f) {
+                                    val effectiveScale = scaleAnim.value * dismissScale
+                                    val drawW = fitSize.first * effectiveScale
+                                    val drawH = fitSize.second * effectiveScale
+                                    val left = (size.width - drawW) / 2f + offsetXAnim.value
+                                    val top = (size.height - drawH) / 2f + offsetYAnim.value + dismissY
+                                    val rectLeft = left.coerceIn(0f, size.width)
+                                    val rectTop = top.coerceIn(0f, size.height)
+                                    val rectRight = (left + drawW).coerceIn(0f, size.width)
+                                    val rectBottom = (top + drawH).coerceIn(0f, size.height)
+                                    if (rectRight > rectLeft && rectBottom > rectTop) {
+                                        drawRect(
+                                            brush = brush,
+                                            topLeft = Offset(rectLeft, rectTop),
+                                            size = ComposeSize(rectRight - rectLeft, rectBottom - rectTop)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         .pointerInput(node.uri, containerSize) {
                             detectTapGestures(
                                 onDoubleTap = { tapOffset ->
@@ -845,27 +902,14 @@ private fun ImageViewerPage(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Image(
-                        painter = painter,
-                        contentDescription = node.name,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                val effectiveScale = scaleAnim.value * dismissScale
-                                scaleX = effectiveScale
-                                scaleY = effectiveScale
-                                translationX = offsetXAnim.value
-                                translationY = offsetYAnim.value + dismissY
-                            }
-                    )
-
                     val tile = viewportTile
-                    val tileCoversExactly = tile != null &&
+                    val isTileExact: () -> Boolean = {
+                        tile != null &&
                             tile.scale > 0f &&
                             abs(scaleAnim.value - tile.scale) < 0.01f &&
                             abs(offsetXAnim.value - tile.offsetX) < 1f &&
                             abs(offsetYAnim.value - tile.offsetY) < 1f
+                    }
 
                     Image(
                         painter = painter,
@@ -874,7 +918,7 @@ private fun ImageViewerPage(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                alpha = if (tileCoversExactly) 0f else 1f
+                                alpha = if (isTileExact()) 0f else 1f
                                 val effectiveScale = scaleAnim.value * dismissScale
                                 scaleX = effectiveScale
                                 scaleY = effectiveScale
@@ -891,6 +935,7 @@ private fun ImageViewerPage(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
+                                    alpha = if (isTileExact()) 1f else 0f
                                     val relScale = (scaleAnim.value / tile.scale) * dismissScale
                                     scaleX = relScale
                                     scaleY = relScale
@@ -1019,6 +1064,145 @@ private fun ImageMetaRow(
     }
 }
 
+private const val ANALYSIS_SAMPLE_TARGET_PX = 96
+
+private fun resolveCheckerboardUseDark(
+    averageLuminance: Float?,
+    isDarkTheme: Boolean
+): Boolean = when {
+    averageLuminance == null -> isDarkTheme
+    averageLuminance >= 0.6f -> true
+    averageLuminance <= 0.4f -> false
+    else -> isDarkTheme
+}
+
+@Composable
+private fun rememberCheckerboardBrush(
+    firstColor: Color,
+    secondColor: Color,
+    cellSize: Dp = 14.dp,
+    enabled: Boolean = true
+): ShaderBrush? {
+    if (!enabled) return null
+    val density = LocalDensity.current
+    val cellPx = with(density) { cellSize.roundToPx().coerceAtLeast(1) }
+    return remember(firstColor, secondColor, cellPx) {
+        val tileSize = cellPx * 2
+        val bitmap = createBitmap(tileSize, tileSize, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val paint = Paint().apply {
+            style = Paint.Style.FILL
+            isAntiAlias = false
+        }
+        paint.color = firstColor.toArgb()
+        canvas.drawRect(0f, 0f, tileSize.toFloat(), tileSize.toFloat(), paint)
+        paint.color = secondColor.toArgb()
+        canvas.drawRect(cellPx.toFloat(), 0f, tileSize.toFloat(), cellPx.toFloat(), paint)
+        canvas.drawRect(0f, cellPx.toFloat(), cellPx.toFloat(), tileSize.toFloat(), paint)
+        ShaderBrush(
+            ImageShader(
+                image = bitmap.asImageBitmap(),
+                tileModeX = TileMode.Repeated,
+                tileModeY = TileMode.Repeated
+            )
+        )
+    }
+}
+
+private fun analyzeRasterTransparency(
+    file: File,
+    mimeType: String?,
+    outWidth: Int,
+    outHeight: Int
+): TransparencyAnalysis {
+    val mime = mimeType?.lowercase(Locale.US).orEmpty()
+    if (mime == "image/jpeg" || mime == "image/jpg" || outWidth <= 0 || outHeight <= 0) {
+        return TransparencyAnalysis(hasTransparency = false, averageLuminance = null)
+    }
+    return runCatching {
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = computeInSampleSize(outWidth, outHeight, ANALYSIS_SAMPLE_TARGET_PX)
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val sampled = BitmapFactory.decodeFile(file.absolutePath, opts)
+            ?: return@runCatching TransparencyAnalysis(hasTransparency = false, averageLuminance = null)
+        try {
+            analyzeBitmapPixels(sampled)
+        } finally {
+            sampled.recycle()
+        }
+    }.getOrDefault(TransparencyAnalysis(hasTransparency = false, averageLuminance = null))
+}
+
+private fun analyzeSvgTransparency(
+    svg: SVG?,
+    docWidth: Int,
+    docHeight: Int
+): TransparencyAnalysis {
+    if (svg == null || docWidth <= 0 || docHeight <= 0) {
+        return TransparencyAnalysis(hasTransparency = true, averageLuminance = null)
+    }
+    return runCatching {
+        val maxSide = ANALYSIS_SAMPLE_TARGET_PX.toFloat()
+        val scale = min(maxSide / docWidth.toFloat(), maxSide / docHeight.toFloat())
+        val renderW = (docWidth * scale).roundToInt().coerceAtLeast(1)
+        val renderH = (docHeight * scale).roundToInt().coerceAtLeast(1)
+        val prevWidth = svg.documentWidth
+        val prevHeight = svg.documentHeight
+        val bitmap = createBitmap(renderW, renderH, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = Canvas(bitmap)
+            svg.setDocumentWidth(renderW.toFloat())
+            svg.setDocumentHeight(renderH.toFloat())
+            svg.renderToCanvas(canvas)
+            analyzeBitmapPixels(bitmap)
+        } finally {
+            bitmap.recycle()
+            if (prevWidth > 0f) svg.setDocumentWidth(prevWidth)
+            if (prevHeight > 0f) svg.setDocumentHeight(prevHeight)
+        }
+    }.getOrElse {
+        TransparencyAnalysis(hasTransparency = true, averageLuminance = null)
+    }
+}
+
+private fun analyzeBitmapPixels(bitmap: Bitmap): TransparencyAnalysis {
+    if (!bitmap.hasAlpha()) {
+        return TransparencyAnalysis(hasTransparency = false, averageLuminance = null)
+    }
+    val w = bitmap.width
+    val h = bitmap.height
+    val pixels = IntArray(w * h)
+    bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+    var hasTransparency = false
+    var weightedLumSum = 0.0
+    var weightSum = 0.0
+    for (pixel in pixels) {
+        val alpha = (pixel ushr 24) and 0xFF
+        if (alpha < 250) {
+            hasTransparency = true
+        }
+        if (alpha > 16) {
+            val r = (pixel ushr 16) and 0xFF
+            val g = (pixel ushr 8) and 0xFF
+            val b = pixel and 0xFF
+            val lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+            val weight = alpha / 255.0
+            weightedLumSum += lum * weight
+            weightSum += weight
+        }
+    }
+    val avgLuminance = if (hasTransparency && weightSum > 0.0) {
+        (weightedLumSum / weightSum).toFloat()
+    } else {
+        null
+    }
+    return TransparencyAnalysis(
+        hasTransparency = hasTransparency,
+        averageLuminance = avgLuminance
+    )
+}
+
 private suspend fun prepareImageSource(
     cacheDir: File,
     node: VfsNode,
@@ -1044,12 +1228,14 @@ private suspend fun prepareImageSource(
     val isSvg = node.name.lowercase(Locale.US).endsWith(".svg")
     var parsedSvg: SVG? = null
     var exifOrientation = ExifInterface.ORIENTATION_NORMAL
+    var transparency = TransparencyAnalysis()
 
     val metadata = if (isSvg) {
         parsedSvg = runCatching {
             FileInputStream(sourceFile).use { SVG.getFromInputStream(it) }
         }.getOrNull()
         val [w, h] = extractSvgDimensions(parsedSvg)
+        transparency = analyzeSvgTransparency(parsedSvg, w, h)
         ImageMetadata(
             width = w,
             height = h,
@@ -1081,6 +1267,12 @@ private suspend fun prepareImageSource(
         val h = if (rotatedDims) boundsOpts.outWidth else boundsOpts.outHeight
         val mime = boundsOpts.outMimeType
         val animated = detectAnimatedImage(sourceFile, mime)
+        transparency = analyzeRasterTransparency(
+            file = sourceFile,
+            mimeType = mime,
+            outWidth = boundsOpts.outWidth,
+            outHeight = boundsOpts.outHeight
+        )
 
         ImageMetadata(
             width = w.coerceAtLeast(0),
@@ -1105,7 +1297,8 @@ private suspend fun prepareImageSource(
         tempFile = tempFile,
         metadata = metadata,
         exifOrientation = exifOrientation,
-        svg = parsedSvg
+        svg = parsedSvg,
+        transparency = transparency
     )
 }
 
