@@ -82,25 +82,40 @@ object SharedUriPathResolver {
 
     fun openSafeInputStream(context: Context, uri: Uri): InputStream {
         val resolver = context.contentResolver
-        val afd = runCatching { resolver.openAssetFileDescriptor(uri, "r") }.getOrNull()
-        if (afd != null) {
-            if (afd.parcelFileDescriptor != null) {
-                return afd.createInputStream()
+        var lastError: Throwable? = null
+
+        runCatching { resolver.openAssetFileDescriptor(uri, "r") }
+            .onSuccess { afd ->
+                if (afd != null) {
+                    if (afd.parcelFileDescriptor != null) {
+                        return afd.createInputStream()
+                    }
+                    runCatching { afd.close() }
+                    lastError = IOException("AssetFileDescriptor has null ParcelFileDescriptor: $uri")
+                }
             }
-            try { afd.close() } catch (_: Throwable) {}
-        }
+            .onFailure { lastError = it }
 
-        val pfd = runCatching { resolver.openFileDescriptor(uri, "r") }.getOrNull()
-        if (pfd != null) {
-            return ParcelFileDescriptor.AutoCloseInputStream(pfd)
-        }
+        runCatching { resolver.openFileDescriptor(uri, "r") }
+            .onSuccess { pfd ->
+                if (pfd != null) {
+                    return ParcelFileDescriptor.AutoCloseInputStream(pfd)
+                }
+            }
+            .onFailure { if (lastError == null) lastError = it }
 
-        return try {
-            resolver.openInputStream(uri)
-                ?: throw IOException("Unable to open input stream for shared URI: $uri")
-        } catch (e: NullPointerException) {
-            throw IOException("Provider returned null file descriptor for URI: $uri", e)
-        }
+        runCatching { resolver.openTypedAssetFileDescriptor(uri, "*/*", null) }
+            .onSuccess { afd ->
+                if (afd != null) {
+                    if (afd.parcelFileDescriptor != null) {
+                        return afd.createInputStream()
+                    }
+                    runCatching { afd.close() }
+                }
+            }
+            .onFailure { if (lastError == null) lastError = it }
+
+        throw IOException("Unable to open input stream for URI: $uri", lastError)
     }
 
     suspend fun copyToTemp(
